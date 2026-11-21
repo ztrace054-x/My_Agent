@@ -1,0 +1,16 @@
+# Roadmap
+
+Phase 02.1 local acceptance is complete with 24 passing tests. See [Current status](CURRENT_STATUS.md).
+
+## Completed Phase 03 · Scope Intelligence
+
+- **Responsibility:** Validate versioned, operator-supplied scope documents and return reproducible allow or deny decisions for exact local asset IDs.
+- **Inputs and models:** ScopePolicy (version, exact allowlist, optional exclusions), ScopeRequest (asset ID), ScopeDecision (allowed, reason code, policy version).
+- **Outputs:** A deterministic decision for the workflow and a concise reason for the CLI. Exclusions take precedence. Empty, malformed or unknown scope fails closed.
+- **Security boundary:** Local configuration only. No discovery, DNS resolution, external requests or execution based on scope metadata. Do not treat scope membership as authenticated approval.
+- **Integration:** Reuse existing asset ID rules. Keep the current scope JSON compatible through an explicit adapter and pass the decision to the existing scope node before human review.
+- **Unit and integration tests:** Validate schema versions, exact matches, exclusion precedence, empty and malformed policies, duplicate keys and unknown assets. Exercise CLI and graph paths to prove a deny stops before the approval prompt.
+
+## Separate follow-up proposals
+
+Consider authenticated reviewer identity, durable approvals and broader evidence format coverage. The current pattern-based redactor is best effort. A later phase may address approval auditability or broader evidence safeguards after separate authorization. Phase 04 has not started.

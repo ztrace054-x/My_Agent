@@ -1,0 +1,29 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.env
+
+# Local environment files and credentials
+.env.*
+!.env.example
+.aws/
+credentials/
+secrets/
+*.pem
+*.key
+
+# Python bytecode and test outputs
+*.py[cod]
+.coverage
+.coverage.*
+htmlcov/
+
+# Local logs, temporary files and sensitive evidence
+*.log
+logs/
+*.tmp
+*.swp
+*~
+tmp/
+evidence/
+sensitive_evidence/

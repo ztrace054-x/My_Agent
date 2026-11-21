@@ -1,0 +1,39 @@
+# MY_AGENT AI handover
+
+Read this file first. Then inspect the source, read the linked documents and run `git status --short` and `git remote -v` in the current checkout. Confirm the workspace path before editing. Inspect existing files before overwriting them. Never assume unfinished features exist or claim tests passed without executing them. Never skip phases or start a new phase without explicit authorization.
+
+## Project and environment
+
+MY_AGENT is a modular local defensive inventory-review assistant. It turns user-supplied observations into human-approved draft reports. The canonical directory is `/home/saad/Documents/ChatGPT/My)agen 2`. The owner confirmed VSCodium and Work Mode use that physical directory. The intended environment is Parrot Security Linux with VSCodium. The canonical virtual environment was verified on Python 3.13.5.
+
+## Implementation
+
+The Python CLI in [app/__main__.py](../../app/__main__.py) loads local scope and submission JSON. The core loads bounded JSON and defines typed state. The security module checks exact asset IDs. The LangGraph workflow checks scope, interrupts for a human decision and resumes to render a plain-text draft only after valid approval. The modules layer renders the report, and providers is a placeholder. Checkpoints and self-reported decisions are held in memory. See [Architecture](ARCHITECTURE.md) for module and test details.
+
+## Current phase and blockers
+
+Phase 02 local sample verification is complete. The canonical environment has Python 3.13.5, pip 25.1.1, LangGraph 1.2.24, pytest 9.2.0, Pydantic 2.14.4 and python-dotenv 1.2.4. The final audit independently ran pip check, imports, compilation of eight files, eight passing pytest cases and seven passing CLI scenarios. Phase 02.1 adds strict JSON validation, best-effort evidence redaction before checkpoints and outputs, structured CLI errors and guarded approval resumes. The complete suite passed 24 tests. Reviewer identity is self-reported and approvals are process-local. Git publishing is unverified. Phase 03 local Scope Intelligence is implemented and verified with 48 passing tests.
+
+## Boundaries and next actions
+
+Limit work to authorized local defensive review. Reject invalid scope and out-of-scope assets before review. Require an explicit human decision before generating a draft. Treat submitted observations as unverified. Keep keys, credentials, sensitive evidence and raw logs out of tracked files. Keep tracing disabled for local evidence handling. Leave exploit development and autonomous offensive workflows outside the project.
+
+Use sanitized evidence and keep tracing disabled for local runs. Scope v1 uses exact local IDs and gives exclusions precedence. Read the roadmap before proposing further changes.
+
+## Project records
+
+- [Developer README](../../README.md)
+- [Project overview](PROJECT_OVERVIEW.md)
+- [Current status](CURRENT_STATUS.md)
+- [Architecture](ARCHITECTURE.md)
+- [Development log](DEVELOPMENT_LOG.md)
+- [Decisions](DECISIONS.md)
+- [Roadmap](ROADMAP.md)
+
+Before closing any authorized change, update architecture, dependencies, features, security controls and test status in the relevant records. Append dated facts to the log, keep status concise, and refresh this standalone handover whenever a startup fact changes.
+
+## Git and backup status
+
+Verified on 2026-11-21. The local repository is initialized on `main` with no commits. GitHub confirms that [ztrace054-x/My_Agent](https://github.com/ztrace054-x/My_Agent) is private. The local `origin` is not configured because this session cannot write Git metadata. No initial commit hash or verified backup exists.
+
+Use a terminal with write access to the canonical project's Git metadata. Confirm the repository-local author name and email, stage only reviewed paths, and run `git diff --cached --check` and a staged secret review before committing. Keep the untracked file named `tatus --short` outside the commit. Verify origin and the private destination before a normal push, then compare local and remote main commit hashes.
