@@ -60,3 +60,17 @@ LANGSMITH_TRACING=false LANGCHAIN_TRACING_V2=false .venv/bin/python -m app \
 ## Scope policy v1
 
 `config/scope.versioned.example.json`-এ integer `version: 1`, বাধ্যতামূলক ও খালি নয় এমন `allowed_assets`, এবং ঐচ্ছিক `excluded_assets` আছে। একই ID দুই তালিকায় থাকলে exclusion কার্যকর হয়। পুরোনো শুধু `allowed_assets`-সহ ফাইলও v1 হিসেবে কাজ করে। নতুন নমুনা চালাতে উপরের কমান্ডে `--scope config/scope.versioned.example.json` ব্যবহার করুন। CLI সিদ্ধান্তের কারণ ও policy version দেখায়। Scope পাস করলে শুধু লোকাল মানব পর্যালোচনার ধাপ খোলে।
+
+## Phase 04 · অনুমোদন ও অডিট
+
+CLI বৈধ অনুমোদন ও প্রত্যাখ্যান `.my_agent/approval-audit-v1.sqlite3`-এ রাখে। চাইলে `--audit-db PATH` দিয়ে পৃথক লোকাল ফাইল বেছে নিন। পুরোনো `approvals.sqlite3` ফাইল থাকলে সেটি স্বয়ংক্রিয়ভাবে বদলানো হয় না।
+
+```bash
+.venv/bin/python -m app --verify-audit
+```
+
+ডেটাবেসে সমস্যা হলে CLI রিপোর্ট বন্ধ করে। পুনরুদ্ধারের সময় অ্যাপ বন্ধ রেখে বিশ্বস্ত ব্যাকআপের একটি আলাদা কপি তৈরি করুন এবং `--verify-audit --audit-db PATH` দিয়ে যাচাই করুন। বিশ্বস্ত রেকর্ড সংখ্যা বা ব্যাকআপের সঙ্গে মিলিয়ে যাচাইকৃত কপিটি `--audit-db` দিয়ে ব্যবহার করুন। ক্ষতিগ্রস্ত মূল ফাইল পর্যালোচনার জন্য রেখে দিন।
+
+Reviewer-এর নাম স্বঘোষিত। Audit-এ সিদ্ধান্ত, সময়, asset ID, operation ID, policy এবং redacted evidence-এর hash থাকে। Pending review মেমরিতে থাকে। পুরো ডেটাবেস প্রতিস্থাপন বা হ্যাশ চেইন পুনর্লিখন ঠেকাতে আলাদা বিশ্বস্ত ব্যাকআপ দরকার।
+
+অডিট recovery সীমাবদ্ধতা ও সর্বশেষ যাচাইয়ের ফল [development log](docs/project_context/DEVELOPMENT_LOG.md)-এ আছে। Custom path-এর SQLite ফাইল ও journal-ও Git থেকে বাদ দেওয়া হয়েছে।

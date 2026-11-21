@@ -13,4 +13,8 @@ Phase 02.1 local acceptance is complete with 24 passing tests. See [Current stat
 
 ## Separate follow-up proposals
 
-Consider authenticated reviewer identity, durable approvals and broader evidence format coverage. The current pattern-based redactor is best effort. A later phase may address approval auditability or broader evidence safeguards after separate authorization. Phase 04 has not started.
+Consider authenticated reviewer identity, durable approvals and broader evidence format coverage. The current pattern-based redactor is best effort. A later phase may address approval auditability or broader evidence safeguards after separate authorization. Phase 04 is complete.
+
+## Phase 04 · Approval audit
+
+Phase 04 implements local decision persistence and integrity validation. Possible follow-ups include authenticated reviewer identity and an independently protected chain anchor. Phase 05 has not started.

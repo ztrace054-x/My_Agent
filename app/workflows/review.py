@@ -2,6 +2,7 @@
 from datetime import UTC, datetime
 from threading import Lock
 
+from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
@@ -9,6 +10,7 @@ from langsmith import tracing_context
 
 from app.core.models import Approval, ReviewInput, ReviewState
 from app.modules.report import render_draft
+from app.security.audit import ApprovalAudit, canonical, digest
 from app.security.redaction import redact_evidence
 from app.security.scope_policy import ScopeDecisionEngine, ScopePolicyLoader, ScopeRequest
 
@@ -62,8 +64,10 @@ class LocalReview:
             )
 
 
-def build_review_graph(scope_config: object):
-    scope = ScopeDecisionEngine(ScopePolicyLoader.validate(scope_config))
+def build_review_graph(scope_config: object, *, audit: ApprovalAudit | None = None):
+    policy = ScopePolicyLoader.validate(scope_config)
+    scope = ScopeDecisionEngine(policy)
+    policy_digest = digest(canonical(policy.model_dump(mode="json")))
 
     def check_scope(state: ReviewState) -> dict:
         decision = scope.decide(ScopeRequest(asset_id=state["asset_id"]))
@@ -74,7 +78,7 @@ def build_review_graph(scope_config: object):
             return {"status": "invalid_observation", "scope_decision": decision.model_dump()}
         return {"status": "awaiting_review", "scope_decision": decision.model_dump()}
 
-    def human_review(state: ReviewState) -> dict:
+    def human_review(state: ReviewState, config: RunnableConfig) -> dict:
         decision = interrupt({
             "asset_id": state["asset_id"],
             "observation": state["observation"],
@@ -90,6 +94,15 @@ def build_review_graph(scope_config: object):
             "reviewer": reviewer.strip(),
             "recorded_at": datetime.now(UTC).isoformat(),
         }
+        if audit is not None:
+            audit.record(config["configurable"]["thread_id"], {
+                "asset_id": state["asset_id"],
+                "evidence_sha256": digest(state["observation"]),
+                "policy_sha256": policy_digest,
+                "scope_decision": state["scope_decision"],
+                "identity_kind": "self_reported",
+                **approval,
+            })
         return {"approval": approval, "status": "approved" if approval["accepted"] else "declined"}
 
     def draft_report(state: ReviewState) -> dict:

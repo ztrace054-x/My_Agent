@@ -8,6 +8,7 @@ from uuid import uuid4
 from langgraph.types import Command
 
 from app.core.config import read_json
+from app.security.audit import ApprovalAudit, AuditError
 from app.security.scope_policy import ScopePolicyLoader
 from app.workflows.review import build_review_graph
 
@@ -15,6 +16,9 @@ from app.workflows.review import build_review_graph
 def main() -> int:
     try:
         return run()
+    except AuditError:
+        print(json.dumps({"status": "blocked", "error_category": "audit_integrity_or_storage"}), file=sys.stderr)
+        return 2
     except Exception:
         # Exception text and tracebacks can contain inputs and file paths.
         print(json.dumps({"status": "error", "error_category": "unexpected_error"}), file=sys.stderr)
@@ -23,12 +27,22 @@ def main() -> int:
 
 def run() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scope", type=Path, required=True)
-    parser.add_argument("--input", type=Path, required=True)
+    parser.add_argument("--scope", type=Path)
+    parser.add_argument("--input", type=Path)
+    parser.add_argument("--audit-db", type=Path, default=Path(".my_agent/approval-audit-v1.sqlite3"))
+    parser.add_argument("--verify-audit", action="store_true")
     args = parser.parse_args()
 
+    audit = ApprovalAudit(args.audit_db)
+    if args.verify_audit:
+        if not args.audit_db.is_file():
+            raise AuditError("Audit database missing")
+        print(json.dumps({"status": "verified", "records": audit.verify()}))
+        return 0
+    if args.scope is None or args.input is None:
+        parser.error("--scope and --input are required for review")
     try:
-        graph = build_review_graph(ScopePolicyLoader.load(args.scope))
+        graph = build_review_graph(ScopePolicyLoader.load(args.scope), audit=audit)
         submission = read_json(args.input)
         if not isinstance(submission, dict) or submission.keys() != {"asset_id", "observation"}:
             raise ValueError("Invalid submission")
@@ -48,6 +62,7 @@ def run() -> int:
     config = {"configurable": {"thread_id": str(uuid4())}}
     result = graph.invoke(submission, config=config)
     if result.get("__interrupt__"):
+        audit.verify()
         review = result["__interrupt__"][0].value
         print(json.dumps(review, indent=2, ensure_ascii=True))
         try:

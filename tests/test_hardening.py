@@ -82,12 +82,13 @@ def test_resume_requires_correct_pending_thread():
 
 
 @pytest.mark.parametrize(("stdin", "status"), [("", "cancelled"), ("Tester\nno\n", "declined")])
-def test_cli_without_approval(monkeypatch, capsys, stdin, status):
+def test_cli_without_approval(monkeypatch, capsys, tmp_path, stdin, status):
     from io import StringIO
 
     monkeypatch.setattr("sys.stdin", StringIO(stdin))
     monkeypatch.setattr("sys.argv", [
-        "app", "--scope", "config/scope.example.json", "--input", "config/review.example.json"
+        "app", "--scope", "config/scope.example.json", "--input", "config/review.example.json",
+        "--audit-db", str(tmp_path / "audit.sqlite3")
     ])
     assert cli.main() == 2
     captured = capsys.readouterr()

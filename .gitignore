@@ -27,3 +27,13 @@ logs/
 tmp/
 evidence/
 sensitive_evidence/
+
+# Local approval audit
+.my_agent/
+# SQLite audit files in custom local locations
+*.sqlite
+*.sqlite3
+*.db
+*.sqlite-*
+*.sqlite3-*
+*.db-*

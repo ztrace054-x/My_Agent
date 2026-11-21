@@ -12,7 +12,7 @@ The Python CLI in [app/__main__.py](../../app/__main__.py) loads local scope and
 
 ## Current phase and blockers
 
-Phase 02 local sample verification is complete. The canonical environment has Python 3.13.5, pip 25.1.1, LangGraph 1.2.24, pytest 9.2.0, Pydantic 2.14.4 and python-dotenv 1.2.4. The final audit independently ran pip check, imports, compilation of eight files, eight passing pytest cases and seven passing CLI scenarios. Phase 02.1 adds strict JSON validation, best-effort evidence redaction before checkpoints and outputs, structured CLI errors and guarded approval resumes. The complete suite passed 24 tests. Reviewer identity is self-reported and approvals are process-local. Git publishing is unverified. Phase 03 local Scope Intelligence is implemented and verified with 48 passing tests.
+Phase 02 local sample verification is complete. The canonical environment has Python 3.13.5, pip 25.1.1, LangGraph 1.2.24, pytest 9.2.0, Pydantic 2.14.4 and python-dotenv 1.2.4. The final audit independently ran pip check, imports, compilation of eight files, eight passing pytest cases and seven passing CLI scenarios. Phase 02.1 adds strict JSON validation, best-effort evidence redaction before checkpoints and outputs, structured CLI errors and guarded approval resumes. The complete suite passed 24 tests. Reviewer identity is self-reported and approvals are process-local.  Phase 03 local Scope Intelligence is implemented and verified with 48 passing tests.
 
 ## Boundaries and next actions
 
@@ -34,6 +34,12 @@ Before closing any authorized change, update architecture, dependencies, feature
 
 ## Git and backup status
 
-Verified on 2026-11-21. The local repository is initialized on `main` with no commits. GitHub confirms that [ztrace054-x/My_Agent](https://github.com/ztrace054-x/My_Agent) is private. The local `origin` is not configured because this session cannot write Git metadata. No initial commit hash or verified backup exists.
+Local Git on main has the Phase 01–03 commits and a matching cached origin/main. Phase 04 changes remain local.
 
 Use a terminal with write access to the canonical project's Git metadata. Confirm the repository-local author name and email, stage only reviewed paths, and run `git diff --cached --check` and a staged secret review before committing. Keep the untracked file named `tatus --short` outside the commit. Verify origin and the private destination before a normal push, then compare local and remote main commit hashes.
+
+## Phase 04 · Approval audit
+
+The CLI enables a local SQLite audit with transactional approval recording. Verify using `--verify-audit`. See the README for recovery. The local HEAD and cached origin/main matched at e91d7aa when Phase 04 began.
+
+Phase 04 finalization checks passed (56 tests, 14 compiled files, clean pip check and CLI audit checks). Publication remains blocked by read-only Git metadata. See DEVELOPMENT_LOG.md for recovery limitations and verified remote hash.

@@ -29,3 +29,15 @@ Added redaction before checkpointing and rendering, strict JSON parsing, guarded
 ## 2026-11-21 · Phase 03 local Scope Intelligence
 
 Added v1 policy models, strict local loading, exact allow or deny decisions with exclusion precedence, CLI metadata, and LangGraph integration. The existing Phase 02 regressions and 24 new cases passed (48 total). Imports and compilation of 12 Python files succeeded. The versioned sample generated a draft only after explicit approval. Git index and history were left as found. Phase 04 was not started.
+
+## Phase 04 · Approval audit
+
+2026-11-21. Phase 04 added persistent CLI approval and denial records and integrity verification. The original 48 and eight new tests passed. The approved CLI sample and verification of its one stored event succeeded.
+
+## Phase 04 finalization verification · 2026-11-21
+
+The finalization run passed all 56 pytest cases, compiled 14 Python files and found no broken dependencies. Separate CLI checks passed approval, denial and cancellation. A reopened audit verified two stored decisions. Deliberate digest corruption returned a blocked audit status. Credential-pattern scanning found no matches in the proposed source, configuration and documentation files.
+
+The SQLite chain detects changed records and head inconsistencies. It has no external trusted anchor. Full-chain rewrites, whole-database replacement and deletion before a new process starts require independent trusted backups to detect. Verification also acquires a write transaction. Initial schema creation is not an atomic publication across processes, so concurrent first use or a crash during initialization may leave an unusable file and require operator recovery. A committed approval followed by report failure requires a new review operation. Automatic resume and repair are not implemented.
+
+Local HEAD and the independently read GitHub main both pointed to e91d7aa42e2d5d9106ef0cc60eff6ea5efc9bedd. Phase 04 changes remain uncommitted. Work Mode mounts Git metadata read-only. GitHub is private. Phase 05 has not started.

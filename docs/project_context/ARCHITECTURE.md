@@ -29,3 +29,15 @@ JSON loading rejects duplicate keys at every nesting level, malformed UTF-8 JSON
 ScopePolicyLoader reuses strict local JSON loading and adapts allowlist-only legacy objects to v1. ScopePolicy validates version, fields and exact IDs with ScopeValidator. ScopeDecisionEngine uses immutable sets for membership and emits allowed, invalid_asset_id, excluded_asset or unknown_asset with the policy version. Invalid policies stop before a decision or graph creation.
 
 The workflow wrapper checks scope before checkpointing. The LangGraph scope node applies the same decision engine before human review. A valid scope decision appears in the preview and final CLI status. Rejected assets never reach the approval prompt. Version 1 is the supported schema version. All data is supplied locally, and the policy engine opens no network connections. See the [versioned example](../../config/scope.versioned.example.json) and [scope tests](../../tests/test_scope_policy.py).
+
+## Phase 04 · Approval audit
+
+The CLI verifies SQLite before prompting. Valid decisions are appended before the graph can route to drafting. The record and chain head commit atomically. Verification checks the SQLite structure, chain links, sequence and head. The graph factory accepts an audit store for persistent operation. Callers omitting it use the in-memory interface. Pending graph state stays in memory.
+
+## Phase 04 finalization verification · 2026-11-21
+
+The finalization run passed all 56 pytest cases, compiled 14 Python files and found no broken dependencies. Separate CLI checks passed approval, denial and cancellation. A reopened audit verified two stored decisions. Deliberate digest corruption returned a blocked audit status. Credential-pattern scanning found no matches in the proposed source, configuration and documentation files.
+
+The SQLite chain detects changed records and head inconsistencies. It has no external trusted anchor. Full-chain rewrites, whole-database replacement and deletion before a new process starts require independent trusted backups to detect. Verification also acquires a write transaction. Initial schema creation is not an atomic publication across processes, so concurrent first use or a crash during initialization may leave an unusable file and require operator recovery. A committed approval followed by report failure requires a new review operation. Automatic resume and repair are not implemented.
+
+Local HEAD and the independently read GitHub main both pointed to e91d7aa42e2d5d9106ef0cc60eff6ea5efc9bedd. Phase 04 changes remain uncommitted. Work Mode mounts Git metadata read-only. GitHub is private. Phase 05 has not started.
