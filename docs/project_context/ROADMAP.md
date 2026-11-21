@@ -17,4 +17,8 @@ Consider authenticated reviewer identity, durable approvals and broader evidence
 
 ## Phase 04 · Approval audit
 
-Phase 04 implements local decision persistence and integrity validation. Possible follow-ups include authenticated reviewer identity and an independently protected chain anchor. Phase 05 has not started.
+Phase 04 implements local decision persistence and integrity validation. Possible follow-ups include authenticated reviewer identity and an independently protected chain anchor.
+
+## Phase 05 · Local audit checkpoints and recovery
+
+Phase 05 local implementation covers pinned verification, rollback detection and recovery to a new path. Independent external trust requires separately authorized infrastructure.

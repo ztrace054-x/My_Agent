@@ -9,6 +9,7 @@ from langgraph.types import Command
 
 from app.core.config import read_json
 from app.security.audit import ApprovalAudit, AuditError
+from app.security.checkpoint import CheckpointAudit
 from app.security.scope_policy import ScopePolicyLoader
 from app.workflows.review import build_review_graph
 
@@ -30,10 +31,28 @@ def run() -> int:
     parser.add_argument("--scope", type=Path)
     parser.add_argument("--input", type=Path)
     parser.add_argument("--audit-db", type=Path, default=Path(".my_agent/approval-audit-v1.sqlite3"))
-    parser.add_argument("--verify-audit", action="store_true")
+    parser.add_argument("--checkpoint", type=Path)
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--verify-audit", action="store_true")
+    action.add_argument("--enroll-audit", action="store_true")
+    action.add_argument("--backup-audit", type=Path, metavar="NEW_DB")
+    action.add_argument("--recover-audit", type=Path, metavar="NEW_DB")
     args = parser.parse_args()
 
     audit = ApprovalAudit(args.audit_db)
+    if args.checkpoint is not None:
+        audit = CheckpointAudit(args.audit_db, args.checkpoint)
+    if args.enroll_audit or args.backup_audit is not None or args.recover_audit is not None:
+        if not isinstance(audit, CheckpointAudit):
+            parser.error("This action requires --checkpoint")
+        if args.enroll_audit:
+            status, records = "enrolled", audit.enroll()
+        else:
+            destination = args.backup_audit or args.recover_audit
+            status = "backed_up" if args.backup_audit is not None else "recovered"
+            records = audit.copy_verified(destination)
+        print(json.dumps({"status": status, "records": records}))
+        return 0
     if args.verify_audit:
         if not args.audit_db.is_file():
             raise AuditError("Audit database missing")

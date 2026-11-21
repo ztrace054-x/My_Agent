@@ -74,3 +74,25 @@ CLI বৈধ অনুমোদন ও প্রত্যাখ্যান `.m
 Reviewer-এর নাম স্বঘোষিত। Audit-এ সিদ্ধান্ত, সময়, asset ID, operation ID, policy এবং redacted evidence-এর hash থাকে। Pending review মেমরিতে থাকে। পুরো ডেটাবেস প্রতিস্থাপন বা হ্যাশ চেইন পুনর্লিখন ঠেকাতে আলাদা বিশ্বস্ত ব্যাকআপ দরকার।
 
 অডিট recovery সীমাবদ্ধতা ও সর্বশেষ যাচাইয়ের ফল [development log](docs/project_context/DEVELOPMENT_LOG.md)-এ আছে। Custom path-এর SQLite ফাইল ও journal-ও Git থেকে বাদ দেওয়া হয়েছে।
+
+## Phase 05 · আলাদা checkpoint ও recovery
+
+পুরোনো CLI আগের মতো কাজ করে। Phase 05 সুরক্ষা চাইলে যাচাই করা বিদ্যমান database-টি একবার enroll করুন। Checkpoint-এর directory আগে তৈরি করুন এবং database বদলাতে পারে এমন ব্যক্তির কাছ থেকে directory ও file দুটোই সুরক্ষিত রাখুন। প্রতিটি review এবং verification-এ একই `--checkpoint` দিন।
+
+```bash
+.venv/bin/python -m app --audit-db LIVE.sqlite3 --checkpoint /trusted/audit.json --enroll-audit
+.venv/bin/python -m app --audit-db LIVE.sqlite3 --checkpoint /trusted/audit.json --verify-audit
+.venv/bin/python -m app --audit-db LIVE.sqlite3 --checkpoint /trusted/audit.json --backup-audit BACKUP.sqlite3
+.venv/bin/python -m app --audit-db BACKUP.sqlite3 --checkpoint /trusted/audit.json --recover-audit RECOVERED.sqlite3
+.venv/bin/python -m app --audit-db RECOVERED.sqlite3 --checkpoint /trusted/audit.json --verify-audit
+```
+
+Backup ও recovery নতুন file তৈরি করে। Recovery-তে মূল database রেখে দিন এবং সফল যাচাইয়ের পরে recovered copy বেছে নিন। Backup-কে বর্তমান বিশ্বস্ত checkpoint-এর সঙ্গে মিলতে হবে। নতুন record লেখা হলে নতুন backup নিন। মাঝপথে write ব্যর্থ হয়ে checkpoint ও database অমিল হলে workflow বন্ধ থাকে। মিলে এমন বিশ্বস্ত snapshot না থাকলে স্বয়ংক্রিয় recovery সম্ভব নয়। অমিল ঠিক করতে checkpoint মুছে আবার enroll করবেন না।
+
+স্থানীয় checkpoint নিজে কোনো external trust anchor নয়। একই পক্ষ database এবং checkpoint দুটোই পাল্টাতে পারলে পুরোনো জোড়া ফিরিয়ে আনা ঠেকানো যায় না। Checkpoint ও backup version control-এর বাইরে রাখুন। Recovery চলাকালে source, destination ও checkpoint path অন্য process থেকে পরিবর্তন করবেন না।
+
+### একই checkpoint ব্যবহার করলে
+
+সব database copy-তে একই canonical checkpoint path দিন। Relative path ও symlink একই path-এ resolve হলে একই lock নেয়। Checkpoint-এর hard-link alias বা আলাদা path ব্যবহার করবেন না। এক সময়ে শুধু একটি database copy-কে write করার জন্য চালু রাখুন। Recovery-তে একই বিশ্বস্ত checkpoint দিয়ে নতুন copy যাচাই করুন এবং সেটিকে চালু করার আগে পুরোনো copy-তে write বন্ধ করুন।
+
+অ্যাপ checkpoint-এর পাশে স্থায়ী `<checkpoint-name>.lock` ফাইল রাখে। অ্যাপ চলার সময় ফাইলটি মুছবেন না, নাম বদলাবেন না বা প্রতিস্থাপন করবেন না। Directory-টি সুরক্ষিত রাখুন এবং `flock` সমর্থন করে এমন filesystem ব্যবহার করুন। এটি advisory lock, তাই সব writer-কে checkpoint mode ও একই lock মেনে চলতে হবে। Database ও checkpoint দুটোই বদলানোর ক্ষমতা থাকলে এই lock সেই পরিবর্তন শনাক্ত করে না।

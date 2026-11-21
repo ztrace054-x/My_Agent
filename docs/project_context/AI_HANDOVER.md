@@ -43,3 +43,9 @@ Use a terminal with write access to the canonical project's Git metadata. Confir
 The CLI enables a local SQLite audit with transactional approval recording. Verify using `--verify-audit`. See the README for recovery. The local HEAD and cached origin/main matched at e91d7aa when Phase 04 began.
 
 Phase 04 finalization checks passed (56 tests, 14 compiled files, clean pip check and CLI audit checks). Publication remains blocked by read-only Git metadata. See DEVELOPMENT_LOG.md for recovery limitations and verified remote hash.
+
+## Phase 05 · Local audit checkpoints and recovery
+
+Use the README Phase 05 commands. Pass the same protected checkpoint on every invocation. An omitted checkpoint selects the legacy Phase 04 mode. Checkpoint enrollment assumes a previously trusted database. Missing or divergent files in checkpoint mode block use. See ARCHITECTURE.md for the crash boundary.
+
+Keep the checkpoint sibling lock file in place and use the same canonical checkpoint path for all copies. Stop writes to the old database before switching to a verified recovered copy. The lock provides local coordination across cooperating processes only.

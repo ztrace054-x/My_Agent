@@ -11,3 +11,7 @@
 | Harden at the workflow boundary | LangGraph can checkpoint input before the first node | Sanitizing only in a node or report would leave earlier copies | Sanitize before invocation and limit the public graph interface to start and resume. |
 | Use v1 exact local policy with exclusion precedence | A policy denial must stop review deterministically | Preserve allowlist-only files through an adapter | Unsupported versions fail closed and human approval stays separate. |
 | Persist valid decisions before drafting | Approval and accountability survive restart | In-memory decisions alone | SQLite transactions keep the chain and head consistent. A trusted backup is needed to detect whole-database replacement. |
+
+## Phase 05 · Local audit checkpoints and recovery
+
+Use a separately protected local checkpoint and explicit enrollment. Preserve the Phase 04 interface for compatibility. Require an exact checkpoint match to recover to a new destination. Do not rewind or regenerate a checkpoint on mismatch.

@@ -90,8 +90,14 @@ class ApprovalAudit:
     def record(self, operation: str, event: dict) -> None:
         with self.transaction() as connection:
             count, previous = self.validate(connection)
-            payload = canonical({
-                **event, "operation": operation, "sequence": count + 1, "previous": previous,
-            })
-            connection.execute("INSERT INTO events VALUES (?, ?, ?)", (operation, payload, digest(payload)))
-            connection.execute("UPDATE chain_head SET count = ?, digest = ?", (count + 1, digest(payload)))
+            self.append(connection, count, previous, operation, event)
+
+    @staticmethod
+    def append(connection, count, previous, operation, event) -> tuple[int, str]:
+        payload = canonical({
+            **event, "operation": operation, "sequence": count + 1, "previous": previous,
+        })
+        head = (count + 1, digest(payload))
+        connection.execute("INSERT INTO events VALUES (?, ?, ?)", (operation, payload, head[1]))
+        connection.execute("UPDATE chain_head SET count = ?, digest = ?", head)
+        return head

@@ -41,3 +41,9 @@ The finalization run passed all 56 pytest cases, compiled 14 Python files and fo
 The SQLite chain detects changed records and head inconsistencies. It has no external trusted anchor. Full-chain rewrites, whole-database replacement and deletion before a new process starts require independent trusted backups to detect. Verification also acquires a write transaction. Initial schema creation is not an atomic publication across processes, so concurrent first use or a crash during initialization may leave an unusable file and require operator recovery. A committed approval followed by report failure requires a new review operation. Automatic resume and repair are not implemented.
 
 Local HEAD and the independently read GitHub main both pointed to e91d7aa42e2d5d9106ef0cc60eff6ea5efc9bedd. Phase 04 changes remain uncommitted. Work Mode mounts Git metadata read-only. GitHub is private. Phase 05 has not started.
+
+## Phase 05 · Local audit checkpoints and recovery
+
+Phase 05 local implementation adds rollback and replacement checks, exclusive backup and recovery, and interruption handling. The existing 56 tests and 10 new cases passed.
+
+Phase 05 concurrency hardening added a shared checkpoint lock and eight regression cases. The full suite passed 74 tests. Spawned processes verified single advancement across two copies, backup and recovery serialization, and lock release after process termination.
