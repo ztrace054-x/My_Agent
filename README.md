@@ -142,3 +142,21 @@ Phase 06-এর পূর্ণ pytest suite: 85 passed, 2 skipped। অতি�
 এই handoff-এর পরের Work যাচাইয়ে Linux socketpair থেকে kernel UID পাওয়া গেছে। AF_UNIX stream socket তৈরির সময় EPERM পাওয়ায় live listener restart পরীক্ষা চালানো যায়নি। ওই পরীক্ষার capability probe এখন socket তৈরি ও bind উভয় জায়গার EPERM-এ skip করে। সার্ভিসের runtime কোড অপরিবর্তিত। পূর্ণ suite-এ ৮৬ পাস, ১ skip। Parrot Linux-এ পৃথক service, reviewer, submitter এবং socket group-এর বাইরের account দিয়ে acceptance চালান।
 
 `access.json`-এ reviewer ও submitter UID তালিকা আলাদা রাখুন এবং service UID বাদ দিন। একই UID দুই তালিকায় থাকলে সার্ভিস উভয় ভূমিকায় সেটিকে অনুমতি দেয়। একটি অনুমোদিত UID নিজের দায়িত্বের জন্য বরাদ্দ কাজেই ব্যবহার করুন।
+
+## Phase 07 · লোকাল inventory review demo
+
+বিদ্যমান `.venv` ব্যবহার করে প্রজেক্ট ফোল্ডার থেকে চালান।
+
+```bash
+demo_dir="$(mktemp -d)"
+.venv/bin/python -m app --phase07 \
+  --scope config/scope.versioned.example.json \
+  --input config/phase07.example.json \
+  --audit-db "$demo_dir/demo.sqlite3"
+```
+
+Preview-তে `Possible missing inventory owner` ও `Confidence: unverified` দেখাবে। Reviewer-এর নাম লিখে `yes` দিলে সিদ্ধান্ত audit ledger-এ জমা হবে এবং `Defensive review draft` দেখা যাবে। অন্য উত্তর দিলে draft তৈরি বন্ধ হবে। `--request-id demo-1` দিলে একই audit database-এ ওই ID দিয়ে দ্বিতীয় সিদ্ধান্ত আটকে যাবে।
+
+Input JSON-এ স্থানীয় `asset_id`, `evidence.owner_status` (`listed`, `missing` বা `unknown`) এবং আগে থেকে পরিষ্কার করা `evidence.observation` দিন। Scope v1-এর allowlist-এ ID স্পষ্টভাবে লিখুন। Exclusion আগে কার্যকর হয়। `--phase07` হলো offline mock mode। এই CLI-তে নাম স্বঘোষিত এবং pending state চলতি process-এ থাকে। Authenticated review-এর জন্য বিদ্যমান Phase 06 service ব্যবহার করুন।
+
+ভবিষ্যতে অনুমোদিত defensive assessment-এর জন্য `app.providers.AssessmentProvider` interface ব্যবহার করা যাবে। Provider বাছাই opt-in রাখুন, credential environment বা secret manager থেকে নিন, এবং input সীমা, redaction, timeout ও output validation বজায় রাখুন। বর্তমান demo-তে API key লাগে না।

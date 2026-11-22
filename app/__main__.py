@@ -1,6 +1,7 @@
 """Run a local review interactively."""
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from uuid import uuid4
@@ -8,6 +9,7 @@ from uuid import uuid4
 from langgraph.types import Command
 
 from app.core.config import read_json
+from app.providers import MockAssessment
 from app.security.audit import ApprovalAudit, AuditError
 from app.security.checkpoint import CheckpointAudit
 from app.security.scope_policy import ScopePolicyLoader
@@ -32,6 +34,8 @@ def run() -> int:
     parser.add_argument("--input", type=Path)
     parser.add_argument("--audit-db", type=Path, default=Path(".my_agent/approval-audit-v1.sqlite3"))
     parser.add_argument("--checkpoint", type=Path)
+    parser.add_argument("--phase07", action="store_true", help="Review offline inventory evidence")
+    parser.add_argument("--request-id", help="Optional Phase 07 request ID for audit deduplication")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--verify-audit", action="store_true")
     action.add_argument("--enroll-audit", action="store_true")
@@ -39,6 +43,12 @@ def run() -> int:
     action.add_argument("--recover-audit", type=Path, metavar="NEW_DB")
     args = parser.parse_args()
 
+    if args.request_id is not None and (
+        not args.phase07 or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", args.request_id)
+    ):
+        parser.error("--request-id requires --phase07 and a lowercase local identifier")
+    if args.phase07 and (args.verify_audit or args.enroll_audit or args.backup_audit or args.recover_audit):
+        parser.error("--phase07 is a review mode")
     audit = ApprovalAudit(args.audit_db)
     if args.checkpoint is not None:
         audit = CheckpointAudit(args.audit_db, args.checkpoint)
@@ -61,9 +71,11 @@ def run() -> int:
     if args.scope is None or args.input is None:
         parser.error("--scope and --input are required for review")
     try:
-        graph = build_review_graph(ScopePolicyLoader.load(args.scope), audit=audit)
+        provider = MockAssessment() if args.phase07 else None
+        graph = build_review_graph(ScopePolicyLoader.load(args.scope), audit=audit, provider=provider)
         submission = read_json(args.input)
-        if not isinstance(submission, dict) or submission.keys() != {"asset_id", "observation"}:
+        field = "evidence" if args.phase07 else "observation"
+        if not isinstance(submission, dict) or submission.keys() != {"asset_id", field}:
             raise ValueError("Invalid submission")
     except (ValueError, OSError) as error:
         # Only project-owned validation messages may be printed.
@@ -78,7 +90,8 @@ def run() -> int:
                           "reason": reason}), file=sys.stderr)
         return 2
 
-    config = {"configurable": {"thread_id": str(uuid4())}}
+    thread_id = "v7:" + args.request_id if args.request_id is not None else str(uuid4())
+    config = {"configurable": {"thread_id": thread_id}}
     result = graph.invoke(submission, config=config)
     if result.get("__interrupt__"):
         audit.verify()

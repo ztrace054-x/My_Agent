@@ -19,3 +19,7 @@ Use a separately protected local checkpoint and explicit enrollment. Preserve th
 ## Phase 06 · Durable authenticated review
 
 Use Linux peer credentials and a server-owned allowlist. Use one checkpoint-protected ledger per durable deployment. Keep the legacy mode separate and require explicit initialization of a fresh service store.
+
+## Phase 07 · Offline evidence processing
+
+The previous roadmap listed no Phase 07 design. This phase extends the existing review graph with a bounded local inventory intake and mock assessment. Scope v1 supports exact local IDs and exclusions. Unknown policy fields fail closed. The CLI performs no network operations for evidence or assessment. The optional CLI request ID binds one committed decision per audit ledger. A restarted pending review must be submitted again. The Phase 06 socket protocol retains its existing request schema.

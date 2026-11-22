@@ -26,3 +26,7 @@ Phase 05 local implementation covers pinned verification, rollback detection and
 ## Phase 06 · Durable authenticated review
 
 Phase 06 deployment acceptance still requires distinct Linux accounts and a host Unix-socket integration run. Phase 07 is outside the current scope.
+
+## Phase 07 · Offline inventory review
+
+Implement operator-supplied metadata intake, scope enforcement, redaction, mock assessment, human review, and audit-gated draft generation. Next, verify Phase 06 on Parrot Linux with distinct Linux accounts, then evaluate binding structured defensive assessments to the authenticated review path.

@@ -59,3 +59,7 @@ Verified expected main HEAD b2155e18317570b6c5c18f20be9e9a2023fdf18f and inspect
 Privilege preflight sudo -n -l failed: sudo.conf belongs to UID 65534 instead of 0, and no-new-privileges prevents sudo running as root. Stopped privileged testing without creating accounts/groups or bypassing controls. Real 2750/0660 socket-group isolation and direct read/write denial for all six state-file classes remain pending on a permitting host.
 
 Compiled 22 Python files without writing bytecode. pip check found no broken requirements. A pattern scan of 36 source/test/config/document files found no recognized private-key, AWS, GitHub, OpenAI or JWT credential patterns; this is not a guarantee against arbitrary secrets. Existing source/test files were unchanged. Only verification notes were added to README, CURRENT_STATUS, AI_HANDOVER and this log. No stage, commit or push.
+
+## Phase 07 · Offline inventory review
+
+Python 3.13.5 verification of the isolated snapshot plus Phase 07 returned 98 passed, zero failed, and one skipped. The skipped Phase 06 listener test reports EPERM during Unix socket creation or bind. Dependency consistency passed. The Phase 07 tests cover scope denials, invalid configuration and input, mock classification, redaction, provider errors, checkpoint-backed approval binding, rejection, replay and the CLI demo.

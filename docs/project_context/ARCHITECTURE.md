@@ -51,3 +51,7 @@ Checkpoint mode resolves the checkpoint path and takes an exclusive Linux `flock
 ## Phase 06 · Durable authenticated review
 
 The Linux socket service derives the caller UID through SO_PEERCRED. The service-owned Phase 05 ledger stores versioned request and decision events. The same lock guards validation and the one-time decision write. Sanitized evidence is a private local file verified against the ledger hash. The durable service resumes domain state and does not serialize the LangGraph runtime.
+
+## Phase 07 · Offline structured assessment
+
+The intake wrapper checks the exact local asset against scope v1, then normalizes and redacts the bounded local evidence before checkpointing. Scope rejects exclusions, unknown assets, malformed IDs and repeated IDs within each policy list. The existing graph checks scope again and routes successful Phase 07 intake through `assess_evidence` before `human_review`. The mock classifies a narrow operator-declared inventory condition and labels it unverified. Terminal provider errors stop the graph. Only an approved decision committed to the existing audit ledger permits the draft node. The audit binds the assessment preview and policy hashes. The timestamp records processing time, since original collection time is unknown.

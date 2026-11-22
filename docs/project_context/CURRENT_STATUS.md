@@ -26,3 +26,7 @@ Full suite: 85 passed, 2 skipped. Separate synthetic acceptance: 15 passed. Comp
 Host limitations: SO_PEERCRED and Unix listener bind return EPERM; sudo refuses due to no-new-privileges (also reports sudo.conf owner UID 65534 rather than 0). No temporary accounts/groups were created and no bypass was attempted. Distinct-UID/GID isolation, socket mode 0660, outside-group denial, and direct read/write denial for ledger/checkpoint/lock/access/scope/evidence remain unverified. Domain-level restart/replay/authorization checks passed; these are not kernel isolation acceptance. Phase 06 remains deployment-blocked; Phase 07 not started.
 
 Local main HEAD is b2155e18317570b6c5c18f20be9e9a2023fdf18f. Phase 06 remains uncommitted; no stage/commit/push performed. Earlier phase status entries above are historical.
+
+## Phase 07 · Offline workflow
+
+The Phase 07 CLI and synthetic inventory demo are implemented in the integration package. Local evidence and deterministic mock assessment are supported. Phase 06 distinct-account and socket deployment acceptance remains pending. See the latest Development Log entry for test results.
