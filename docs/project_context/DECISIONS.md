@@ -15,3 +15,7 @@
 ## Phase 05 · Local audit checkpoints and recovery
 
 Use a separately protected local checkpoint and explicit enrollment. Preserve the Phase 04 interface for compatibility. Require an exact checkpoint match to recover to a new destination. Do not rewind or regenerate a checkpoint on mismatch.
+
+## Phase 06 · Durable authenticated review
+
+Use Linux peer credentials and a server-owned allowlist. Use one checkpoint-protected ledger per durable deployment. Keep the legacy mode separate and require explicit initialization of a fresh service store.

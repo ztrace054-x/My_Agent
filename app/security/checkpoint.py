@@ -96,11 +96,13 @@ class CheckpointAudit(ApprovalAudit):
 
     def record(self, operation: str, event: dict) -> None:
         with self.transaction() as connection:
-            count, previous = self.checked_head(connection)
-            head = self.append(connection, count, previous, operation, event)
-            # Publish before SQLite commits while holding its writer lock.
-            # An interruption between commits deliberately leaves a mismatch.
-            publish(self.checkpoint, lambda file: file.write(self.encoded(head)), replace=True)
+            self.append_checked(connection, self.checked_head(connection), operation, event)
+
+    def append_checked(self, connection, verified_head, operation, event):
+        """Append within the caller's already verified checkpoint transaction."""
+        head = self.append(connection, *verified_head, operation, event)
+        # Publication and SQLite commit are separate. An interruption blocks use.
+        publish(self.checkpoint, lambda file: file.write(self.encoded(head)), replace=True)
 
     def copy_verified(self, destination: Path) -> int:
         """Copy a coherent, pinned snapshot to a new file."""

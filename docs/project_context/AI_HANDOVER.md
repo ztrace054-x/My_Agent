@@ -49,3 +49,13 @@ Phase 04 finalization checks passed (56 tests, 14 compiled files, clean pip chec
 Use the README Phase 05 commands. Pass the same protected checkpoint on every invocation. An omitted checkpoint selects the legacy Phase 04 mode. Checkpoint enrollment assumes a previously trusted database. Missing or divergent files in checkpoint mode block use. See ARCHITECTURE.md for the crash boundary.
 
 Keep the checkpoint sibling lock file in place and use the same canonical checkpoint path for all copies. Stop writes to the old database before switching to a verified recovered copy. The lock provides local coordination across cooperating processes only.
+
+## Phase 06 · Durable authenticated review
+
+Phase 05 is backed up at b2155e18317570b6c5c18f20be9e9a2023fdf18f. The legacy graph still holds pending state in memory and persists self-reported decisions. Phase 06 is a separate service. See README for account setup and deployment validation.
+
+## Latest handover · 2026-11-22 (Asia/Dhaka)
+
+Re-inspected actual source, tests, README and project-context documents. Local main HEAD matches b2155e18317570b6c5c18f20be9e9a2023fdf18f. The current uncommitted Phase 06 code passed 85 tests, with 2 kernel checks skipped for EPERM; 15 additional synthetic acceptance checks passed. Compilation (22 files), pip check and credential-pattern scan (36 files, zero matches) passed. No source fix was demonstrated or made.
+
+The host refuses sudo under no-new-privileges; no temporary identities were created. SO_PEERCRED and Unix bind are blocked. Complete real isolated service/reviewer/submitter UID/GID acceptance on a permitting Linux host before claiming Phase 06 complete. Verify 2750/0660, outside-group denial, authenticated approval, submitter/revocation denial, direct state-file read/write denial, restart before/after approval, replay rejection and draft retrieval. Use only fresh temporary identities/state and synthetic evidence; stop on setup/kernel failure. Preserve production state and tatus --short. User requested no staging, commit or push; previous publication guidance is not authorization.

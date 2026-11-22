@@ -47,3 +47,15 @@ Local HEAD and the independently read GitHub main both pointed to e91d7aa42e2d5d
 Phase 05 local implementation adds rollback and replacement checks, exclusive backup and recovery, and interruption handling. The existing 56 tests and 10 new cases passed.
 
 Phase 05 concurrency hardening added a shared checkpoint lock and eight regression cases. The full suite passed 74 tests. Spawned processes verified single advancement across two copies, backup and recovery serialization, and lock release after process termination.
+
+## Phase 06 · Durable authenticated review
+
+Implemented the Phase 06 local socket protocol, durable request and decision events, authorization, replay and expiry gates, and recovery without rewriting prior audits.
+
+## 2026-11-22 · Phase 06 Work verification
+
+Verified expected main HEAD b2155e18317570b6c5c18f20be9e9a2023fdf18f and inspected all application/test source and project-context documentation. Full pytest: 85 passed, 2 skipped (SO_PEERCRED EPERM and Unix listener bind EPERM). Separate synthetic acceptance: 15 passed, covering distinct process restart before/after approval and replay/draft retrieval, submitter rejection, revoked reviewer draft rejection, declined draft rejection, malformed protocol frames, oversize frame rejection, directory mode validation and non-destructive repeated initialization. These checks do not establish distinct Linux account isolation.
+
+Privilege preflight sudo -n -l failed: sudo.conf belongs to UID 65534 instead of 0, and no-new-privileges prevents sudo running as root. Stopped privileged testing without creating accounts/groups or bypassing controls. Real 2750/0660 socket-group isolation and direct read/write denial for all six state-file classes remain pending on a permitting host.
+
+Compiled 22 Python files without writing bytecode. pip check found no broken requirements. A pattern scan of 36 source/test/config/document files found no recognized private-key, AWS, GitHub, OpenAI or JWT credential patterns; this is not a guarantee against arbitrary secrets. Existing source/test files were unchanged. Only verification notes were added to README, CURRENT_STATUS, AI_HANDOVER and this log. No stage, commit or push.

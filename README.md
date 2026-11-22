@@ -96,3 +96,49 @@ Backup ও recovery নতুন file তৈরি করে। Recovery-তে 
 সব database copy-তে একই canonical checkpoint path দিন। Relative path ও symlink একই path-এ resolve হলে একই lock নেয়। Checkpoint-এর hard-link alias বা আলাদা path ব্যবহার করবেন না। এক সময়ে শুধু একটি database copy-কে write করার জন্য চালু রাখুন। Recovery-তে একই বিশ্বস্ত checkpoint দিয়ে নতুন copy যাচাই করুন এবং সেটিকে চালু করার আগে পুরোনো copy-তে write বন্ধ করুন।
 
 অ্যাপ checkpoint-এর পাশে স্থায়ী `<checkpoint-name>.lock` ফাইল রাখে। অ্যাপ চলার সময় ফাইলটি মুছবেন না, নাম বদলাবেন না বা প্রতিস্থাপন করবেন না। Directory-টি সুরক্ষিত রাখুন এবং `flock` সমর্থন করে এমন filesystem ব্যবহার করুন। এটি advisory lock, তাই সব writer-কে checkpoint mode ও একই lock মেনে চলতে হবে। Database ও checkpoint দুটোই বদলানোর ক্ষমতা থাকলে এই lock সেই পরিবর্তন শনাক্ত করে না।
+
+## Phase 06 · যাচাইকৃত reviewer ও restart-এর পর approval
+
+Phase 06 আলাদা, opt-in লোকাল service। পুরোনো CLI ও audit আলাদা রাখুন। এই মোডে Linux kernel Unix socket-এর সংযোগকারী process-এর UID জানায়। Service সেই UID-কে allowlist ও নির্দিষ্ট request-এর reviewer-এর সঙ্গে মেলায়। কোনো password বা TCP listener লাগে না। নতুন Python dependency নেই।
+
+### Linux-এ প্রস্তুতি
+
+1. প্রশাসক একটি dedicated non-root service account ও পৃথক reviewer/submitter Linux account বরাদ্দ করবেন। Reviewer এবং submitter-কে socket access group-এ দিন। Service account-এর UID allowlist-এ দেবেন না। App code/venv এবং directory-গুলোর parent path ওই ব্যবহারকারীদের writable করবেন না।
+2. Service account-এর মালিকানায় একটি নতুন `STATE` directory (mode `0700`) এবং একটি আলাদা `SOCKET_DIR` (mode `2750`, group socket access group) তৈরি করুন। Group-কে socket directory-তে প্রবেশের অনুমতি দিন, লেখার অনুমতি দেবেন না। Socket নিজে `0660` হবে। এই path-গুলো repo-এর বাইরে রাখুন।
+3. STATE-এ বিদ্যমান scope format অনুযায়ী `scope.json` এবং `access.json` রাখুন। উদাহরণ `{"submitters":[1101],"reviewers":[1102]}`। প্রকৃত স্থানীয় UID ব্যবহার করুন। Revocation-এর জন্য allowlist atomically বদলান। UID পুনর্বণ্টনের আগে সংশ্লিষ্ট pending review বাতিল হিসেবে বিবেচনা করুন এবং নতুন review তৈরি করুন।
+4. Service account থেকে চালান (STATE ও SOCKET_DIR-এর আসল path বসান):
+
+```bash
+.venv/bin/python -m app.review_service --state STATE --initialize
+.venv/bin/python -m app.review_service --state STATE --socket SOCKET_DIR/review.sock
+```
+
+Initialize শুধু নতুন state-এর জন্য। পুরোনো audit database এখানে সরাবেন না। Client account থেকে `.venv/bin/python -m app.review_client --socket SOCKET_DIR/review.sock REQUEST.json` চালান।
+
+| কাজ | REQUEST.json-এর নমুনা |
+| --- | --- |
+| Submit | `{"action":"submit","asset_id":"sample-inventory","observation":"লোকাল তথ্য","reviewer_uid":1102}` |
+| সিদ্ধান্ত | `{"action":"decide","operation_id":"<submit response-এর ID>"}` |
+| Draft | `{"action":"draft","operation_id":"<একই ID>"}` |
+
+Client সিদ্ধান্ত নেওয়ার আগে preview দেখায় এবং terminal-এ `approve` বা `reject` চায়। অনুমোদিত UID সরাসরি protocol client চালাতেও পারে। Kernel account যাচাই করে, মানুষের উপস্থিতি বা নতুন করে login যাচাই করে না। Shared বা compromised account ব্যক্তি-পরিচয় নিশ্চিত করে না।
+
+### Restart, মেয়াদ ও recovery
+
+Pending review ৩০ মিনিট পর্যন্ত থাকে। Scope policy বা sanitized evidence বদলালে নতুন request দিন। Decision commit হওয়ার পরে reply হারালে আবার approve করবেন না। একই reviewer, operation ও মেয়াদের মধ্যে `draft` দিয়ে দেখুন। Service crash-এর পরে stale socket থাকলে service বন্ধ আছে নিশ্চিত করে শুধু ওই socket সরিয়ে restart করুন। Audit lock file রেখে দিন।
+
+Backup করার সময় service বন্ধ রাখুন এবং Phase 05 verified backup-এর সঙ্গে checkpoint, sanitized evidence files এবং trusted config-এর সুরক্ষিত snapshot রাখুন। নতুন private state directory-তে matching verified ledger copy ও evidence restore করুন। মূল state overwrite করবেন না। পুরোনো service বন্ধ রেখে cutover করুন। Missing evidence, checkpoint mismatch বা expired approval হলে draft বন্ধ থাকে। Checkpoint ও SQLite প্রকাশের মাঝখানে crash হলে স্বয়ংক্রিয় repair নেই। আলাদা বাহ্যিক trust anchor নেই।
+
+### সর্বশেষ যাচাই · ২০২৬-১১-২২
+
+Phase 06-এর পূর্ণ pytest suite: 85 passed, 2 skipped। অতিরিক্ত 15টি synthetic acceptance check পাস করেছে; approval-এর আগে ও পরে পৃথক process restart, replay blocking, submitter/revoked reviewer rejection এবং draft retrieval যাচাই হয়েছে domain স্তরে। 22টি Python file compile হয়েছে, pip check-এ broken requirements নেই, এবং 36টি source/test/config/doc file-এর পরিচিত credential-pattern scan-এ কোনো match নেই।
+
+এই Work host-এ SO_PEERCRED ও Unix socket bind EPERM দেয়; sudo-ও “no new privileges” কারণে চলেনি। কোনো temporary account/group তৈরি করা হয়নি। তাই বাস্তব পৃথক UID/GID, socket 0660, outside-group connection denial এবং ledger/checkpoint/lock/access/scope/evidence-এর সরাসরি read/write denial এখনো যাচাই বাকি। 2750 directory validation-এর local test পাস হলেও এটি group isolation-এর প্রমাণ নয়। নিয়ন্ত্রণ এড়িয়ে পরীক্ষা করা হয়নি। Phase 06 deployment acceptance সম্পূর্ণ নয়।
+
+এই যাচাইয়ে local main HEAD ছিল b2155e18317570b6c5c18f20be9e9a2023fdf18f; Phase 06 changes uncommitted। উপরের পুরোনো phase-এর status/Git বর্ণনা ঐতিহাসিক; বর্তমান runtime ফল এই অনুচ্ছেদে দেওয়া হলো।
+
+### Phase 06 integration package · ২০২৬-১১-২২
+
+এই handoff-এর পরের Work যাচাইয়ে Linux socketpair থেকে kernel UID পাওয়া গেছে। AF_UNIX stream socket তৈরির সময় EPERM পাওয়ায় live listener restart পরীক্ষা চালানো যায়নি। ওই পরীক্ষার capability probe এখন socket তৈরি ও bind উভয় জায়গার EPERM-এ skip করে। সার্ভিসের runtime কোড অপরিবর্তিত। পূর্ণ suite-এ ৮৬ পাস, ১ skip। Parrot Linux-এ পৃথক service, reviewer, submitter এবং socket group-এর বাইরের account দিয়ে acceptance চালান।
+
+`access.json`-এ reviewer ও submitter UID তালিকা আলাদা রাখুন এবং service UID বাদ দিন। একই UID দুই তালিকায় থাকলে সার্ভিস উভয় ভূমিকায় সেটিকে অনুমতি দেয়। একটি অনুমোদিত UID নিজের দায়িত্বের জন্য বরাদ্দ কাজেই ব্যবহার করুন।

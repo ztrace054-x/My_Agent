@@ -47,3 +47,7 @@ Local HEAD and the independently read GitHub main both pointed to e91d7aa42e2d5d
 Phase 05 uses CheckpointAudit as an opt-in ApprovalAudit adapter. A versioned canonical count and digest are compared under the SQLite writer lock. A temporary file is synced and atomically published before SQLite commits. Both resources cannot commit atomically together. A crash after publication and before commit blocks future use. SQLite backup snapshots are validated against the current checkpoint before exclusive publication.
 
 Checkpoint mode resolves the checkpoint path and takes an exclusive Linux `flock` on a persistent sibling lock file before opening the SQLite transaction. The lock remains held through commit or rollback and SQLite connection close. Enrollment, verification, writes, backup and recovery share this ordering. Lock failures stop the operation. The lock is advisory and assumes a protected directory, a filesystem with working flock semantics, and cooperating callers. Keep one active writer database per checkpoint, and avoid checkpoint hard-link aliases. See the README for recovery cutover.
+
+## Phase 06 · Durable authenticated review
+
+The Linux socket service derives the caller UID through SO_PEERCRED. The service-owned Phase 05 ledger stores versioned request and decision events. The same lock guards validation and the one-time decision write. Sanitized evidence is a private local file verified against the ledger hash. The durable service resumes domain state and does not serialize the LangGraph runtime.

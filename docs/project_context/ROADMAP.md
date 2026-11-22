@@ -22,3 +22,7 @@ Phase 04 implements local decision persistence and integrity validation. Possibl
 ## Phase 05 · Local audit checkpoints and recovery
 
 Phase 05 local implementation covers pinned verification, rollback detection and recovery to a new path. Independent external trust requires separately authorized infrastructure.
+
+## Phase 06 · Durable authenticated review
+
+Phase 06 deployment acceptance still requires distinct Linux accounts and a host Unix-socket integration run. Phase 07 is outside the current scope.
