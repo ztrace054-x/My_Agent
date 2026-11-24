@@ -1,0 +1,28 @@
+{
+  "base_commit": "8b7f0ab37fdfff9a637d63d9b8c3ffa94a371eef",
+  "executables": [
+    "preflight.sh",
+    "run_parrot_acceptance.sh"
+  ],
+  "host_cases": "NOT RUN",
+  "payload_sha256": {
+    "BASE_COMMIT.txt": "b54ca7e4840ef8fbd6d6a1b3228d4765b8420c674529b4efba9ae0f7872bb173",
+    "PHASE08_ACCOUNT_SETUP_BN.md": "62ed3af9c399b18df33e01a8d91f38f5c976792ea52629c237fe14735510e6d4",
+    "PHASE08_ARCHITECTURE.md": "396c9f7498f3e07e78723a9c5188cb4b56164c03c515552ca9a5ed6364e03d1b",
+    "PHASE08_MASTER_PLAN.md": "55130457376be2e848c377947eda7134f9f78bd4157e04de13e3a863cc5b69c5",
+    "PHASE08_REPORT_TEMPLATE.md": "3ffa3af0bed0a1b66b6b532338652241f4e61d396420542192533e528ceecd6d",
+    "PHASE08_RUNBOOK_BN.md": "d9b29dd3e1336455ebfdd3794a278ed9d188f8f8a0c14326acdecb1be6568c9c",
+    "PHASE08_SECURITY_TEST_MATRIX.md": "76b511fdc10d5fec5335ddf066b4acc76f610c2c5609f45da24aebe761109327",
+    "WORKMODE_RESULTS.json": "21c3a29de34d5a88e042253e20aefe992ebf1f4fbdcdaa17f647c558668d4b1b",
+    "acceptance.py": "588b4fbcbbf77cf66f1305912f8ca458828c40babd2bca21f0cc05b2e306c904",
+    "build_candidate.py": "26b642d24a9c87a5d33679f526d8a7eee430efd0e194fa5e9bf752af87e89cce",
+    "identity_evidence.py": "3477794a54f83918ed2ea95eedbcf4a6ffdfee3df5ae05b49d1b891e440b6855",
+    "isolation.py": "715eb48ee4f19447ba2e132f6d98c6d05be41c57d2e494a51a92b8330898ceac",
+    "k1_result.py": "8d3967c5a4be79e04a678aa6c1513ef3722c5480c7ab0cfcb80444bfae546ac0",
+    "lifecycle.py": "b37faa2cff77756ad1ee9c86dae230cfe4061e5ca25f780c2c09e9e7dd62e84c",
+    "preflight.sh": "405317a36b96c915f2fb4f3313cac1fb96a4a622a092db6f1996ed4e811e8407",
+    "run_parrot_acceptance.sh": "7448489b414cd6e20500bbe8e86ec538c97c7c5241dc4d7f2b7ac3916e7a4de2"
+  },
+  "release_status": "BLOCKED",
+  "version": "08A-RC3"
+}

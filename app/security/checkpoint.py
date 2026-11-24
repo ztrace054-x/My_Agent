@@ -1,4 +1,5 @@
 """Opt-in audit verification against a separately protected local checkpoint."""
+import json
 import os
 import sqlite3
 import stat
@@ -6,12 +7,12 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from app.security.audit import ApprovalAudit, AuditError, canonical
+from app.security.audit import ApprovalAudit, AuditError, canonical, digest
 
 try:
     import fcntl
 except ImportError:
-    fcntl = None
+    fcntl = None  # type: ignore[assignment]  # Optional on non-POSIX hosts.
 
 
 def publish(path: Path, write, *, replace: bool = False) -> None:
@@ -46,7 +47,8 @@ class CheckpointAudit(ApprovalAudit):
         except (OSError, RuntimeError, ValueError) as error:
             raise AuditError("Cannot resolve audit paths") from error
         self.lock_path = self.checkpoint.with_name(self.checkpoint.name + ".lock")
-        if database in (self.checkpoint, self.lock_path):
+        self.intent = self.checkpoint.with_name(self.checkpoint.name + ".intent")
+        if database in (self.checkpoint, self.lock_path, self.intent):
             raise AuditError("Database and checkpoint must be separate")
         self._opened = True  # Phase 05 never creates an absent database implicitly.
 
@@ -65,8 +67,10 @@ class CheckpointAudit(ApprovalAudit):
                         or info.st_uid != os.geteuid() or info.st_nlink != 1):
                     raise AuditError("Unsafe checkpoint lock file")
                 fcntl.flock(fd, fcntl.LOCK_EX)
+                self.recover_intent()
                 with super().transaction() as connection:
                     yield connection
+                self.recover_intent()
             finally:
                 os.close(fd)
         except (OSError, ValueError) as error:
@@ -101,8 +105,62 @@ class CheckpointAudit(ApprovalAudit):
     def append_checked(self, connection, verified_head, operation, event):
         """Append within the caller's already verified checkpoint transaction."""
         head = self.append(connection, *verified_head, operation, event)
-        # Publication and SQLite commit are separate. An interruption blocks use.
+        payload = connection.execute(
+            "SELECT payload FROM events WHERE operation=?", (operation,)
+        ).fetchone()[0]
+        identity = self.path.stat()
+        intent = {"version": 1, "database": [identity.st_dev, identity.st_ino],
+                  "payload": payload, "digest": head[1]}
+        encoded = canonical(intent).encode()
+        if len(encoded) > 4 * 1024 * 1024:
+            raise AuditError("Checkpoint mutation exceeds recovery limit")
+        publish(self.intent, lambda file: file.write(encoded))
         publish(self.checkpoint, lambda file: file.write(self.encoded(head)), replace=True)
+
+    def recover_intent(self) -> None:
+        """Called only under the exclusive checkpoint lock, outside a caller transaction."""
+        try:
+            fd = os.open(self.intent, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as file:
+                info = os.fstat(fd)
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                        or info.st_mode & 0o077):
+                    raise AuditError("Unsafe recovery intent")
+                raw = file.read(4 * 1024 * 1024 + 1)
+        except FileNotFoundError:
+            return
+        if len(raw) > 4 * 1024 * 1024:
+            raise AuditError("Invalid recovery intent")
+        try:
+            intent = json.loads(raw)
+            identity = self.path.stat()
+            if (intent["version"] != 1 or intent["database"] != [identity.st_dev, identity.st_ino]
+                    or digest(intent["payload"]) != intent["digest"]):
+                raise AuditError("Recovery intent identity or digest mismatch")
+            event = json.loads(intent["payload"])
+            count = event["sequence"]
+            if type(count) is not int or count < 1 or not isinstance(event["operation"], str):
+                raise AuditError("Invalid recovery event")
+            old = (count - 1, event["previous"])
+            new = (count, intent["digest"])
+        except (KeyError, ValueError, AttributeError, TypeError, RecursionError) as error:
+            raise AuditError("Invalid recovery intent") from error
+        with super().transaction() as connection:
+            head = self.validate(connection)
+            with self.checkpoint.open("rb") as file:
+                pin = file.read(513)
+            if pin == self.encoded(new) and head == old:
+                result = self.append(connection, *head, event["operation"], event)
+                if result != new:
+                    raise AuditError("Recovery event mismatch")
+            elif not (head in (old, new) and pin == self.encoded(head)):
+                raise AuditError("Audit checkpoint mismatch")
+        self.intent.unlink()
+        directory = os.open(self.intent.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
 
     def copy_verified(self, destination: Path) -> int:
         """Copy a coherent, pinned snapshot to a new file."""
@@ -111,11 +169,11 @@ class CheckpointAudit(ApprovalAudit):
 
             def snapshot(file):
                 source_uri = self.path.absolute().as_uri() + "?mode=ro"
-                with closing(sqlite3.connect(source_uri, uri=True)) as source:
-                    with closing(sqlite3.connect(file.name)) as target:
-                        source.backup(target)
-                        if self.checked_head(target) != head:
-                            raise AuditError("Backup checkpoint mismatch")
+                with (closing(sqlite3.connect(source_uri, uri=True)) as source,
+                      closing(sqlite3.connect(file.name)) as target):
+                    source.backup(target)
+                    if self.checked_head(target) != head:
+                        raise AuditError("Backup checkpoint mismatch")
 
             publish(destination, snapshot)
             return head[0]

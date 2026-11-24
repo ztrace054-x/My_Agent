@@ -41,11 +41,14 @@ class ScopeRequest(BaseModel):
     asset_id: object
 
 
+DecisionReason = Literal["allowed", "invalid_asset_id", "excluded_asset", "unknown_asset"]
+
+
 class ScopeDecision(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     allowed: bool
-    reason_code: Literal["allowed", "invalid_asset_id", "excluded_asset", "unknown_asset"]
+    reason_code: DecisionReason
     policy_version: int
 
 
@@ -72,6 +75,7 @@ class ScopeDecisionEngine:
         self._excluded = frozenset(validated.excluded_assets)
 
     def decide(self, request: ScopeRequest) -> ScopeDecision:
+        reason: DecisionReason
         asset = request.asset_id
         if not valid_asset_id(asset):
             reason = "invalid_asset_id"

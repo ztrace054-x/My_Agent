@@ -1,5 +1,7 @@
 # MY_AGENT
 
+Phase 08A RC3 review candidate. The distribution root contains RELEASE_NOTES.md, TEST_REPORT.md, README_BN.md and the current acceptance matrix. Deployment status remains BLOCKED until all 24 Parrot host cases pass. RC3 corrects the R6 second-reviewer acceptance false PASS and strengthens K2 peer-identity evidence. The current RC3 review and verification limits are documented in `docs/RC3-REVIEW.md`. Earlier phase reports below are historical.
+
 স্থানীয় ইনভেন্টরির পর্যবেক্ষণ পর্যালোচনা করে প্রতিরক্ষামূলক রিপোর্টের খসড়া তৈরির Python প্রকল্প। LangGraph প্রথমে asset ID allowlist-এ আছে কি না দেখে। তারপর পর্যবেক্ষণ দেখিয়ে মানুষের সিদ্ধান্তের জন্য থামে। বৈধ অনুমোদন পেলেই খসড়া টার্মিনালে দেখায়।
 
 **বর্তমান অবস্থা:** Phase 03-এর Scope Intelligence যাচাই সম্পন্ন। পুরো suite-এ ৪৮টি পরীক্ষা পাস করেছে। Phase 02.1-এর লোকাল যাচাই সম্পন্ন। pytest-এ ২৪টি পরীক্ষা পাস করেছে। পরিচিত secret pattern ও terminal control character checkpoint-এ যাওয়ার আগে সরানো হয়। অচেনা secret format বাদ পড়ে যেতে পারে, তাই আগে থেকেই evidence পরিষ্কার করুন। অনুমোদন চলতি প্রক্রিয়ার মেমরিতে থাকে।
@@ -110,10 +112,10 @@ Phase 06 আলাদা, opt-in লোকাল service। পুরোনো C
 
 ```bash
 .venv/bin/python -m app.review_service --state STATE --initialize
-.venv/bin/python -m app.review_service --state STATE --socket SOCKET_DIR/review.sock
+.venv/bin/python -m app.review_service --state STATE --socket SOCKET_DIR/review.sock --socket-gid SOCKET_GID
 ```
 
-Initialize শুধু নতুন state-এর জন্য। পুরোনো audit database এখানে সরাবেন না। Client account থেকে `.venv/bin/python -m app.review_client --socket SOCKET_DIR/review.sock REQUEST.json` চালান।
+Initialize শুধু নতুন state-এর জন্য। পুরোনো audit database এখানে সরাবেন না। Client account থেকে `.venv/bin/python -m app.review_client --socket SOCKET_DIR/review.sock --socket-gid SOCKET_GID REQUEST.json` চালান।
 
 | কাজ | REQUEST.json-এর নমুনা |
 | --- | --- |
@@ -160,3 +162,6 @@ Preview-তে `Possible missing inventory owner` ও `Confidence: unverified` �
 Input JSON-এ স্থানীয় `asset_id`, `evidence.owner_status` (`listed`, `missing` বা `unknown`) এবং আগে থেকে পরিষ্কার করা `evidence.observation` দিন। Scope v1-এর allowlist-এ ID স্পষ্টভাবে লিখুন। Exclusion আগে কার্যকর হয়। `--phase07` হলো offline mock mode। এই CLI-তে নাম স্বঘোষিত এবং pending state চলতি process-এ থাকে। Authenticated review-এর জন্য বিদ্যমান Phase 06 service ব্যবহার করুন।
 
 ভবিষ্যতে অনুমোদিত defensive assessment-এর জন্য `app.providers.AssessmentProvider` interface ব্যবহার করা যাবে। Provider বাছাই opt-in রাখুন, credential environment বা secret manager থেকে নিন, এবং input সীমা, redaction, timeout ও output validation বজায় রাখুন। বর্তমান demo-তে API key লাগে না।
+
+
+Phase 08A deployment and acceptance instructions are in [docs/PHASE08A_RUNBOOK.md](docs/PHASE08A_RUNBOOK.md).

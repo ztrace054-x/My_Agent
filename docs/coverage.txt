@@ -1,0 +1,21 @@
+Name                              Stmts   Miss  Cover
+-----------------------------------------------------
+app/__main__.py                      96     11    89%
+app/core/config.py                   23      2    91%
+app/core/models.py                   20      0   100%
+app/modules/evidence.py              15      0   100%
+app/modules/report.py                 4      0   100%
+app/providers/__init__.py            16      1    94%
+app/review_client.py                 39     27    31%
+app/review_service.py               235    101    57%
+app/security/audit.py                74      2    97%
+app/security/checkpoint.py          142     13    91%
+app/security/redaction.py            16      0   100%
+app/security/review_events.py        40      1    98%
+app/security/reviewer_auth.py        10      1    90%
+app/security/scope.py                19      8    58%
+app/security/scope_policy.py         63      0   100%
+app/workflows/durable_review.py     132      9    93%
+app/workflows/review.py             113      6    95%
+-----------------------------------------------------
+TOTAL                              1057    182    83%

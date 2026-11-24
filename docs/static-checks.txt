@@ -1,0 +1,10 @@
+18	I001   	[*] unsorted-imports
+ 8	SIM117 	[-] multiple-with-statements
+ 3	PLW1510	[ ] subprocess-run-without-check
+ 2	BLE001 	[ ] blind-except
+ 2	B023   	[ ] function-uses-loop-variable
+ 1	SIM905 	[*] split-static-string
+ 1	TRY004 	[ ] type-check-without-type-error
+ 1	F401   	[*] unused-import
+Found 36 errors.
+[*] 22 fixable with `--fix`.

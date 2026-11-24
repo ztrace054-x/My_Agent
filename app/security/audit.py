@@ -24,6 +24,14 @@ def digest(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def create_schema(connection: sqlite3.Connection) -> None:
+    connection.execute(SCHEMA)
+    connection.execute("CREATE TABLE chain_head (count INTEGER, digest TEXT)")
+    connection.execute("INSERT INTO chain_head VALUES (0, ?)", (GENESIS,))
+    connection.execute("PRAGMA user_version = 1")
+    connection.commit()
+
+
 class ApprovalAudit:
     def __init__(self, path: Path):
         self.path = path
@@ -40,11 +48,7 @@ class ApprovalAudit:
                 with self.path.open("xb") as new_file:
                     os.fchmod(new_file.fileno(), 0o600)
                     connection = sqlite3.connect(self.path)
-                    connection.execute(SCHEMA)
-                    connection.execute("CREATE TABLE chain_head (count INTEGER, digest TEXT)")
-                    connection.execute("INSERT INTO chain_head VALUES (0, ?)", (GENESIS,))
-                    connection.execute("PRAGMA user_version = 1")
-                    connection.commit()
+                    create_schema(connection)
             except FileExistsError:
                 connection = sqlite3.connect(self.path.absolute().as_uri() + "?mode=rw", uri=True)
             self._opened = True
