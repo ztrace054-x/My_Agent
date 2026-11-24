@@ -45,8 +45,8 @@ From the verified root with effective administrator authorization, run:
 
 ```sh
 cd /opt/my-agent
-sudo /opt/my-agent-venv/bin/python -B -m verification.acceptance \
-  --fixture /etc/my-agent/phase08a-fixture.json --with-expiry
+bash verification/run_parrot_acceptance.sh /opt/my-agent-venv phase08a-fixed \
+  "$EXPECTED_RELEASE_COMMIT" /etc/my-agent/phase08a-fixture.json
 ```
 
 This initializes the disposable fixture only, exercises the supplied A1–L4 cases using the current identities, stops and restarts the service, and emits JSON including a status for every case. With `--with-expiry` it waits just over 30 minutes. Omit the option for a shorter run with I3 reported as NOT RUN. Each run requires a new disposable state directory. The harness neither creates accounts nor modifies membership. The automated role requests use synthetic observations and the authenticated API. For the separate interactive reviewer workflow, use the service-pinned client in the reviewer login and perform approval on the terminal.

@@ -1,6 +1,6 @@
 # MY_AGENT
 
-Phase 08A RC3 review candidate. The distribution root contains RELEASE_NOTES.md, TEST_REPORT.md, README_BN.md and the current acceptance matrix. Deployment status remains BLOCKED until all 24 Parrot host cases pass. RC3 corrects the R6 second-reviewer acceptance false PASS and strengthens K2 peer-identity evidence. The current RC3 review and verification limits are documented in `docs/RC3-REVIEW.md`. Earlier phase reports below are historical.
+Current release and validation status: [Phase 08A fixed candidate](docs/FIXED_RELEASE.md). The distribution README contains the offline installation and exact host gate. Earlier phase descriptions and results below are historical.
 
 স্থানীয় ইনভেন্টরির পর্যবেক্ষণ পর্যালোচনা করে প্রতিরক্ষামূলক রিপোর্টের খসড়া তৈরির Python প্রকল্প। LangGraph প্রথমে asset ID allowlist-এ আছে কি না দেখে। তারপর পর্যবেক্ষণ দেখিয়ে মানুষের সিদ্ধান্তের জন্য থামে। বৈধ অনুমোদন পেলেই খসড়া টার্মিনালে দেখায়।
 

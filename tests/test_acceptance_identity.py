@@ -133,3 +133,69 @@ def test_temporary_r6_command_drops_privileges_and_sets_only_fixture_groups():
     assert "--inh-caps=-all" in command
     assert "--ambient-caps=-all" in command
     assert "--no-new-privs" in command
+
+
+def test_subprocess_diagnostic_does_not_publish_child_data():
+    import subprocess
+    from verification.acceptance import subprocess_detail
+
+    error = subprocess.CalledProcessError(
+        1, ["python", "--helper", "identity_evidence", "secret-argument"],
+        output="secret-output", stderr="secret-data\nValueError: Missing required kernel-peer identity evidence\n",
+    )
+    assert subprocess_detail(error) == {
+        "step": "identity_evidence", "exit_code": 1, "reason": "missing_peer_event",
+    }
+    error.stderr = b"unrecognized secret"
+    error.cmd = ["--helper", "secret-label"]
+    assert subprocess_detail(error) == {"step": "child", "exit_code": 1, "reason": "child_exit"}
+
+
+@pytest.mark.parametrize("malformation", ["missing_operation", "boolean_uid"])
+def test_incomplete_or_mistyped_identity_record_cannot_match(tmp_path, malformation):
+    record = event(1, "unknown", None, "unauthorized_peer")
+    if malformation == "missing_operation":
+        del record["operation_id"]
+    else:
+        record["uid"] = True
+    with pytest.raises(ValueError, match="Invalid peer-identity evidence record"):
+        verify_peer_identity_events(make_log(tmp_path, [record]), [[1, "unknown", None, "unauthorized_peer"]])
+
+
+def test_r6_restores_access_if_update_helper_fails_after_publish(monkeypatch):
+    from verification.acceptance import Acceptance
+
+    runner = Acceptance.__new__(Acceptance)
+    runner.roles = {"outsider": {"uid": 33}}
+    original = {"reviewers": [22], "submitters": [11]}
+    writes = []
+
+    def action(role, command, data):
+        writes.append(data)
+        if len(writes) == 1:
+            raise RuntimeError("lost helper acknowledgement")
+
+    monkeypatch.setattr(runner, "action", action)
+    with pytest.raises(RuntimeError, match="lost helper acknowledgement"):
+        runner.second_reviewer("a" * 32, original)
+    assert writes == [{"reviewers": [22, 33], "submitters": [11]}, original]
+
+
+def test_fifo_evidence_is_rejected_without_waiting_for_writer(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    path = tmp_path / "events"
+    os.mkfifo(path, 0o600)
+    script = """from pathlib import Path
+import sys
+from verification.identity_evidence import verify_peer_identity_events
+try:
+    verify_peer_identity_events(Path(sys.argv[1]), [[1, 'preview', 'a'*32, 'denied']])
+except PermissionError:
+    pass
+else:
+    raise AssertionError('accepted FIFO')
+"""
+    subprocess.run([sys.executable, "-B", "-c", script, str(path)], timeout=5, check=True)

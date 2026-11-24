@@ -63,7 +63,7 @@ def exchange(connection, review, events=None, uid=None):
         outcome = response["status"]
     except ReviewDenied as error:
         outcome = "expired" if str(error) == "Review expired" else "denied"
-        if outcome == "expired":
+        if outcome == "expired" or action == "preview":
             operation = request.get("operation_id")
         response = {"status": "blocked"}
     except AuditError:

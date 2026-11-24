@@ -179,3 +179,18 @@ with audit.transaction() as connection:
     assert audit.verify() == expected
     assert audit.verify() == expected
     assert not audit.intent.exists()
+
+
+def test_denied_request_does_not_log_unvalidated_operation(tmp_path):
+    from app.workflows.durable_review import ReviewDenied
+
+    connection = Mock()
+    connection.recv.return_value = b'{"action":"preview","operation_id":"sensitive text"}\n'
+    review = Mock()
+    review.handle.side_effect = ReviewDenied("Unauthorized peer")
+    events = ReviewEvents(tmp_path)
+    exchange(connection, review, events, uid=123)
+    record = json.loads(events.path.read_bytes())
+    assert (record["action"], record["operation_id"], record["outcome"]) == ("preview", None, "denied")
+    assert "sensitive text" not in events.path.read_text()
+    connection.sendall.assert_called_once_with(b'{"status":"blocked"}\n')

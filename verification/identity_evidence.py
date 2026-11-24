@@ -27,7 +27,7 @@ def verify_peer_identity_events(path: Path, expected) -> int:
     if not required:
         raise ValueError("At least one peer-identity event is required")
 
-    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW
+    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
     fd = os.open(path, flags)
     try:
         info = os.fstat(fd)
@@ -47,7 +47,12 @@ def verify_peer_identity_events(path: Path, expected) -> int:
         if not line:
             continue
         record = json.loads(line)
-        if not isinstance(record, dict):
+        if (not isinstance(record, dict)
+                or not {"uid", "action", "operation_id", "outcome"} <= record.keys()
+                or (record["uid"] is not None and type(record["uid"]) is not int)
+                or not isinstance(record["action"], str)
+                or (record["operation_id"] is not None and not isinstance(record["operation_id"], str))
+                or not isinstance(record["outcome"], str)):
             raise ValueError("Invalid peer-identity evidence record")
         observed.add((record.get("uid"), record.get("action"),
                       record.get("operation_id"), record.get("outcome")))

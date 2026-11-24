@@ -29,6 +29,35 @@ def require(condition):
         raise ValueError("Unexpected acceptance result")
 
 
+def subprocess_detail(error):
+    """Publish fixed labels and exit status only. Child streams may contain evidence."""
+    args = error.cmd if isinstance(error.cmd, (list, tuple)) else []
+    step = "child"
+    if "--helper" in args:
+        index = args.index("--helper") + 1
+        if index < len(args) and args[index] in (
+            "access", "identity_evidence", "request", "integrity", "invalid_frame", "expired",
+        ):
+            step = args[index]
+    elif "-c" in args:
+        step = "identity_probe"
+    stderr = error.stderr or ""
+    if isinstance(stderr, bytes):
+        stderr = stderr.decode("utf-8", errors="replace")
+    lines = stderr.splitlines()
+    last = lines[-1] if lines else ""
+    reason = "child_exit"
+    if last == "ValueError: Missing required kernel-peer identity evidence":
+        reason = "missing_peer_event"
+    elif last.startswith("PermissionError:"):
+        reason = "permission_denied"
+    elif last.startswith("ModuleNotFoundError:"):
+        reason = "module_unavailable"
+    elif last.startswith("setpriv:"):
+        reason = "setpriv_failure"
+    return {"step": step, "exit_code": error.returncode, "reason": reason}
+
+
 def helper(command, state, endpoint, service_uid):
     data = json.load(sys.stdin)
     if command == "request":
@@ -142,11 +171,11 @@ class Acceptance:
     def second_reviewer(self, operation, original):
         """Prove a distinct allowlisted reviewer cannot open another reviewer's operation."""
         alternate = self.roles["outsider"]
-        self.action("service", "access", {
-            "reviewers": original["reviewers"] + [alternate["uid"]],
-            "submitters": original["submitters"],
-        })
         try:
+            self.action("service", "access", {
+                "reviewers": original["reviewers"] + [alternate["uid"]],
+                "submitters": original["submitters"],
+            })
             actual = self.as_role(
                 "outsider", "-c",
                 "import json, os; print(json.dumps([os.geteuid(), os.getegid(), sorted(os.getgroups())]))",
@@ -284,8 +313,6 @@ class Acceptance:
             with report.open("rb") as stream:
                 xml = stream.read(1_048_577)
             self.results["K1"] = classify_k1(result.returncode, xml) if len(xml) <= 1_048_576 else "FAIL"
-            print(result.stdout.decode(errors="replace"), end="", file=sys.stderr)
-            print(result.stderr.decode(errors="replace"), end="", file=sys.stderr)
             if self.results["K1"] == "FAIL":
                 raise ValueError("K1 did not produce exactly one successful identity test")
         self.current = "I2"
@@ -318,20 +345,6 @@ class Acceptance:
         finally:
             self.action("service", "access", original)
         self.mark("R7")
-        self.current = "K2"
-        required_identity_events = [
-            [original["submitters"][0], "submit", operation, "pending"],
-            [original["submitters"][0], "preview", operation, "denied"],
-            [original["reviewers"][0], "preview", operation, "pending"],
-            [original["reviewers"][0], "decide", operation, "approved"],
-            [original["reviewers"][0], "draft", operation, "drafted"],
-            [self.roles["outsider"]["uid"], "preview", operation, "denied"],
-            [self.service_uid, "unknown", None, "unauthorized_peer"],
-            [original["submitters"][0], "unknown", None, "unauthorized_peer"],
-        ]
-        identity_result = self.action("service", "identity_evidence", required_identity_events)
-        require(identity_result["matched"] == len(required_identity_events))
-        self.mark("K2")
         self.current = "R9"
         for frame in ("json", "duplicate", "nonfinite"):
             require(self.action("reviewer", "invalid_frame", frame)["status"] == "blocked")
@@ -350,6 +363,20 @@ class Acceptance:
         self.request("reviewer", "drafted", "draft", operation_id=operation)
         self.decision(operation, binding, True, "blocked")
         self.mark("R3")
+        self.current = "K2"
+        required_identity_events = [
+            [original["submitters"][0], "submit", operation, "pending"],
+            [original["submitters"][0], "preview", operation, "denied"],
+            [original["reviewers"][0], "preview", operation, "pending"],
+            [original["reviewers"][0], "decide", operation, "approved"],
+            [original["reviewers"][0], "draft", operation, "drafted"],
+            [self.roles["outsider"]["uid"], "preview", operation, "denied"],
+            [self.service_uid, "unknown", None, "unauthorized_peer"],
+            [original["submitters"][0], "unknown", None, "unauthorized_peer"],
+        ]
+        identity_result = self.action("service", "identity_evidence", required_identity_events)
+        require(identity_result["matched"] == len(required_identity_events))
+        self.mark("K2")
         self.current = "R4"
         rejected = self.submit()
         second = self.request("reviewer", "pending", "preview", operation_id=rejected)
@@ -446,7 +473,12 @@ def main():
         current = runner.current if runner else None
         if current in results:
             results[current] = "FAIL"
-        print(canonical({"result": "FAIL", "case": current, "category": type(error).__name__, "cases": results}))
+        report = {"result": "FAIL", "case": current, "category": type(error).__name__, "cases": results}
+        if isinstance(error, subprocess.CalledProcessError):
+            report["detail"] = subprocess_detail(error)
+            if isinstance(error.__context__, subprocess.CalledProcessError):
+                report["prior_detail"] = subprocess_detail(error.__context__)
+        print(canonical(report))
         return 1
     finally:
         if runner is not None and runner.process is not None:

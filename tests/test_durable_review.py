@@ -323,3 +323,28 @@ def test_interrupted_submit_can_reuse_last_evidence_slot(review, monkeypatch):
     assert review.audit.verify() == 1
     with pytest.raises(ReviewDenied, match="Evidence quota"):
         review.handle(11, {**request, "request_id": "2" * 32})
+
+
+def test_r6_peer_denial_reaches_evidence_helper(review):
+    from app.security.audit import canonical
+    from app.security.review_events import ReviewEvents
+
+    # exchange receives the already authenticated peer UID from serve_peer.
+    alternate = 33
+    operation = submit(review)
+    (review.directory / "access.json").write_text(canonical(
+        {"reviewers": [22, alternate], "submitters": [11]}
+    ))
+    events = ReviewEvents(review.directory)
+    client, server = socket.socketpair()
+    with client, server:
+        client.sendall(canonical({"action": "preview", "operation_id": operation}).encode() + b"\n")
+        exchange(server, review, events, uid=alternate)
+        assert json.loads(client.recv(1024)) == {"status": "blocked"}
+    expected = [[alternate, "preview", operation, "denied"]]
+    subprocess.run(
+        [sys.executable, "-B", "-m", "verification.acceptance", "--helper", "identity_evidence",
+         "--state", str(review.directory), "--service-uid", str(os.geteuid())],
+        input=canonical(expected), text=True, capture_output=True, check=True,
+    )
+    assert review.audit.verify() == 1
