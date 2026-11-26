@@ -1,0 +1,11 @@
+{
+  "fixture_id": "synthetic-ownership-missing-v1",
+  "version": 1,
+  "facts": [
+    {
+      "evidence_ref": "E1",
+      "fact_type": "declared_owner_status",
+      "value": "missing"
+    }
+  ]
+}
