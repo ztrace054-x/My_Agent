@@ -1,0 +1,24 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {MockService} from './dist/mock.js';
+test('isolated conversations, validation, streaming, metadata and history',async()=>{
+ const service=new MockService(),one=service.create(),two=service.create();
+ assert.throws(()=>service.submit(one.id,' '));assert.throws(()=>service.submit(999,'test'));
+ assert.throws(()=>service.submit(one.id,'x'.repeat(4001)));
+ service.submit(one.id,'code example','demo.txt');let answer='';
+ for await(const chunk of service.reply(one.id))answer+=chunk;
+ assert.match(answer,/```json/);assert.equal(one.messages[1].text,answer);
+ assert.equal(one.messages[0].file,'demo.txt');assert.equal(two.messages.length,0);assert.equal(service.list().length,2);
+});
+test('separate messages generate identical deterministic replies',async()=>{
+ const service=new MockService();
+ async function example(){
+   const chat=service.create();
+   service.submit(chat.id,'Review findings');
+   const chunks=[];
+   for await(const chunk of service.reply(chat.id))chunks.push(chunk);
+   assert.ok(chunks.length>1);
+   return chunks.join('');
+ }
+ assert.equal(await example(),await example());
+});
