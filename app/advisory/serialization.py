@@ -118,6 +118,8 @@ def validate_final_request_bytes(payload: bytes) -> dict[str, Any]:
             or decoded["fixture_version"] != FIXTURE_VERSION
             or decoded["fixture_sha256"] != FIXTURE_SHA256):
         raise RequestError("serialized_request_metadata_invalid")
+    # The required req_ prefix hides a leading credential from raw token-boundary checks.
+    require_clean_request_bytes(decoded["request_id"].removeprefix("req_").encode("ascii"))
     if type(decoded["facts"]) is not list or len(decoded["facts"]) != 1:
         raise RequestError("serialized_request_facts_invalid")
     refs: set[str] = set()
