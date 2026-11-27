@@ -194,7 +194,8 @@ class ConversationAPI(unittest.TestCase):
             path,auth,body=observations[0]
             self.assertEqual(path,"/v1/chat/completions")
             self.assertTrue(auth and body["stream"])
-            self.assertEqual(body["messages"],[dict(role="user",content="test")])
+            self.assertEqual(body["messages"][0]["role"], "system")
+            self.assertEqual(body["messages"][1:],[dict(role="user",content="test")])
             self.assertEqual(self.req("GET","provider")[1]["state"],"CONNECTED")
             self.assertEqual(self.events(self.submit("reject")[1]["id"])[-1]["error"],"provider_auth")
             self.assertEqual(self.req("GET","provider")[1]["state"],"ERROR")

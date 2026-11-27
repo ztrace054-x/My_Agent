@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from typing import Protocol, Iterator
 from urllib.parse import urlsplit
 
+from .instructions import wire_messages
+
 class ProviderFailure(Exception):
     pass
 
@@ -94,7 +96,7 @@ class ChatCompletions:
         try:
             control.check()
             conn.request("POST",u.path.rstrip("/")+"/chat/completions",
-                         json.dumps(dict(model=self.model,messages=[{"role":m["role"],"content":m["text"]} for m in messages],stream=True)).encode(),
+                         json.dumps(dict(model=self.model,messages=wire_messages(messages),stream=True)).encode(),
                          {"Authorization":"Bearer "+self.config.key,"Content-Type":"application/json","Accept":"text/event-stream"})
             response=conn.getresponse()
             if hasattr(self,"observe_headers"):

@@ -44,7 +44,7 @@ def test_gemini_wire_and_errors(status):
         transport.assert_called_once_with('generativelanguage.googleapis.com',None,timeout=5)
         args=conn.request.call_args.args
         assert args[1]=='/v1beta/openai/chat/completions'
-        assert json.loads(args[2])['messages']==[{'role':'user','content':'Hi'}]
+        assert json.loads(args[2])['messages'][1:]==[{'role':'user','content':'Hi'}]
         assert args[3]['Authorization']=='Bearer synthetic-key'
         conn.close.assert_called_once()
 
