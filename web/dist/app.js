@@ -50,7 +50,7 @@ function chat(){
 function showFile(){const box=$('#fileName');box.textContent=file?'Local only (not sent) · '+file+'　':'';if(file&&!busy){const b=document.createElement('button');b.textContent='×';b.setAttribute('aria-label','Remove attachment');b.onclick=()=>{file='';showFile();};box.appendChild(b);}}
 function explain(e        ){
  const code=e instanceof Error?e.message:'service_error';
- if(code==='provider_not_configured')return 'Set MY_AGENT_BASE_URL, MY_AGENT_MODEL and MY_AGENT_API_KEY on the server, then restart.';
+ if(code==='provider_not_configured')return 'Set the selected provider’s API key on the server (GEMINI_API_KEY or GROQ_API_KEY), then restart.';
  if(code==='invalid_provider_configuration')return 'Check the provider URL, name, model and timeout on the server, then restart.';
  if(code==='groq_quota_stop')return 'Groq quota reached. Requests are paused pending owner review.';
  if(code==='confirm_free_plan')return 'Confirm the organization is on the Free plan before sending.';
@@ -83,13 +83,13 @@ async function openChat(cid       ,newChat=false){
 }
 async function submit(){
  if(busy||loading||!draft.trim())return;
- const groq=provider.provider==="GroqCloud";
- if(groq&&!window.confirm("Approve sending this message and recent conversation history to Groq? Continue only for data authorized for Groq."))return;
+ const cloud=["GroqCloud","Gemini"].includes(provider.provider);
+ if(cloud&&!window.confirm("Approve sending this message and recent conversation history to "+provider.provider+"? Continue only for data authorized for this provider."))return;
  busy=true;error='';render();
  try{
    if(!current.id)current={...await api('conversations',{}),messages:[]};
    if(!pending||pending.cid!==current.id||pending.text!==draft)pending={cid:current.id,text:draft,key:requestId()};
-   const result=await api('conversations/'+current.id+'/messages',{text:draft,request_id:pending.key,...(groq?{approved_context:true}:{})});
+   const result=await api('conversations/'+current.id+'/messages',{text:draft,request_id:pending.key,...(cloud?{approved_context:true}:{})});
    draft='';file='';pending=null;
    await refresh(current.id);current.messages=current.messages.filter(m=>m.id!==result.id);
    await watch(result.id);

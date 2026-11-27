@@ -176,6 +176,19 @@ class GroqFree(ChatCompletions):
                 if type(usage.get(name)) is int:
                     self.metrics[name]=usage[name]
 
+class Gemini(ChatCompletions):
+    """Google's fixed OpenAI-compatible endpoint; credentials stay server-side."""
+    def __init__(self, timeout):
+        model = os.getenv("MY_AGENT_MODEL") or "gemini-2.5-flash"
+        key = os.getenv("GEMINI_API_KEY", "")
+        if not re.fullmatch(r"gemini-[\w.-]{1,140}", model) or any(
+            ord(c) < 33 or ord(c) > 126 for c in key
+        ):
+            raise ValueError("invalid_provider_configuration")
+        super().__init__(Config("Gemini", model,
+            "https://generativelanguage.googleapis.com/v1beta/openai", key, timeout))
+
+
 class InvalidProfile:
     name = "Invalid configuration"
     model = ""
@@ -189,7 +202,13 @@ class InvalidProfile:
 
 def configured_provider():
     try:
-        return GroqFree(Config.load().timeout)
+        timeout = Config.load().timeout
+        selected = os.getenv("MY_AGENT_PROVIDER", "GroqCloud").strip().lower()
+        if selected == "gemini":
+            return Gemini(timeout)
+        if selected in ("groq", "groqcloud"):
+            return GroqFree(timeout)
+        raise ValueError("invalid_provider_configuration")
     except ValueError:
         return InvalidProfile()
 

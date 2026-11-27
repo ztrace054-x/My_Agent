@@ -5,7 +5,7 @@ import json
 import uuid
 
 def call(method, path, body=None):
-    conn=http.client.HTTPConnection("127.0.0.1",8000,timeout=190)
+    conn=http.client.HTTPConnection("127.0.0.1",8001,timeout=190)
     try:
         conn.request(method,"/api/v1/"+path,None if body is None else json.dumps(body),
                      {"Content-Type":"application/json","X-MY-Agent":"1"})

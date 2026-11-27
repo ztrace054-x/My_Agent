@@ -104,7 +104,7 @@ class Handler(BaseHTTPRequestHandler):
             if path=="conversations" and not obj:
                 return self.reply(201,store.create())
             if m:=re.fullmatch("conversations/("+ID+")/messages",path):
-                if engine.router.provider.name=="GroqCloud" and obj.pop("approved_context",None) is not True:
+                if engine.router.provider.name in ("GroqCloud", "Gemini") and obj.pop("approved_context",None) is not True:
                     raise Problem(403,"context_approval_required")
                 text=obj.get("text")
                 request=obj.get("request_id")
