@@ -1,11 +1,11 @@
-                                                                                        
-                                                                       
-                                  
-                        
-                        
-                                                     
-                                          
- 
+
+
+
+
+
+
+
+
 export const findings = [
   {id:'OBS-001',title:'Missing asset owner',severity:'Medium',detail:'Synthetic inventory record E1 has no declared owner. A human reviewer can confirm who maintains this asset.'},
   {id:'OBS-002',title:'Review notes pending',severity:'Low',detail:'The demonstration record has an empty review note. No live review has been opened.'}

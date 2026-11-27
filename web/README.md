@@ -1,19 +1,11 @@
-# MY_AGENT local dashboard
+# MY_AGENT conversation dashboard
 
-From this directory, run `python3 serve.py` and open http://127.0.0.1:8000 in a browser. Press Ctrl+C in the same terminal to stop. The included dist folder is ready to serve. Python 3 uses its standard library. No installation, login or internet connection is needed.
+From the release root, run `python3 -m app.conversation.server` or `python3 web/serve.py`. Open http://127.0.0.1:8000. Press Ctrl+C to stop. The shipped assets require no Node installation. The browser calls the local versioned API. The server owns persistence, provider credentials, context selection and inference.
 
-Choose a starter prompt, select an optional attachment, and press Enter or click Send. Shift+Enter inserts a newline. Recent conversations remain available until this tab reloads. On a narrow screen use the menu button to open navigation and scroll below the conversation for workspace context.
+Configure the provider before sending your first message. See [the Linux setup, API and acceptance guide](../docs/PHASE10B.md). A blank configuration allows the dashboard to open and browse history. Every real submission sends recent completed history to the configured inference endpoint. The two sidebar findings are synthetic examples. File selection only displays a local filename.
 
-## Development
+Enter submits and Shift+Enter inserts a line break. Cancel preserves the partial reply. Reload or reopen a conversation after losing the connection. An in-flight generation continues until completion, explicit cancellation, timeout or server shutdown.
 
-Node 24.22.3 and npm 11.19.1 were used. The manifest and lockfile contain zero third-party dependencies. Run the following in this directory.
+## Frontend development
 
-```sh
-npm ci --offline --ignore-scripts --no-audit --no-fund
-npm run build
-npm test
-```
-
-The build strips TypeScript annotations and copies the HTML and CSS. It does not perform semantic type checking. The browser uses standard DOM APIs and native JavaScript modules. The dashboard constructs one AdvisoryService in src/app.ts. Its contract and local demonstration implementation live in src/mock.ts. A future adapter can implement the contract. The demo has no HTTP endpoints for messages, attachments, or approvals.
-
-The composer displays file names only. All example responses and records are synthetic. Reloading the page clears history and settings. Markdown supports headings, bold text, example lists and fenced code. HTML is escaped. The local HTTP server allowlists four static assets and sends a restrictive Content Security Policy.
+From this directory run `npm ci --offline --ignore-scripts --no-audit --no-fund`, `npm run build`, and `npm test` using Node 24.22.3. The zero-dependency build performs TypeScript annotation stripping. Semantic tsc checking is separate. The original Phase 10A fixture tests remain available. The live dashboard uses src/live.ts and the local API.

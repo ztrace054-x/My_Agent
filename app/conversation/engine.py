@@ -1,0 +1,100 @@
+"""Conversation orchestration. The review service has no dependency on this module."""
+import threading
+from dataclasses import dataclass
+from typing import Protocol
+from .providers import Control, ProviderFailure
+from .store import Problem
+
+@dataclass(frozen=True)
+class ExecutionResult:
+    allowed: bool
+    reason: str
+
+class OwnerAuthorization(Protocol):
+    def permits(self, owner_id: str, tool: str, operation_id: str) -> bool: ...
+
+class ToolPolicy:
+    registry: tuple[str,...] = ()
+    def authorize(self, tool, owner_id, operation_id, authority: OwnerAuthorization):
+        if tool not in self.registry:
+            return ExecutionResult(False,"unregistered_tool")
+        return ExecutionResult(authority.permits(owner_id,tool,operation_id),"owner_decision")
+
+class Engine:
+    def __init__(self,store,router):
+        self.store,self.router=store,router
+        self.lock=threading.Lock()
+        self.active={}
+
+    def submit(self,cid,request,text):
+        p=self.router.provider
+        if getattr(p,"configuration_error",False):
+            raise Problem(503,"invalid_provider_configuration")
+        if not p.configured:
+            raise Problem(503,"provider_not_configured")
+        with self.lock:
+            if len(self.active)>=8:
+                raise Problem(429,"capacity")
+            mid,new=self.store.reserve(cid,request,text,p.name,p.model)
+            if new:
+                control=Control()
+                self.active[mid]=control
+                try:
+                    threading.Thread(target=self.run,args=(cid,request,mid,control),daemon=True).start()
+                except RuntimeError:
+                    self.active.pop(mid)
+                    self.store.finish(mid,"failed","capacity")
+                    raise Problem(503,"capacity") from None
+        return mid
+
+    def cancel(self,mid):
+        self.store.message(mid)
+        with self.lock:
+            control=self.active.get(mid)
+            if control:
+                control.stop("cancelled")
+                self.store.finish(mid,"cancelled","cancelled")
+        return self.store.message(mid)["state"]
+
+    def shutdown(self):
+        with self.lock:
+            for mid,control in self.active.items():
+                control.stop("server_shutdown")
+                self.store.finish(mid, "interrupted", "server_shutdown")
+
+    def run(self,cid,request,mid,control):
+        p=self.router.provider
+        def expire():
+            control.stop("provider_timeout")
+            if self.store.finish(mid, "failed", "provider_timeout"):
+                self.router.record(False)
+
+        timer = threading.Timer(p.timeout, expire)
+        timer.daemon=True
+        timer.start()
+        try:
+            length=0
+            for text in p.stream(self.store.context(cid,request),control):
+                control.check()
+                length+=len(text)
+                if length>64000:
+                    raise ProviderFailure("output_limit")
+                if not self.store.append(mid,text):
+                    return
+            control.check()
+            if not length:
+                raise ProviderFailure("empty_response")
+            if self.store.finish(mid,"completed"):
+                self.router.record(True)
+        except Exception as exc:
+            allowed={"confirm_free_plan","groq_quota_stop","provider_timeout","provider_auth","provider_http_error","incomplete_response","invalid_stream","incomplete_stream","empty_response","output_limit"}
+            code=control.reason or (str(exc) if isinstance(exc,ProviderFailure) and str(exc) in allowed else "provider_error")
+            state = {"server_shutdown": "interrupted", "cancelled": "cancelled", "incomplete_stream": "interrupted",
+                     "incomplete_response": "interrupted"}.get(code, "failed")
+            self.store.finish(mid, state, code)
+            if code!="cancelled":
+                self.router.record(False)
+        finally:
+            timer.cancel()
+            with self.lock:
+                self.active.pop(mid,None)

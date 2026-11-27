@@ -1,6 +1,8 @@
 # MY_AGENT
 
-Current release and validation status: [Phase 08A fixed candidate](docs/FIXED_RELEASE.md). The distribution README contains the offline installation and exact host gate. Earlier phase descriptions and results below are historical.
+The Phase 10B browser conversation service starts with `python3 -m app.conversation.server`. Open http://127.0.0.1:8000. See the [setup, provider configuration, API and architecture guide](docs/PHASE10B.md).
+
+Historical offline workflow release and validation status: [Phase 08A fixed candidate](docs/FIXED_RELEASE.md). The distribution README contains the offline installation and exact host gate. Earlier phase descriptions and results below are historical.
 
 স্থানীয় ইনভেন্টরির পর্যবেক্ষণ পর্যালোচনা করে প্রতিরক্ষামূলক রিপোর্টের খসড়া তৈরির Python প্রকল্প। LangGraph প্রথমে asset ID allowlist-এ আছে কি না দেখে। তারপর পর্যবেক্ষণ দেখিয়ে মানুষের সিদ্ধান্তের জন্য থামে। বৈধ অনুমোদন পেলেই খসড়া টার্মিনালে দেখায়।
 

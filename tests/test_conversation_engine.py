@@ -1,0 +1,209 @@
+import http.client
+import json
+import os
+import tempfile
+import threading
+import time
+import unittest
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import patch
+
+from app.conversation.providers import ChatCompletions, Config, configured_provider
+from app.conversation.server import make_server
+from app.conversation.engine import ToolPolicy
+
+class Fixture:
+    name="DEMO / MOCK"
+    model="fixture"
+    demo=True
+    configured=True
+    timeout=1
+    def stream(self,history,control):
+        self.history=history
+        yield "Synthetic "
+        if history[-1]["text"]=="fail":
+            raise ValueError("fake-private-credential")
+        if history[-1]["text"]=="wait":
+            control.event.wait(3)
+            control.check()
+        time.sleep(.14)
+        yield "reply"
+
+class ConversationAPI(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.path=Path(self.temp.name)/"memory.sqlite3"
+        self.start(Fixture())
+        self.cid=self.req("POST","conversations",{})[1]["id"]
+
+    def start(self,provider):
+        self.server=make_server(self.path,provider,0)
+        self.thread=threading.Thread(target=self.server.serve_forever,kwargs={"poll_interval":.02})
+        self.thread.start()
+
+    def stop(self):
+        self.server.shutdown()
+        self.thread.join()
+        self.server.server_close()
+        self.server.db_lock.close()
+
+    def tearDown(self):
+        self.stop()
+        self.temp.cleanup()
+
+    def req(self,method,path,body=None,headers=None):
+        c=http.client.HTTPConnection(*self.server.server_address,timeout=4)
+        try:
+            c.request(method,"/api/v1/"+path,None if body is None else json.dumps(body),
+                      {"Content-Type":"application/json","X-MY-Agent":"1"} if headers is None else headers)
+            res=c.getresponse()
+            data=res.read()
+            if res.getheader("Content-Type")=="text/event-stream":
+                return res.status,[json.loads(line[6:]) for line in data.splitlines() if line.startswith(b"data: ")]
+            return res.status,json.loads(data)
+        finally:
+            c.close()
+
+    def submit(self,text,key=None):
+        return self.req("POST","conversations/"+self.cid+"/messages",dict(text=text,request_id=key or str(uuid.uuid4())))
+
+    def events(self,mid):
+        return self.req("GET","messages/"+mid+"/events")[1]
+
+    def test_startup_health_status_and_list(self):
+        self.assertEqual(self.req("GET","health"),(200,{"status":"ok","version":1}))
+        self.assertEqual(self.req("GET","conversations")[1][0]["id"],self.cid)
+        self.assertEqual(self.req("GET","provider")[1]["state"],"DEMO / MOCK")
+
+    def test_stream_order_replay_and_context(self):
+        key=str(uuid.uuid4())
+        status,job=self.submit("hello",key)
+        self.assertEqual(status,202)
+        self.assertEqual(self.submit("hello",key),(202,job))
+        self.assertEqual(self.submit("changed",key)[0],409)
+        self.assertEqual(self.submit("busy")[0],409)
+        events=self.events(job["id"])
+        self.assertGreater(len(events),1)
+        self.assertEqual("".join(e["delta"] for e in events),"Synthetic reply")
+        self.assertEqual(self.events(job["id"])[-1]["state"],"completed")
+        rows=self.req("GET","conversations/"+self.cid)[1]["messages"]
+        self.assertEqual([r["role"] for r in rows],["user","assistant"])
+        self.assertEqual(len({r["id"] for r in rows}),2)
+        self.events(self.submit("next")[1]["id"])
+        self.assertEqual([r["role"] for r in self.server.engine.router.provider.history],["user","assistant","user"])
+
+    def test_restart(self):
+        done=self.submit("saved")[1]["id"]
+        self.events(done)
+        active,_=self.server.engine.store.reserve(self.cid,str(uuid.uuid4()),"in flight","demo","test")
+        self.server.engine.store.append(active,"partial")
+        self.stop()
+        self.start(Fixture())
+        self.assertEqual(self.events(done)[0]["delta"],"Synthetic reply")
+        self.assertEqual(self.events(active),[dict(delta="partial",state="interrupted",error="server_restart")])
+
+    def test_cancel(self):
+        mid=self.submit("wait")[1]["id"]
+        self.assertEqual(self.req("POST","messages/"+mid+"/cancel",{})[1]["state"],"cancelled")
+        self.assertEqual(self.events(mid)[-1]["state"],"cancelled")
+
+    def test_timeout_and_redaction(self):
+        self.assertEqual(self.events(self.submit("wait")[1]["id"])[-1]["error"],"provider_timeout")
+        self.assertEqual(self.events(self.submit("fail")[1]["id"])[-1]["error"],"provider_error")
+        self.assertNotIn("fake-private",str(self.req("GET","conversations/"+self.cid)))
+
+    def test_validation_origin_and_limits(self):
+        for invalid in (4,False,[],None,"  ","x"*4001):
+            self.assertEqual(self.submit(invalid)[0],400)
+        self.assertEqual(self.submit("x"*40000)[0],413)
+        self.assertEqual(self.req("POST","conversations",{},{"Origin":"https://example.invalid"})[0],403)
+        self.assertEqual(self.req("GET","health",headers={"Host":"example.invalid"})[0],403)
+        self.assertEqual(self.req("POST","conversations",{},headers={})[0],403)
+
+    def test_unconfigured_and_profile_switch(self):
+        self.stop()
+        config=Config("Profile B","", "", "")
+        self.start(ChatCompletions(config))
+        self.assertEqual(self.req("GET","provider")[1],dict(provider="Profile B",model="",state="NOT CONFIGURED"))
+        self.assertEqual(self.submit("test")[0],503)
+        self.assertEqual(self.req("GET","conversations/"+self.cid)[1]["messages"],[])
+
+    def test_openai_wire_contract(self):
+        observations=[]
+        class Upstream(BaseHTTPRequestHandler):
+            def log_message(self,*args): pass
+            def do_POST(self):
+                body=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                observations.append((self.path,self.headers.get("Authorization")=="Bearer synthetic-key",body))
+                if body["messages"][-1]["content"]=="reject":
+                    self.send_error(401,"fake-private-credential")
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type","text/event-stream")
+                self.end_headers()
+                for token,reason in [("fixture",None),(" text",None),("","stop")]:
+                    event={"choices":[{"index":0,"delta":{"content":token},"finish_reason":reason}]}
+                    self.wfile.write(("data: "+json.dumps(event)+"\n\n").encode())
+                self.wfile.write(b"data: [DONE]\n\n")
+        wire=ThreadingHTTPServer(("127.0.0.1",0),Upstream)
+        thread=threading.Thread(target=wire.serve_forever)
+        thread.start()
+        try:
+            self.stop()
+            self.start(ChatCompletions(Config("contract-fixture","model-fixture",f"http://127.0.0.1:{wire.server_port}/v1","synthetic-key",2)))
+            self.assertEqual(self.req("GET","provider")[1]["state"],"DISCONNECTED")
+            self.assertEqual(self.events(self.submit("test")[1]["id"])[-1]["state"],"completed")
+            path,auth,body=observations[0]
+            self.assertEqual(path,"/v1/chat/completions")
+            self.assertTrue(auth and body["stream"])
+            self.assertEqual(body["messages"],[dict(role="user",content="test")])
+            self.assertEqual(self.req("GET","provider")[1]["state"],"CONNECTED")
+            self.assertEqual(self.events(self.submit("reject")[1]["id"])[-1]["error"],"provider_auth")
+            self.assertEqual(self.req("GET","provider")[1]["state"],"ERROR")
+        finally:
+            wire.shutdown();thread.join();wire.server_close()
+
+    def test_config_validation_and_private_repr(self):
+        with patch.dict(os.environ,{"MY_AGENT_BASE_URL":"http://external.invalid","MY_AGENT_API_KEY":"private-value"}):
+            with self.assertRaisesRegex(ValueError,"invalid_provider_configuration"):
+                Config.load()
+        self.assertNotIn("private-value",repr(Config("n","m","https://example.invalid/v1","private-value")))
+
+    def test_no_tool_authority(self):
+        class Owner:
+            def permits(self,*args):
+                raise AssertionError("empty registry should reject before authorization")
+        self.assertFalse(ToolPolicy().authorize("shell","owner","synthetic",Owner()).allowed)
+
+    def test_database_lock(self):
+        with self.assertRaises(BlockingIOError):
+            make_server(self.path,Fixture(),0)
+
+    def test_unknown_schema_is_preserved(self):
+        import sqlite3
+        path=self.path.with_name("future.sqlite3")
+        with sqlite3.connect(path) as db:
+            db.execute("PRAGMA user_version=99")
+        with self.assertRaisesRegex(RuntimeError,"unsupported_database_version"):
+            make_server(path,Fixture(),0)
+        with sqlite3.connect(path) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0],99)
+
+    def test_invalid_configuration_still_serves_history(self):
+        self.stop()
+        with patch.dict(os.environ,{"MY_AGENT_TIMEOUT":"NaN"}):
+            self.start(configured_provider())
+        self.assertEqual(self.req("GET","provider")[1]["state"],"ERROR")
+        self.assertEqual(self.submit("test"),(503,{"error":"invalid_provider_configuration"}))
+        self.assertEqual(self.req("GET","conversations/"+self.cid)[0],200)
+
+    def test_shutdown_preserves_partial(self):
+        mid=self.submit("wait")[1]["id"]
+        deadline=time.monotonic()+1
+        while not self.server.engine.store.message(mid)["text"] and time.monotonic()<deadline:
+            time.sleep(.01)
+        self.server.engine.shutdown()
+        event=self.events(mid)[-1]
+        self.assertEqual(event,dict(delta="Synthetic ",state="interrupted",error="server_shutdown"))

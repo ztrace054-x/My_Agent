@@ -37,3 +37,4 @@ sensitive_evidence/
 *.sqlite-*
 *.sqlite3-*
 *.db-*
+*.sqlite3.lock
