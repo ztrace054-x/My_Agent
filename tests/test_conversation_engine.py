@@ -72,6 +72,42 @@ class ConversationAPI(unittest.TestCase):
     def events(self,mid):
         return self.req("GET","messages/"+mid+"/events")[1]
 
+    def test_management_persists_and_removes_related_records(self):
+        other=self.req("POST","conversations",{})[1]["id"]
+        mid=self.submit("keep track")[1]["id"]
+        self.events(mid)
+        self.assertEqual(self.req("POST",f"conversations/{self.cid}/rename",{"title":" Research "})[1]["title"],"Research")
+        self.stop();self.start(Fixture())
+        self.assertEqual(self.req("GET",f"conversations/{self.cid}")[1]["title"],"Research")
+        rows=self.req("GET","conversations")[1]
+        self.assertEqual(rows[0]["id"],self.cid)
+        self.assertIn("updated",rows[0])
+        self.assertEqual(self.req("POST",f"conversations/{self.cid}/delete",{}),(200,{"deleted":self.cid}))
+        self.stop();self.start(Fixture())
+        self.assertEqual(self.req("GET",f"conversations/{self.cid}")[0],404)
+        self.assertEqual(self.req("GET",f"conversations/{other}")[0],200)
+        with self.server.engine.store.tx(False) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM messages WHERE chat=?",(self.cid,)).fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT count(*) FROM events WHERE message=?",(mid,)).fetchone()[0],0)
+
+    def test_management_rejects_invalid_or_active_requests(self):
+        route=f"conversations/{self.cid}"
+        for title in (None,False,[]," ","x"*101):
+            self.assertEqual(self.req("POST",route+"/rename",{"title":title})[0],400)
+        self.assertEqual(self.req("POST",route+"/delete",{},headers={})[0],403)
+        self.assertEqual(self.req("POST",route+"/delete",{},headers={"X-MY-Agent":"1","Origin":"https://example.invalid"})[0],403)
+        mid=self.submit("wait")[1]["id"]
+        self.assertEqual(self.req("POST",route+"/delete",{})[0],409)
+        self.assertEqual(self.req("GET",route)[0],200)
+        self.req("POST",f"messages/{mid}/cancel",{})
+        self.assertEqual(self.req("POST",route+"/delete",{})[0],200)
+        self.assertEqual(self.req("POST",route+"/delete",{})[0],404)
+
+    def test_explicit_empty_chat_title_survives_first_message(self):
+        self.req("POST",f"conversations/{self.cid}/rename",{"title":"My plan"})
+        self.events(self.submit("hello")[1]["id"])
+        self.assertEqual(self.req("GET",f"conversations/{self.cid}")[1]["title"],"My plan")
+
     def test_startup_health_status_and_list(self):
         self.assertEqual(self.req("GET","health"),(200,{"status":"ok","version":1}))
         self.assertEqual(self.req("GET","conversations")[1][0]["id"],self.cid)

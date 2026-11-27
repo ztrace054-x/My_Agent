@@ -59,7 +59,26 @@ class Store:
 
     def list(self):
         with self.tx(False) as db:
-            return [dict(r) for r in db.execute("SELECT * FROM chats ORDER BY rowid DESC")]
+            return [dict(r) for r in db.execute("SELECT c.*, COALESCE((SELECT MAX(time) FROM messages WHERE chat=c.id),c.created) AS updated FROM chats c ORDER BY updated DESC, c.rowid DESC")]
+
+    def rename(self, cid, title):
+        if not isinstance(title, str) or not title.strip() or len(title.strip()) > 100:
+            raise Problem(400, "invalid_title")
+        with self.tx() as db:
+            if not db.execute("UPDATE chats SET title=? WHERE id=?", (title.strip(), cid)).rowcount:
+                raise Problem(404, "unknown_conversation")
+        return self.chat(cid)
+
+    def delete(self, cid):
+        with self.tx() as db:
+            if not db.execute("SELECT 1 FROM chats WHERE id=?", (cid,)).fetchone():
+                raise Problem(404, "unknown_conversation")
+            if db.execute("SELECT 1 FROM messages WHERE chat=? AND state='streaming'", (cid,)).fetchone():
+                raise Problem(409, "turn_in_progress")
+            db.execute("DELETE FROM events WHERE message IN (SELECT id FROM messages WHERE chat=?)", (cid,))
+            db.execute("DELETE FROM messages WHERE chat=?", (cid,))
+            db.execute("DELETE FROM chats WHERE id=?", (cid,))
+        return {"deleted": cid}
 
     def chat(self, cid):
         with self.tx(False) as db:
@@ -80,7 +99,7 @@ class Store:
             if db.execute("SELECT 1 FROM messages WHERE chat=? AND state='streaming'",(cid,)).fetchone():
                 raise Problem(409, "turn_in_progress")
             if not db.execute("SELECT 1 FROM messages WHERE chat=? LIMIT 1",(cid,)).fetchone():
-                db.execute("UPDATE chats SET title=? WHERE id=?", (text[:64],cid))
+                db.execute("UPDATE chats SET title=? WHERE id=? AND title='New conversation'", (text[:64],cid))
             mid = uid()
             for role,ident,content,state in [('user',uid(),text,'completed'),('assistant',mid,'','streaming')]:
                 db.execute("INSERT INTO messages(id,chat,request,role,text,time,state,provider,model) VALUES(?,?,?,?,?,?,?,?,?)",

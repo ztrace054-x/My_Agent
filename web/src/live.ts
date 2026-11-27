@@ -1,5 +1,5 @@
 export type Message = {id:string, role:string, text:string, time:string, state:string, error:string|null, provider:string};
-export type Conversation = {id:string, title:string, messages:Message[]};
+export type Conversation = {id:string, title:string, created?:string, updated?:string, messages:Message[]};
 export type ProviderStatus = {state:string, provider:string, model:string};
 
 export async function api(path:string, body?:object) {
