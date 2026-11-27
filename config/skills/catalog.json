@@ -1,0 +1,12 @@
+[
+  {
+    "name": "evidence-report",
+    "description": "Prepare a defensive report from existing evidence.",
+    "triggers": ["security report", "security finding report", "evidence report", "নিরাপত্তা প্রতিবেদন"],
+    "dependencies": [],
+    "source": "SORA project, independently authored",
+    "license": "Local project use; no upstream material",
+    "version": "1.0",
+    "compatibility": "text-only-v1"
+  }
+]
