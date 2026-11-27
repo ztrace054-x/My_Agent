@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MY_AGENT offline synthetic advisory response v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "request_id", "inferences", "limitations", "remediation_codes"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "request_id": {"type": "string", "pattern": "^req_[A-Za-z0-9][A-Za-z0-9_-]{0,59}$"},
+    "inferences": {
+      "type": "array", "minItems": 1, "maxItems": 4,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["code", "evidence_refs", "confidence", "uncertainty_code"],
+        "properties": {
+          "code": {"enum": ["ownership_review_may_be_needed"]},
+          "evidence_refs": {"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": {"type": "string", "pattern": "^E[1-9][0-9]{0,3}$"}},
+          "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+          "uncertainty_code": {"enum": ["synthetic_metadata_only", "owner_status_not_independently_verified"]}
+        }
+      }
+    },
+    "limitations": {
+      "type": "array", "minItems": 1, "maxItems": 3, "uniqueItems": true,
+      "items": {"enum": ["synthetic_fixture_only", "no_asset_context", "no_external_validation"]}
+    },
+    "remediation_codes": {
+      "type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true,
+      "items": {"enum": ["verify_inventory_owner", "confirm_responsible_team"]}
+    }
+  }
+}

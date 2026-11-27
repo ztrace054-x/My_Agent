@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MY_AGENT offline synthetic advisory request v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "request_id", "fixture_id", "fixture_version", "fixture_sha256", "facts"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "request_id": {"type": "string", "pattern": "^req_[A-Za-z0-9][A-Za-z0-9_-]{0,59}$"},
+    "fixture_id": {"const": "synthetic-ownership-missing-v1"},
+    "fixture_version": {"const": 1},
+    "fixture_sha256": {"const": "139e614eba550f12e1a11e5bc16ed7f62b9edd9158f1039662ac95c02b379ba0"},
+    "facts": {
+      "type": "array", "minItems": 1, "maxItems": 1,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["evidence_ref", "fact_type", "value"],
+        "properties": {
+          "evidence_ref": {"const": "E1"},
+          "fact_type": {"const": "declared_owner_status"},
+          "value": {"const": "missing"}
+        }
+      }
+    }
+  }
+}

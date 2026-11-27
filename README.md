@@ -21,14 +21,14 @@ Current release and validation status: [Phase 08A fixed candidate](docs/FIXED_RE
 প্রজেক্ট ফোল্ডারটি VSCodium-এ খুলে Integrated Terminal-এ নিচের কমান্ড দিন।
 
 ```bash
-python3 --version
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
+python3.12 -I -c 'import sys; assert sys.version_info[:3] == (3,12,14)'
+python3.12 -Im venv --copies .venv
+.venv/bin/python -Im pip install --no-index --find-links=./wheels --require-hashes --only-binary=:all: -r requirements-linux-cp312.lock
 .venv/bin/python -m pip check
 .venv/bin/python -m pytest -q
 ```
 
-এই পর্যায়ের লক্ষ্য Python 3.13.5। বিদ্যমান `.venv` থাকলে সেটি পুনরায় তৈরির কমান্ড বাদ দিন।
+এই release-এর যাচাইকৃত comparison baseline CPython 3.12.14, Linux x86_64। `requirements-linux-cp312.lock` এবং bundled wheels এই runtime-এর জন্য। অন্য Python version-এ চালানো ফল baseline acceptance নয়। বিদ্যমান `.venv` থাকলে সেটি পুনরায় তৈরির কমান্ড বাদ দিন।
 
 ## নমুনা চালানো
 
@@ -57,7 +57,7 @@ LANGSMITH_TRACING=false LANGCHAIN_TRACING_V2=false .venv/bin/python -m app \
 
 অনুমোদিত স্থানীয় asset, পর্যালোচকের সিদ্ধান্ত এবং যাচাই-অপেক্ষমাণ পর্যবেক্ষণ ব্যবহার করুন। গোপন evidence, লগ ও credentials ট্র্যাক করবেন না। কাজ শেষ করার আগে পরিবর্তনের সঙ্গে সংশ্লিষ্ট নথি ও পরীক্ষার ফল আপডেট করুন।
 
-বর্তমান কানোনিক্যাল ফোল্ডারকে Git repository হিসেবে শনাক্ত করা যায়নি। কোনো GitHub remote যাচাই করা হয়নি।
+এই Phase 09B পরিবর্তন `phase09b-offline-advisory` branch-এ রাখা হয়েছে। কোনো remote push, merge বা deployment করা হয়নি। কোনো GitHub remote যাচাই করা হয়নি।
 
 ## Scope policy v1
 
@@ -165,3 +165,15 @@ Input JSON-এ স্থানীয় `asset_id`, `evidence.owner_status` (`liste
 
 
 Phase 08A deployment and acceptance instructions are in [docs/PHASE08A_RUNBOOK.md](docs/PHASE08A_RUNBOOK.md).
+
+## Phase 09B · offline synthetic advisory contract
+
+The isolated `app.advisory` package implements a synthetic-only advisory contract using a fixed, SHA-256-pinned package fixture and a deterministic in-process fake transport. It is separate from the LangGraph local review flow and the authenticated Unix-socket approval service. It cannot approve or mutate a review. No live provider, network call, external inference, credential, or fallback exists in this phase.
+
+See [Phase 09B architecture and security boundaries](docs/PHASE09B_OFFLINE_ADVISORY.md), [installation](docs/PHASE09B_INSTALL.md), [test report](docs/PHASE09B_TEST_REPORT.md), and [known limitations](docs/PHASE09B_KNOWN_LIMITATIONS.md). The original `MANIFEST.json` and `SHA256SUMS.txt` remain the Phase 08A baseline; the complete distribution uses the separate `PHASE09B_MANIFEST.json` and `PHASE09B_SHA256SUMS.txt`. Run the isolated tests with:
+
+```bash
+python -m pytest -q tests/test_advisory_contract.py tests/test_advisory_coordinator.py tests/test_advisory_validation.py tests/test_advisory_boundaries.py
+```
+
+The package is an offline implementation candidate, not a production LLM integration. Phase 08A remains NOT ACCEPTED for deployment until its independent host and release gates are closed.

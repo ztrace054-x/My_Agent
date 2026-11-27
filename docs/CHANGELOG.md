@@ -17,3 +17,11 @@ Current 08A recovery candidate: see [acceptance results](CANDIDATE-ACCEPTANCE.md
 - Extended the kernel credential test to verify PID, effective UID and effective GID from `SO_PEERCRED`.
 - Corrected archive/checksum inventory figures in the candidate acceptance record.
 - Four-account Parrot acceptance remains NOT RUN and the release remains NOT ACCEPTED.
+
+## Phase 09B — offline synthetic advisory contract
+
+- Added an isolated `app.advisory` package with one registered, SHA-256-pinned synthetic ownership fixture.
+- Added typed projection, strict canonical request serialization, final-byte secret tripwires, bounded offline fake transport, strict closed-enumeration response validation, and structured advisory results.
+- Added separate finding and observation identities, with explicit uncertainty and evidence preservation when identity derivation fails.
+- Added deterministic acceptance tests for fixture tampering, request/response validation, secret markers, size limits, duplicate identities, transport failures, and separation from approval authority.
+- No existing Phase 08A authority module or dependency declaration is changed. No network provider or model inference is added.
