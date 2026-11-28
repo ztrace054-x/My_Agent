@@ -36,6 +36,13 @@ class Store:
                     db.execute(sql)
             elif version != 1:
                 raise RuntimeError("unsupported_database_version")
+            db.execute("""CREATE TABLE IF NOT EXISTS model_usage(
+                id TEXT PRIMARY KEY, message TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+                attempt_index INTEGER NOT NULL, started TEXT NOT NULL, finished TEXT,
+                provider_ms REAL, first_ms REAL, app_ms REAL, success INTEGER,
+                context_messages INTEGER, context_chars INTEGER, prompt_tokens INTEGER,
+                completion_tokens INTEGER, thinking_tokens INTEGER, tool_tokens INTEGER,
+                total_tokens INTEGER, external_calls INTEGER NOT NULL DEFAULT 0)""")
             db.execute("INSERT INTO events(message,event,time) SELECT id,'interrupted',? FROM messages WHERE state='streaming'", (now(),))
             db.execute("UPDATE messages SET state='interrupted',error='server_restart' WHERE state='streaming'")
 
@@ -50,6 +57,33 @@ class Store:
             db.commit()
         finally:
             db.close()
+
+    def begin_attempt(self, mid, attempt, index):
+        with self.tx() as db:
+            db.execute("""INSERT INTO model_usage
+                (id,message,attempt_index,started,context_messages,context_chars)
+                VALUES (?,?,?,?,?,?)""", (attempt.id, mid, index, attempt.started,
+                                           attempt.context_messages, attempt.context_chars))
+
+    def record_usage(self, mid, attempts, app_ms):
+        if not attempts:
+            return
+        with self.tx() as db:
+            for index, attempt in enumerate(attempts):
+                tokens = attempt.tokens
+                db.execute("""INSERT INTO model_usage
+                    (id,message,attempt_index,started,finished,provider_ms,first_ms,app_ms,
+                     success,context_messages,context_chars,prompt_tokens,completion_tokens,
+                     thinking_tokens,total_tokens) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT(id) DO UPDATE SET finished=excluded.finished,
+                    provider_ms=excluded.provider_ms,first_ms=excluded.first_ms,app_ms=excluded.app_ms,
+                    success=excluded.success,prompt_tokens=excluded.prompt_tokens,
+                    completion_tokens=excluded.completion_tokens,thinking_tokens=excluded.thinking_tokens,
+                    total_tokens=excluded.total_tokens""",
+                    (attempt.id, mid, index, attempt.started, attempt.finished,
+                     attempt.provider_ms, attempt.first_ms, app_ms, attempt.success,
+                     attempt.context_messages, attempt.context_chars, tokens.get("prompt_tokens"),
+                     tokens.get("completion_tokens"), tokens.get("thinking_tokens"), tokens.get("total_tokens")))
 
     def create(self):
         chat = dict(id=uid(), title="New conversation", created=now())

@@ -1,5 +1,8 @@
 """Conversation orchestration. The review service has no dependency on this module."""
 import threading
+import logging
+import sqlite3
+from time import monotonic
 from dataclasses import dataclass
 from typing import Protocol
 from .providers import Control, ProviderFailure
@@ -26,7 +29,8 @@ class Engine:
         self.lock=threading.Lock()
         self.active={}
 
-    def submit(self,cid,request,text):
+    def submit(self,cid,request,text,started=None):
+        started = monotonic() if started is None else started
         p=self.router.provider
         if getattr(p,"configuration_error",False):
             raise Problem(503,"invalid_provider_configuration")
@@ -38,9 +42,16 @@ class Engine:
             mid,new=self.store.reserve(cid,request,text,p.name,p.model)
             if new:
                 control=Control()
+                def observe_attempt(attempt, index):
+                    try:
+                        self.store.begin_attempt(mid, attempt, index)
+                    except sqlite3.Error:
+                        logging.getLogger(__name__).warning("Usage storage unavailable")
+
+                control.on_attempt = observe_attempt
                 self.active[mid]=control
                 try:
-                    threading.Thread(target=self.run,args=(cid,request,mid,control),daemon=True).start()
+                    threading.Thread(target=self.run,args=(cid,request,mid,control,started),daemon=True).start()
                 except RuntimeError:
                     self.active.pop(mid)
                     self.store.finish(mid,"failed","capacity")
@@ -62,7 +73,7 @@ class Engine:
                 control.stop("server_shutdown")
                 self.store.finish(mid, "interrupted", "server_shutdown")
 
-    def run(self,cid,request,mid,control):
+    def run(self,cid,request,mid,control,started):
         p=self.router.provider
         def expire():
             control.stop("provider_timeout")
@@ -95,6 +106,11 @@ class Engine:
             if code!="cancelled":
                 self.router.record(False)
         finally:
+            elapsed_ms = (monotonic() - started) * 1000
             timer.cancel()
+            try:
+                self.store.record_usage(mid, control.attempts, elapsed_ms)
+            except sqlite3.Error:
+                logging.getLogger(__name__).warning("Usage storage unavailable")
             with self.lock:
                 self.active.pop(mid,None)

@@ -62,6 +62,7 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError,TypeError,RecursionError):
             raise Problem(400,"invalid_json") from None
     def route(self):
+        started = time.monotonic()
         self.check()
         engine=self.server.engine
         store=engine.store
@@ -120,7 +121,7 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError
                 except ValueError:
                     raise Problem(400,"invalid_message") from None
-                return self.reply(202,{"id":engine.submit(m[1],request,text.strip())})
+                return self.reply(202,{"id":engine.submit(m[1],request,text.strip(),started)})
             if (m:=re.fullmatch("messages/("+ID+")/cancel",path)) and not obj:
                 return self.reply(200,{"state":engine.cancel(m[1])})
         raise Problem(404,"not_found")

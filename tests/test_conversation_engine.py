@@ -182,6 +182,7 @@ class ConversationAPI(unittest.TestCase):
                 for token,reason in [("fixture",None),(" text",None),("","stop")]:
                     event={"choices":[{"index":0,"delta":{"content":token},"finish_reason":reason}]}
                     self.wfile.write(("data: "+json.dumps(event)+"\n\n").encode())
+                self.wfile.write(b'data: {"choices":[],"usage":{"prompt_tokens":23,"completion_tokens":4,"total_tokens":27,"completion_tokens_details":{"reasoning_tokens":1}}}\n\n')
                 self.wfile.write(b"data: [DONE]\n\n")
         wire=ThreadingHTTPServer(("127.0.0.1",0),Upstream)
         thread=threading.Thread(target=wire.serve_forever)
@@ -190,7 +191,10 @@ class ConversationAPI(unittest.TestCase):
             self.stop()
             self.start(ChatCompletions(Config("contract-fixture","model-fixture",f"http://127.0.0.1:{wire.server_port}/v1","synthetic-key",2)))
             self.assertEqual(self.req("GET","provider")[1]["state"],"DISCONNECTED")
-            self.assertEqual(self.events(self.submit("test")[1]["id"])[-1]["state"],"completed")
+            key = str(uuid.uuid4())
+            first = self.submit("test", key)[1]["id"]
+            self.assertEqual(self.events(first)[-1]["state"], "completed")
+            self.assertEqual(self.submit("test", key)[1]["id"], first)
             path,auth,body=observations[0]
             self.assertEqual(path,"/v1/chat/completions")
             self.assertTrue(auth and body["stream"])
@@ -199,6 +203,30 @@ class ConversationAPI(unittest.TestCase):
             self.assertEqual(self.req("GET","provider")[1]["state"],"CONNECTED")
             self.assertEqual(self.events(self.submit("reject")[1]["id"])[-1]["error"],"provider_auth")
             self.assertEqual(self.req("GET","provider")[1]["state"],"ERROR")
+            from scripts.usage_baseline import baseline
+            deadline = time.monotonic() + 2
+            while True:
+                with self.server.engine.store.tx(False) as db:
+                    rows = [dict(row) for row in db.execute("SELECT * FROM model_usage ORDER BY started")]
+                    report = baseline(db)
+                if (len(rows) == 2 and rows[-1]["finished"]) or time.monotonic() > deadline:
+                    break
+                time.sleep(.01)
+            self.assertEqual(len(observations), 2)
+            self.assertEqual(len({row["id"] for row in rows}), 2)
+            self.assertEqual([row["success"] for row in rows], [1, 0])
+            self.assertEqual(rows[0]["thinking_tokens"], 1)
+            self.assertIsNone(rows[1]["prompt_tokens"])
+            self.assertLessEqual(rows[0]["first_ms"], rows[0]["provider_ms"])
+            self.assertLessEqual(rows[0]["provider_ms"], rows[0]["app_ms"])
+            self.assertGreater(rows[1]["context_chars"], rows[0]["context_chars"])
+            self.assertEqual(report[0]["external_calls"], 0)
+            self.assertEqual(report[0]["retries"], 0)
+            self.assertEqual(report[0]["avg_total_tokens"], 27)
+            self.assertNotIn("synthetic-key", str(rows))
+            self.assertNotIn("reject", str(rows))
+            if os.getenv("SORA_PRINT_FIXTURE_BASELINE") == "1":
+                print(json.dumps(report[0]))
         finally:
             wire.shutdown();thread.join();wire.server_close()
 

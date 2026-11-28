@@ -12,6 +12,7 @@ from typing import Protocol, Iterator
 from urllib.parse import urlsplit
 
 from .instructions import wire_messages
+from .usage import Attempt, monotonic, utc
 
 class ProviderFailure(Exception):
     pass
@@ -29,6 +30,8 @@ class Control:
         self.event = threading.Event()
         self.lock = threading.Lock()
         self.connection = None
+        self.attempts = []
+        self.on_attempt = None
         self.reason = None
 
     def stop(self, reason):
@@ -93,10 +96,23 @@ class ChatCompletions:
         conn=transport(u.hostname,u.port,timeout=self.timeout)
         with control.lock:
             control.connection=conn
+        attempt = None
+        consumer_seconds = 0.0
         try:
             control.check()
+            assembled = wire_messages(messages)
+            payload = dict(model=self.model, messages=assembled, stream=True)
+            if self.name == "Gemini":
+                payload["stream_options"] = {"include_usage": True}
+            body = json.dumps(payload).encode()
+            attempt = Attempt(context_messages=len(assembled),
+                              context_chars=sum(len(row["content"]) for row in assembled))
+            control.attempts.append(attempt)
+            if control.on_attempt is not None:
+                control.on_attempt(attempt, len(control.attempts) - 1)
+            attempt.clock = monotonic()
             conn.request("POST",u.path.rstrip("/")+"/chat/completions",
-                         json.dumps(dict(model=self.model,messages=wire_messages(messages),stream=True)).encode(),
+                         body,
                          {"Authorization":"Bearer "+self.config.key,"Content-Type":"application/json","Accept":"text/event-stream"})
             response=conn.getresponse()
             if hasattr(self,"observe_headers"):
@@ -119,8 +135,10 @@ class ChatCompletions:
                 if data==b"[DONE]":
                     if not finished:
                         raise ProviderFailure("incomplete_stream")
+                    attempt.success = True
                     return
                 packet=json.loads(data)
+                attempt.observe(packet)
                 if hasattr(self,"observe_usage"):
                     self.observe_usage(packet)
                 if "error" in packet:
@@ -137,11 +155,20 @@ class ChatCompletions:
                     if text:
                         if not isinstance(text,str):
                             raise ProviderFailure("invalid_stream")
-                        yield text
+                        if attempt.first_ms is None:
+                            attempt.first_ms = (monotonic() - attempt.clock) * 1000
+                        paused = monotonic()
+                        try:
+                            yield text
+                        finally:
+                            consumer_seconds += monotonic() - paused
         except TimeoutError:
             raise ProviderFailure("provider_timeout") from None
         finally:
             conn.close()
+            if attempt is not None:
+                attempt.provider_ms = (monotonic() - attempt.clock - consumer_seconds) * 1000
+                attempt.finished = utc()
 
 class GroqFree(ChatCompletions):
     """Fixed evaluation destination; the owner confirms free plan in Groq Console."""

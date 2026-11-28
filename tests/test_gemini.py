@@ -57,3 +57,15 @@ class TestGeminiConsent(ConversationAPI):
         status,result=self.req('POST',f'conversations/{self.cid}/messages',{'text':'Hi','request_id':str(uuid.uuid4()),'approved_context':True})
         assert status==202
         assert self.events(result['id'])[-1]['state']=='completed'
+
+
+def test_usage_rejects_unrelated_fields_and_preserves_reported_zero():
+    from app.conversation.usage import Attempt
+    attempt = Attempt()
+    attempt.observe({"usageMetadata": {"promptTokenCount": 32}})
+    attempt.observe({"usage": {"prompt_tokens": True, "completion_tokens": -1,
+                               "total_tokens": "42", "authorization": "private"}})
+    assert attempt.tokens == {}
+    attempt.observe({"usage": {"prompt_tokens": 0, "completion_tokens": 2}})
+    attempt.observe({"choices": [], "usage": {"total_tokens": 2}})
+    assert attempt.tokens == {"prompt_tokens": 0, "completion_tokens": 2, "total_tokens": 2}
