@@ -2,6 +2,7 @@
 import threading
 import os
 from .memory import Memory
+from .knowledge import Knowledge
 import logging
 import sqlite3
 from time import monotonic
@@ -31,6 +32,10 @@ class Engine:
         self.store,self.router=store,router
         self.context_chars = context_budget()
         self.memory = Memory(store.tx)
+        self.knowledge = Knowledge(store.tx)
+        self.knowledge_limit = int(os.getenv("SORA_KNOWLEDGE_LIMIT", "4"))
+        if not 1 <= self.knowledge_limit <= 20:
+            raise ValueError("Invalid knowledge retrieval limit")
         self.memory_limit = int(os.getenv("SORA_MEMORY_LIMIT","3"))
         self.memory_budget = int(os.getenv("SORA_MEMORY_CHARS","1200"))
         if not 0 <= self.memory_limit <= 30 or not 0 <= self.memory_budget <= 8000:
@@ -98,6 +103,9 @@ class Engine:
             control.category = plan_task(history[-1]["text"]).category if history else "conversation"
             if history and self.memory_limit and self.memory_budget:
                 control.memory = self.memory.context(history[-1]["text"],history,self.memory_limit,self.memory_budget)
+            query = history[-1]["text"] if history else ""
+            if query.startswith("/kb "):
+                control.knowledge = self.knowledge.context(query[4:], self.knowledge_limit)
             selected = select_history(history, self.context_chars)
             for text in p.stream(selected,control):
                 control.check()

@@ -11,7 +11,7 @@ import stat
 from .memory import CATEGORIES, Memory, SCHEMA
 
 
-def local_memory(path):
+def local_db(path, schema):
     path=path.expanduser()
     info=path.lstat()
     if (not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode & 0o077
@@ -34,9 +34,13 @@ def local_memory(path):
         if db.execute("PRAGMA user_version").fetchone()[0]!=1 or not db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='chats'").fetchone():
             raise ValueError("Expected an existing SORA database")
-        for statement in SCHEMA:
+        for statement in schema:
             db.execute(statement)
-    return Memory(tx)
+    return tx
+
+
+def local_memory(path):
+    return Memory(local_db(path, SCHEMA))
 
 
 def main():

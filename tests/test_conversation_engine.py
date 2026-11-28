@@ -249,6 +249,26 @@ class ConversationAPI(unittest.TestCase):
         finally:
             wire.shutdown();thread.join();wire.server_close()
 
+    def test_explicit_knowledge_lookup_uses_one_provider_call(self):
+        class RecordingFixture(Fixture):
+            calls = []
+            def stream(self, messages, control):
+                self.calls.append(control.knowledge)
+                yield from super().stream(messages, control)
+
+        self.stop()
+        provider = RecordingFixture()
+        self.start(provider)
+        source = self.path.parent / "guide.md"
+        source.write_text("# Recovery\nRestore SQLite snapshots to a new file.")
+        self.server.engine.knowledge.ingest(source, approve=True, share=True)
+        for question in ("SQLite snapshots", "/kb SQLite snapshots"):
+            mid = self.submit(question)[1]["id"]
+            self.assertEqual(self.events(mid)[-1]["state"], "completed")
+        self.assertEqual(len(provider.calls), 2)
+        self.assertEqual(provider.calls[0], "")
+        self.assertIn("Restore SQLite snapshots", provider.calls[1])
+
     def test_config_validation_and_private_repr(self):
         with patch.dict(os.environ,{"MY_AGENT_BASE_URL":"http://external.invalid","MY_AGENT_API_KEY":"private-value"}):
             with self.assertRaisesRegex(ValueError,"invalid_provider_configuration"):

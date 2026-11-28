@@ -1,5 +1,6 @@
 """One SQLite connection per transaction. Message sequence is independent of clock time."""
 import sqlite3
+from .knowledge import SCHEMA as KNOWLEDGE_SCHEMA
 from .memory import SCHEMA as MEMORY_SCHEMA
 import uuid
 from contextlib import contextmanager
@@ -46,7 +47,7 @@ class Store:
                 total_tokens INTEGER, external_calls INTEGER NOT NULL DEFAULT 0)""")
             if "task_category" not in {row[1] for row in db.execute("PRAGMA table_info(model_usage)")}:
                 db.execute("ALTER TABLE model_usage ADD COLUMN task_category TEXT")
-            for statement in MEMORY_SCHEMA:
+            for statement in (*MEMORY_SCHEMA, *KNOWLEDGE_SCHEMA):
                 db.execute(statement)
             db.execute("INSERT INTO events(message,event,time) SELECT id,'interrupted',? FROM messages WHERE state='streaming'", (now(),))
             db.execute("UPDATE messages SET state='interrupted',error='server_restart' WHERE state='streaming'")
