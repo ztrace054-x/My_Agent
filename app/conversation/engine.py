@@ -1,5 +1,7 @@
 """Conversation orchestration. The review service has no dependency on this module."""
 import threading
+import os
+from .memory import Memory
 import logging
 import sqlite3
 from time import monotonic
@@ -28,6 +30,11 @@ class Engine:
     def __init__(self,store,router):
         self.store,self.router=store,router
         self.context_chars = context_budget()
+        self.memory = Memory(store.tx)
+        self.memory_limit = int(os.getenv("SORA_MEMORY_LIMIT","3"))
+        self.memory_budget = int(os.getenv("SORA_MEMORY_CHARS","1200"))
+        if not 0 <= self.memory_limit <= 30 or not 0 <= self.memory_budget <= 8000:
+            raise ValueError("Invalid memory retrieval limits")
         self.lock=threading.Lock()
         self.active={}
 
@@ -89,6 +96,8 @@ class Engine:
             length=0
             history = self.store.context(cid,request)
             control.category = plan_task(history[-1]["text"]).category if history else "conversation"
+            if history and self.memory_limit and self.memory_budget:
+                control.memory = self.memory.context(history[-1]["text"],history,self.memory_limit,self.memory_budget)
             selected = select_history(history, self.context_chars)
             for text in p.stream(selected,control):
                 control.check()

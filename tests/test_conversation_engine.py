@@ -192,6 +192,8 @@ class ConversationAPI(unittest.TestCase):
             self.start(ChatCompletions(Config("contract-fixture","model-fixture",f"http://127.0.0.1:{wire.server_port}/v1","synthetic-key",2)))
             self.assertEqual(self.req("GET","provider")[1]["state"],"DISCONNECTED")
             key = str(uuid.uuid4())
+            self.server.engine.memory.save("personal", "", "test-format", "Keep test reports concise",
+                                          confirmed=True, share=True)
             first = self.submit("test", key)[1]["id"]
             self.assertEqual(self.events(first)[-1]["state"], "completed")
             self.assertEqual(self.submit("test", key)[1]["id"], first)
@@ -199,7 +201,10 @@ class ConversationAPI(unittest.TestCase):
             self.assertEqual(path,"/v1/chat/completions")
             self.assertTrue(auth and body["stream"])
             self.assertEqual(body["messages"][0]["role"], "system")
-            self.assertEqual(body["messages"][1:],[dict(role="user",content="test")])
+            self.assertEqual(len(observations), 1)
+            self.assertEqual([m["role"] for m in body["messages"]], ["system", "user", "user"])
+            self.assertIn("Keep test reports concise", body["messages"][1]["content"])
+            self.assertEqual(body["messages"][-1], dict(role="user",content="test"))
             self.assertEqual(self.req("GET","provider")[1]["state"],"CONNECTED")
             self.assertEqual(self.events(self.submit("reject")[1]["id"])[-1]["error"],"provider_auth")
             self.assertEqual(self.req("GET","provider")[1]["state"],"ERROR")
@@ -219,7 +224,10 @@ class ConversationAPI(unittest.TestCase):
             self.assertIsNone(rows[1]["prompt_tokens"])
             self.assertLessEqual(rows[0]["first_ms"], rows[0]["provider_ms"])
             self.assertLessEqual(rows[0]["provider_ms"], rows[0]["app_ms"])
-            self.assertGreater(rows[1]["context_chars"], rows[0]["context_chars"])
+            self.assertEqual(rows[0]["context_chars"], sum(len(m["content"]) for m in body["messages"]))
+            second_payload = observations[1][2]["messages"]
+            self.assertGreater(len(second_payload), len(body["messages"]))
+            self.assertEqual(rows[1]["context_chars"], sum(len(m["content"]) for m in second_payload))
             self.assertEqual(report[0]["external_calls"], 0)
             self.assertEqual(report[0]["retries"], 0)
             self.assertEqual(report[0]["avg_total_tokens"], 27)
