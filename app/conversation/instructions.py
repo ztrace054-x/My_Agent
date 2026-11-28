@@ -7,6 +7,8 @@ SKILLS = Registry()
 
 
 def wire_messages(history):
+    if any(row["role"] not in ("user", "assistant") for row in history):
+        raise ValueError("invalid conversation history role")
     core = (CONFIG / "sora-core.md").read_text(encoding="utf-8").strip()
     messages = [{"role": "system", "content": core}]
     query = history[-1]["text"].casefold() if history else ""
