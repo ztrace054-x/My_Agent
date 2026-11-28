@@ -1,11 +1,35 @@
 [
   {
     "name": "evidence-report",
-    "description": "Prepare a defensive report from existing evidence.",
-    "triggers": ["security report", "security finding report", "evidence report", "নিরাপত্তা প্রতিবেদন"],
+    "description": "Prepare a defensive report that separates supplied evidence, inferred impact, and remediation.",
+    "triggers": [
+      "security report",
+      "security finding report",
+      "evidence report",
+      "নিরাপত্তা প্রতিবেদন"
+    ],
     "dependencies": [],
     "source": "SORA project, independently authored",
     "license": "Local project use; no upstream material",
+    "version": "1.1",
+    "compatibility": "text-only-v1"
+  },
+  {
+    "name": "scope-roe",
+    "description": "Review written authorization and engagement rules for stated scope, restrictions, and missing information.",
+    "triggers": [
+      "scope and roe",
+      "scope review",
+      "scope assessment",
+      "review authorization",
+      "rules of engagement",
+      "review roe",
+      "scope-roe",
+      "পরীক্ষার পরিধি"
+    ],
+    "dependencies": [],
+    "source": "https://github.com/NoorQureshi/security-skills/blob/ee0e0c50d2f6d941a14b73dd85a2b470d0ab976e/skills/tradecraft/tradecraft-scope-roe/SKILL.md",
+    "license": "MIT (see scope-roe/LICENSE)",
     "version": "1.0",
     "compatibility": "text-only-v1"
   }

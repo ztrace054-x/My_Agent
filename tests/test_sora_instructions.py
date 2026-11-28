@@ -20,11 +20,12 @@ def test_registry_rejects_cycles_conflicts_and_incompatibility(tmp_path):
     root = tmp_path / "skills"
     copytree(ROOT, root)
     catalog = root / "catalog.json"
-    entry, = json.loads(catalog.read_text())
+    entries = json.loads(catalog.read_text())
+    entry = entries[0]
     for change in ({"dependencies": ["missing"]}, {"dependencies": [entry["name"]]},
                    {"compatibility": "shell"}, {"license": ""}, {"name": "../outside"},
                    {"triggers": ["report", "REPORT"]}):
-        catalog.write_text(json.dumps([entry | change]))
+        catalog.write_text(json.dumps([entry | change, *entries[1:]]))
         with pytest.raises(ValueError):
             Registry(root)
 
@@ -61,3 +62,33 @@ def test_delivered_core_encodes_owner_decisions_and_approval_boundaries():
         "zero external tool calls", "only when measured", "Never invent capabilities",
     ):
         assert required in core
+
+
+def test_phase7_scope_reference_is_loaded_once_for_current_request():
+    history = [
+        {"role": "user", "text": "Prepare a security report"},
+        {"role": "assistant", "text": "Please supply evidence."},
+        {"role": "user", "text": "Scope review and rules of engagement"},
+    ]
+    core, reference, *conversation = wire_messages(history)
+    assert core == wire_messages([])[0]
+    assert reference["role"] == "user"
+    for term in ("clarification required", "third-party", "timezone", "never grants permission"):
+        assert term in reference["content"]
+    assert conversation == [{"role": row["role"], "content": row["text"]} for row in history]
+    assert len(wire_messages(history, knowledge="{}")) == len(history) + 2
+
+
+def test_phase7_report_masks_provider_history_without_mutating_stored_text():
+    history = [
+        {"role": "user", "text": "Authorization: Bearer synthetic-token"},
+        {"role": "user", "text": "Evidence report. password=synthetic-password"},
+    ]
+    core, reference, previous, latest = wire_messages(history)
+    assert core == wire_messages([])[0]
+    for term in ("cite the supplied artifact", "inferred impact", "Never collect data", "CVSS"):
+        assert term in reference["content"]
+    assert previous["content"] == "Authorization: [REDACTED]"
+    assert latest["content"] == "Evidence report. password=[REDACTED]"
+    assert history[0]["text"].endswith("synthetic-token")
+    assert history[1]["text"].endswith("synthetic-password")

@@ -1,6 +1,9 @@
 """Build provider messages from reviewed local resources and conversation history."""
-from .skills import Registry
 from pathlib import Path
+
+from app.security.redaction import redact_evidence
+
+from .skills import Registry
 
 CONFIG = Path(__file__).resolve().parents[2] / "config"
 SKILLS = Registry()
@@ -22,8 +25,12 @@ def wire_messages(history, memory="", knowledge=""):
             "Choose partial when only part of the question is supported. Return insufficient with an "
             "empty passages list when excerpts do not answer the question. Do not add general knowledge.\n"
             + knowledge})
-    query = history[-1]["text"].casefold() if history else ""
-    for reference in (() if knowledge else SKILLS.references(query)):
+    query = history[-1]["text"] if history and history[-1]["role"] == "user" else ""
+    references = SKILLS.references(query) if not knowledge else []
+    for reference in references:
         messages.append({"role": "user", "content": "Optional local reference material:\n" + reference})
-    messages.extend({"role": row["role"], "content": row["text"]} for row in history)
+    messages.extend(
+        {"role": row["role"], "content": redact_evidence(row["text"]) if references else row["text"]}
+        for row in history
+    )
     return messages
