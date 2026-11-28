@@ -3,6 +3,7 @@ import threading
 import os
 from .memory import Memory
 from .knowledge import Knowledge
+from .evidence import INSUFFICIENT, evidence_answer
 import logging
 import sqlite3
 from time import monotonic
@@ -101,12 +102,31 @@ class Engine:
             length=0
             history = self.store.context(cid,request)
             control.category = plan_task(history[-1]["text"]).category if history else "conversation"
-            if history and self.memory_limit and self.memory_budget:
+            if history and not history[-1]["text"].startswith("/kb") and self.memory_limit and self.memory_budget:
                 control.memory = self.memory.context(history[-1]["text"],history,self.memory_limit,self.memory_budget)
             query = history[-1]["text"] if history else ""
-            if query.startswith("/kb "):
+            knowledge_turn = query == "/kb" or query.startswith("/kb ")
+            if knowledge_turn:
+                control.memory = ""
                 control.knowledge = self.knowledge.context(query[4:], self.knowledge_limit)
             selected = select_history(history, self.context_chars)
+            if knowledge_turn:
+                if control.knowledge == "[]":
+                    answer = INSUFFICIENT
+                else:
+                    # Keep the evidence query isolated from prior chat and private memory.
+                    raw = []
+                    for text in p.stream(selected[-1:], control):
+                        control.check()
+                        length += len(text)
+                        if length > 64000:
+                            raise ProviderFailure("output_limit")
+                        raw.append(text)
+                    answer = evidence_answer("".join(raw), control.knowledge)
+                control.check()
+                if self.store.append(mid, answer) and self.store.finish(mid, "completed") and control.knowledge != "[]":
+                    self.router.record(True)
+                return
             for text in p.stream(selected,control):
                 control.check()
                 length+=len(text)

@@ -254,7 +254,12 @@ class ConversationAPI(unittest.TestCase):
             calls = []
             def stream(self, messages, control):
                 self.calls.append(control.knowledge)
-                yield from super().stream(messages, control)
+                if control.knowledge:
+                    assert len(messages) == 1
+                    yield json.dumps({"status":"supported","passages":[
+                        {"citation":"K1","quote":"Restore SQLite snapshots to a new file."}]})
+                else:
+                    yield from super().stream(messages, control)
 
         self.stop()
         provider = RecordingFixture()
@@ -265,6 +270,8 @@ class ConversationAPI(unittest.TestCase):
         for question in ("SQLite snapshots", "/kb SQLite snapshots"):
             mid = self.submit(question)[1]["id"]
             self.assertEqual(self.events(mid)[-1]["state"], "completed")
+        state = self.events(self.submit("/kb weather forecast")[1]["id"])
+        self.assertIn("insufficient verified evidence", "".join(e["delta"] for e in state))
         self.assertEqual(len(provider.calls), 2)
         self.assertEqual(provider.calls[0], "")
         self.assertIn("Restore SQLite snapshots", provider.calls[1])

@@ -1,6 +1,8 @@
 """Owner-approved local documents and quoted lexical retrieval."""
 import hashlib
 import json
+import logging
+import time
 import re
 import stat
 import uuid
@@ -8,6 +10,11 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .memory import stamp, words
+
+ALIASES = {"throttling": ("rate", "limits"), "throttle": ("rate", "limits"),
+           "restoration": ("restore", "recovery"), "snapshots": ("snapshot",),
+           "cursors": ("cursor",)}
+QUERY_FILLER = {"does", "can", "could", "would", "which", "where", "when", "explain", "works"}
 
 SECRET = re.compile(r"(?im)(?:^|[\s])(?:\w*api[_ -]?key|password|access[_ -]?token|client[_ -]?secret)\s*[:=]\s*[^\s]{4,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AIza[\w-]{20}|(?:sk-|gh[pousr]_|github_pat_|AKIA)[A-Za-z0-9_-]{12,}|bearer\s+[A-Za-z0-9._-]{12,}|://[^\s/]+:[^\s/]+@")
 
@@ -104,24 +111,43 @@ class Knowledge:
     def search(self, query, limit=4, *, shared=False, document=None):
         if not 1 <= limit <= 20:
             raise ValueError("Limit must be between 1 and 20")
-        terms = sorted(words(query))[:16]
+        terms = sorted(words(query) - QUERY_FILLER)[:16]
+        groups = [{term, *ALIASES.get(term, ())} for term in terms]
+        expanded = sorted(set().union(*groups))
         if not terms:
             return []
         # Quote every term so document queries cannot introduce FTS operators.
-        expression = " OR ".join(f'"{term}"' for term in terms)
+        expression = " OR ".join(f'"{term}"' for term in expanded)
         with self.tx(False) as db:
-            rows = db.execute("""SELECT d.id AS document, d.name,d.url,d.version,c.ordinal,c.heading,c.body
+            rows = db.execute("""SELECT d.id AS document, d.name,d.url,d.version,c.id AS chunk_id,c.ordinal,c.heading,c.body
                 FROM knowledge_index JOIN knowledge_chunks c ON c.id=knowledge_index.rowid
                 JOIN knowledge_documents d ON d.id=c.document
                 WHERE knowledge_index MATCH ? AND (?=0 OR d.share=1) AND (? IS NULL OR d.id=?)
-                ORDER BY bm25(knowledge_index),c.id LIMIT ?""",
-                (expression,int(shared),document,document,limit))
-            return [dict(row) for row in rows]
+                ORDER BY bm25(knowledge_index),c.id LIMIT 120""",
+                (expression,int(shared),document,document))
+            ranked = []
+            seen = set()
+            for row in rows:
+                key = " ".join(row["body"].casefold().split())
+                if key in seen:
+                    continue
+                tokens = words(row["body"] + " " + (row["heading"] or ""))
+                score = sum(bool(group & tokens) for group in groups)
+                literal = len(tokens.intersection(terms))
+                if score >= min(2, len(groups)):
+                    ranked.append((score, literal, dict(row)))
+                    seen.add(key)
+            ranked.sort(key=lambda item: item[:2], reverse=True)
+            return [item[2] for item in ranked[:limit]]
 
     def context(self, query, limit=4, budget=3200):
+        started = time.monotonic()
         data = []
         for row in self.search(query,limit,shared=True):
             row["citation"] = f"K{len(data)+1}"
             if len(json.dumps(data+[row],ensure_ascii=False)) <= budget:
                 data.append(row)
-        return json.dumps(data,ensure_ascii=False)
+        payload = json.dumps(data,ensure_ascii=False)
+        logging.getLogger(__name__).info("Knowledge lookup chunks=%d chars=%d elapsed_ms=%.3f",
+                                        len(data), len(payload), (time.monotonic()-started)*1000)
+        return payload
