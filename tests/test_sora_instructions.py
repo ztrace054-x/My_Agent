@@ -47,3 +47,17 @@ def test_untrusted_text_stays_below_one_static_system_message():
     assert [m for m in messages if m["role"] == "system"] == [baseline]
     assert messages[-1] == {"role": "user", "content": history[-1]["text"]}
     assert "document says" not in baseline["content"]
+
+
+def test_delivered_core_encodes_owner_decisions_and_approval_boundaries():
+    """Policy content regression, distinct from live model behavior."""
+    core = wire_messages([{"role": "user", "text": "Hello"}])[0]["content"]
+    for required in (
+        "engineering partner", "cybersecurity specialist", "owner and creator",
+        "Default to English", "authorized, low-risk, reversible steps",
+        "explicit owner approval", "deletion of files, records, or chats",
+        "deployment", "external communications", "sensitive credential operations",
+        "written authorization, target scope", "Backend controls enforce authority",
+        "zero external tool calls", "only when measured", "Never invent capabilities",
+    ):
+        assert required in core
