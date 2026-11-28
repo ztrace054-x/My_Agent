@@ -31,6 +31,7 @@ class Control:
         self.lock = threading.Lock()
         self.connection = None
         self.attempts = []
+        self.category = "conversation"
         self.on_attempt = None
         self.reason = None
 
@@ -100,6 +101,8 @@ class ChatCompletions:
         consumer_seconds = 0.0
         try:
             control.check()
+            if monotonic() < getattr(self, "_auth_retry_after", 0):
+                raise ProviderFailure("provider_auth")
             assembled = wire_messages(messages)
             payload = dict(model=self.model, messages=assembled, stream=True)
             if self.name == "Gemini":
@@ -107,6 +110,7 @@ class ChatCompletions:
             body = json.dumps(payload).encode()
             attempt = Attempt(context_messages=len(assembled),
                               context_chars=sum(len(row["content"]) for row in assembled))
+            attempt.category = control.category
             control.attempts.append(attempt)
             if control.on_attempt is not None:
                 control.on_attempt(attempt, len(control.attempts) - 1)
@@ -117,6 +121,8 @@ class ChatCompletions:
             response=conn.getresponse()
             if hasattr(self,"observe_headers"):
                 self.observe_headers(response)
+            if response.status in (401, 403):
+                self._auth_retry_after = monotonic() + 30
             if response.status!=200:
                 raise ProviderFailure("provider_auth" if response.status in (401,403) else "provider_http_error")
             if response.headers.get_content_type()!="text/event-stream":

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Protocol
 from .providers import Control, ProviderFailure
 from .store import Problem
+from .context import context_budget, plan_task, select_history
 
 @dataclass(frozen=True)
 class ExecutionResult:
@@ -26,6 +27,7 @@ class ToolPolicy:
 class Engine:
     def __init__(self,store,router):
         self.store,self.router=store,router
+        self.context_chars = context_budget()
         self.lock=threading.Lock()
         self.active={}
 
@@ -85,7 +87,10 @@ class Engine:
         timer.start()
         try:
             length=0
-            for text in p.stream(self.store.context(cid,request),control):
+            history = self.store.context(cid,request)
+            control.category = plan_task(history[-1]["text"]).category if history else "conversation"
+            selected = select_history(history, self.context_chars)
+            for text in p.stream(selected,control):
                 control.check()
                 length+=len(text)
                 if length>64000:

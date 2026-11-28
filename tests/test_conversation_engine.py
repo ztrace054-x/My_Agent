@@ -225,6 +225,17 @@ class ConversationAPI(unittest.TestCase):
             self.assertEqual(report[0]["avg_total_tokens"], 27)
             self.assertNotIn("synthetic-key", str(rows))
             self.assertNotIn("reject", str(rows))
+            # A fresh submission during the auth cooldown fails locally.
+            blocked = self.submit("retry immediately")[1]["id"]
+            self.assertEqual(self.events(blocked)[-1]["error"], "provider_auth")
+            self.assertEqual(len(observations), 2)
+            from scripts.context_performance import report as performance_report
+            with self.server.engine.store.tx(False) as db:
+                performance, = performance_report(db)
+            self.assertEqual(performance["successful_streams"], 1)
+            self.assertEqual(performance["auth_failures"], 1)
+            self.assertEqual(performance["attempts_per_dispatched_turn"], 1)
+            self.assertEqual(performance["external_calls_by_category"], {"conversation": 0})
             if os.getenv("SORA_PRINT_FIXTURE_BASELINE") == "1":
                 print(json.dumps(report[0]))
         finally:

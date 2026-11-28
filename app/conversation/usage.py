@@ -20,6 +20,7 @@ class Attempt:
     context_messages: int = 0
     context_chars: int = 0
     tokens: dict = field(default_factory=dict)
+    category: str = "conversation"
     success: bool = False
 
     def observe(self, packet):

@@ -43,6 +43,8 @@ class Store:
                 context_messages INTEGER, context_chars INTEGER, prompt_tokens INTEGER,
                 completion_tokens INTEGER, thinking_tokens INTEGER, tool_tokens INTEGER,
                 total_tokens INTEGER, external_calls INTEGER NOT NULL DEFAULT 0)""")
+            if "task_category" not in {row[1] for row in db.execute("PRAGMA table_info(model_usage)")}:
+                db.execute("ALTER TABLE model_usage ADD COLUMN task_category TEXT")
             db.execute("INSERT INTO events(message,event,time) SELECT id,'interrupted',? FROM messages WHERE state='streaming'", (now(),))
             db.execute("UPDATE messages SET state='interrupted',error='server_restart' WHERE state='streaming'")
 
@@ -61,9 +63,9 @@ class Store:
     def begin_attempt(self, mid, attempt, index):
         with self.tx() as db:
             db.execute("""INSERT INTO model_usage
-                (id,message,attempt_index,started,context_messages,context_chars)
-                VALUES (?,?,?,?,?,?)""", (attempt.id, mid, index, attempt.started,
-                                           attempt.context_messages, attempt.context_chars))
+                (id,message,attempt_index,started,context_messages,context_chars,task_category)
+                VALUES (?,?,?,?,?,?,?)""", (attempt.id, mid, index, attempt.started,
+                                           attempt.context_messages, attempt.context_chars, attempt.category))
 
     def record_usage(self, mid, attempts, app_ms):
         if not attempts:
