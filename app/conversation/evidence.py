@@ -40,7 +40,7 @@ def evidence_answer(raw, knowledge):
             return INSUFFICIENT
         header = {"supported": "Relevant excerpts from the approved knowledge base.",
                   "partial": "The sources address part of the question. The remaining details lack verified evidence.",
-                  "conflict": "The sources report differing information. Both excerpts are shown below."}[status]
+                  "conflict": "The sources report differing information. Verify which source applies before relying on either. Both excerpts are shown below."}[status]
         return "\n\n".join([header, *lines])
     except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
         return INSUFFICIENT
