@@ -2,9 +2,9 @@ name: Backend tests
 
 on:
   pull_request:
-    branches: [main, fix/sora-phase7-report-redaction, security/phase10-single-owner-auth, feat/sora-phase11-backup-restore, feat/sora-phase12-operational-reliability, feat/sora-phase13-security-hardening, feat/sora-phase14-vps-readiness]
+    branches: [main, fix/sora-phase7-report-redaction, security/phase10-single-owner-auth, feat/sora-phase11-backup-restore, feat/sora-phase12-operational-reliability, feat/sora-phase13-security-hardening, feat/sora-phase14-vps-readiness, feat/sora-phase15-24x7-operations]
   push:
-    branches: [fix/sora-phase7-report-redaction, security/phase10-single-owner-auth, feat/sora-phase11-backup-restore, feat/sora-phase12-operational-reliability, feat/sora-phase13-security-hardening, feat/sora-phase14-vps-readiness, feat/sora-phase15-24x7-operations]
+    branches: [fix/sora-phase7-report-redaction, security/phase10-single-owner-auth, feat/sora-phase11-backup-restore, feat/sora-phase12-operational-reliability, feat/sora-phase13-security-hardening, feat/sora-phase14-vps-readiness, feat/sora-phase15-24x7-operations, feat/sora-phase16-vps-provisioning]
 
 permissions:
   contents: read
@@ -41,5 +41,7 @@ jobs:
         run: python -m pytest -q -ra tests/test_vps_deployment.py
       - name: Focused 24x7 operations tests
         run: python -m pytest -q -ra tests/test_sora_24x7.py
+      - name: Focused provisioning tests
+        run: python -m pytest -q -ra tests/test_provisioning.py
       - name: Full backend regression
         run: python -m pytest -q -ra tests
