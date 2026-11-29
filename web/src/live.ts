@@ -8,6 +8,7 @@ export async function api(path:string, body?:object) {
   };
   const response = await fetch('/api/v1/'+path, options);
   if (!response.ok) {
+    if(response.status===401 && !path.startsWith("auth/"))location.reload();
     const data = await response.json();
     throw new Error(data.error || 'service_error');
   }

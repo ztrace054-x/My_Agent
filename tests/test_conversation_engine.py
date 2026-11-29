@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from app.conversation.providers import ChatCompletions, Config, configured_provider
 from app.conversation.server import make_server
+from app.conversation.auth import auth_path, initialize
 from app.conversation.engine import ToolPolicy
 
 class Fixture:
@@ -35,6 +36,7 @@ class ConversationAPI(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory()
         self.path=Path(self.temp.name)/"memory.sqlite3"
+        initialize(auth_path(self.path), "synthetic fixture passphrase")
         self.start(Fixture())
         self.cid=self.req("POST","conversations",{})[1]["id"]
 
@@ -42,6 +44,9 @@ class ConversationAPI(unittest.TestCase):
         self.server=make_server(self.path,provider,0)
         self.thread=threading.Thread(target=self.server.serve_forever,kwargs={"poll_interval":.02})
         self.thread.start()
+        self.cookie = ""
+        status, _ = self.req("POST", "auth/login", {"password": "synthetic fixture passphrase"})
+        self.assertEqual(status, 200)
 
     def stop(self):
         self.server.shutdown()
@@ -57,8 +62,12 @@ class ConversationAPI(unittest.TestCase):
         c=http.client.HTTPConnection(*self.server.server_address,timeout=4)
         try:
             c.request(method,"/api/v1/"+path,None if body is None else json.dumps(body),
-                      {"Content-Type":"application/json","X-MY-Agent":"1"} if headers is None else headers)
+                      {"Content-Type":"application/json","X-MY-Agent":"1",
+                       "Origin":f"http://127.0.0.1:{self.server.server_port}",
+                       "Cookie":self.cookie} if headers is None else headers)
             res=c.getresponse()
+            if cookie := res.getheader("Set-Cookie"):
+                self.cookie = cookie.split(";", 1)[0]
             data=res.read()
             if res.getheader("Content-Type")=="text/event-stream":
                 return res.status,[json.loads(line[6:]) for line in data.splitlines() if line.startswith(b"data: ")]
