@@ -65,36 +65,62 @@ class Handler(BaseHTTPRequestHandler):
         body=json.dumps(obj).encode()
         self.headers_for(status,"application/json",len(body),cookie)
         self.wfile.write(body)
+    def version_string(self):
+        return "SORA"
+
+    def send_error(self, code, message=None, explain=None):
+        # The standard handler can reflect the input that caused a parser error.
+        self.close_connection = True
+        try:
+            self.reply(code, {"error": "invalid_http_request"})
+        except (ConnectionError, socket.timeout):
+            pass
+
     def check(self):
-        host = self.headers.get("Host", "")
-        origin = self.headers.get("Origin")
-        if host not in self.server.origins or (origin is not None and origin != self.server.origins[host]):
+        hosts = self.headers.get_all("Host", [])
+        origins = self.headers.get_all("Origin", [])
+        if (self.headers.defects or len(hosts) != 1 or len(origins) > 1
+                or hosts[0] not in self.server.origins
+                or (origins and origins[0] != self.server.origins[hosts[0]])):
             raise Problem(403, "invalid_origin")
         if self.command == "POST" and (
-            origin != self.server.origins[host] or self.headers.get("X-MY-Agent") != "1"
+            not origins or self.headers.get_all("X-MY-Agent", []) != ["1"]
         ):
             raise Problem(403, "invalid_csrf")
 
     def token(self):
-        return session_token(self.headers.get("Cookie", ""), self.server.secure)
+        cookies = self.headers.get_all("Cookie", [])
+        return session_token(cookies[0], self.server.secure) if len(cookies) == 1 else None
 
     def authorize(self):
         if not self.server.auth.valid(self.token()):
             raise Problem(401, "authentication_required")
 
     def body(self):
-        if self.headers.get_content_type()!="application/json" or self.headers.get("Transfer-Encoding"):
-            raise Problem(415,"json_required")
+        if (len(self.headers.get_all("Content-Type", [])) != 1
+                or self.headers.get_content_type() != "application/json"
+                or "Transfer-Encoding" in self.headers):
+            raise Problem(415, "json_required")
+        lengths = self.headers.get_all("Content-Length", [])
+        if len(lengths) != 1 or not re.fullmatch(r"[0-9]+", lengths[0]):
+            raise Problem(400, "invalid_json")
+        # Compare the significant decimal digits before converting to int.
+        length = lengths[0].lstrip("0")
+        if not length or len(length) > 5 or int(length) > 32768:
+            raise Problem(413, "request_size")
+        size = int(length)
         try:
-            size=int(self.headers["Content-Length"])
-            if not 0<size<=32768:
-                raise Problem(413,"request_size")
-            obj=json.loads(self.rfile.read(size), object_pairs_hook=unique_object, parse_constant=reject_constant)
-            if type(obj)!=dict:
+            raw = self.rfile.read(size)
+            if len(raw) != size:
+                raise ValueError
+            obj = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object,
+                             parse_constant=reject_constant)
+            if type(obj) is not dict:
                 raise ValueError
             return obj
-        except (ValueError,TypeError,RecursionError):
-            raise Problem(400,"invalid_json") from None
+        except (ValueError, TypeError, RecursionError):
+            raise Problem(400, "invalid_json") from None
+
     def route(self):
         started = time.monotonic()
         self.check()
