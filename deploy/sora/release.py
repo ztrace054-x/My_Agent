@@ -63,7 +63,7 @@ def json_object(raw):
 
 
 def git(repo, *args):
-    return subprocess.run(("git", "-C", str(repo), *args), check=True, capture_output=True,
+    return subprocess.run(("git", "--no-replace-objects", "-C", str(repo), *args), check=True, capture_output=True,
                           timeout=30).stdout
 
 

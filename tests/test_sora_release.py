@@ -178,3 +178,14 @@ def test_python_unhashed_pin_is_rejected(tmp_path, source):
     commit = commit_all(repo)
     with pytest.raises(release.ReleaseError, match="unhashed"):
         release.pack(repo, commit, BRANCH, tmp_path / "unpinned")
+
+
+
+def test_git_replace_refs_cannot_change_the_approved_source(tmp_path, source, packed):
+    repo, approved = source
+    _, expected, files = packed
+    (repo / "app/fixture.py").write_text("fixture = False\n")
+    replacement = commit_all(repo)
+    release.git(repo, "replace", approved, replacement)
+    assert release.pack(repo, approved, BRANCH, tmp_path / "repacked") == expected
+    assert files["app/fixture.py"] == b"fixture = True\n"
