@@ -1,0 +1,8 @@
+# Optional HOST-WIDE journald drop-in. Size these to the host log policy.
+[Journal]
+Storage=persistent
+SystemMaxUse=256M
+SystemKeepFree=1G
+SystemMaxFileSize=32M
+RuntimeMaxUse=64M
+MaxRetentionSec=14day

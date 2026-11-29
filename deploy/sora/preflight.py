@@ -7,6 +7,7 @@ from pathlib import Path
 from app.conversation.auth import OwnerAuth, auth_path, private_directory, private_file
 from app.conversation.providers import configured_provider
 from app.conversation.store import Problem
+from app.conversation.server import Limits
 
 
 def check():
@@ -22,6 +23,10 @@ def check():
     provider = configured_provider()
     if not provider.configured or provider.name != "Gemini":
         return "gemini_configuration_required"
+    try:
+        Limits.load()
+    except ValueError:
+        return "invalid_resource_limits"
     try:
         minimum = int(os.environ.get("SORA_MIN_FREE_MIB", "512"))
         if not 1 <= minimum <= 1_048_576:

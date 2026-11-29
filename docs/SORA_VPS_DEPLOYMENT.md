@@ -159,7 +159,7 @@ sudo -u sora .venv/bin/python -m app.conversation.backup create --quiesced \
 sudo -u sora .venv/bin/python -m app.conversation.backup verify "$ARCHIVE" >/dev/null
 ```
 
-Report the exit statuses of both backup steps to the approved monitoring system, with success only after verification. Alert on a failed or missed backup and verify a restore on an agreed cadence. Retain multiple verified generations according to the approved RPO, disk capacity, and retention policy. Keep an encrypted off-host copy through a separately approved channel. No timer is shipped. Safe automation requires a maintenance window, external writer coordination, a destination, a failure notification path, and a decision about supervised restart following a backup failure.
+Report the exit statuses of both backup steps to the approved monitoring system, with success only after verification. Alert on a failed or missed backup and verify a restore on an agreed cadence. Retain multiple verified generations according to the approved RPO, disk capacity, and retention policy. Keep an encrypted off-host copy through a separately approved channel. The [Phase 15 operations runbook](SORA_24_7_OPERATIONS.md) provides an opt-in timer. Safe automation requires an approved maintenance window, external writer coordination, a destination, and failure notification and restart policies.
 
 ## Upgrade, rollback, and database recovery
 

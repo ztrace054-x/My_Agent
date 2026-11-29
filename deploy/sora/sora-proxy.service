@@ -2,7 +2,7 @@
 Description=SORA dedicated private Nginx proxy
 Wants=sora.service
 After=sora.service
-StartLimitIntervalSec=120
+StartLimitIntervalSec=300
 StartLimitBurst=4
 
 [Service]
@@ -20,6 +20,10 @@ TimeoutStartSec=30s
 TimeoutStopSec=10s
 Restart=on-failure
 RestartSec=5s
+RestartSteps=3
+RestartMaxDelaySec=30s
+CPUAccounting=yes
+MemoryAccounting=yes
 UMask=0077
 StandardOutput=journal
 StandardError=journal

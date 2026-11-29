@@ -32,8 +32,9 @@ class ToolPolicy:
         return ExecutionResult(authority.permits(owner_id,tool,operation_id),"owner_decision")
 
 class Engine:
-    def __init__(self,store,router):
+    def __init__(self,store,router, *, max_workers=8):
         self.store,self.router=store,router
+        self.max_workers = max_workers
         self.context_chars = context_budget()
         self.memory = Memory(store.tx)
         self.knowledge = Knowledge(store.tx)
@@ -64,7 +65,7 @@ class Engine:
                 raise Problem(503, "invalid_provider_configuration")
             if not p.configured:
                 raise Problem(503, "provider_not_configured")
-            if len(self.active) >= 8:
+            if len(self.active) >= self.max_workers:
                 raise Problem(429, "capacity")
             mid, new = self.store.reserve(cid, request, text, p.name, p.model)
             if new:
