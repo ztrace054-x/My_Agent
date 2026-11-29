@@ -1,0 +1,31 @@
+# Dedicated static-IPv4 VPS or VPN-connected instance. Replace all sample addresses.
+# Stage and verify SSH access before persistence. Apply once, with no other firewall owner.
+table inet sora_vps {
+    chain input {
+        type filter hook input priority 0; policy drop;
+        iifname "lo" accept
+        ct state invalid drop
+        ct state established,related accept
+        ip protocol icmp accept
+        ip6 nexthdr ipv6-icmp accept
+        ip saddr 203.0.113.10 tcp dport 22 accept
+        ip saddr 198.51.100.0/24 ip daddr 192.0.2.10 tcp dport { 80, 443 } accept
+    }
+
+    chain forward {
+        type filter hook forward priority 0; policy drop;
+    }
+
+    chain output {
+        type filter hook output priority 0; policy drop;
+        oifname "lo" accept
+        ct state invalid drop
+        ct state established,related accept
+        ip protocol icmp accept
+        ip6 nexthdr ipv6-icmp accept
+        ip daddr 192.0.2.53 udp dport 53 accept
+        ip daddr 192.0.2.53 tcp dport 53 accept
+        ip daddr 192.0.2.123 udp dport 123 accept
+        tcp dport 443 accept
+    }
+}

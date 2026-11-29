@@ -414,7 +414,9 @@ def exclusive_lock(path):
     return lock
 
 
-def make_server(path, provider, port=8001, *, https_origin=None):
+def make_server(path, provider, port=8001, *, https_origin=None, proxy_socket=None):
+    if proxy_socket is not None and https_origin is None:
+        raise ValueError("A proxy socket requires an HTTPS origin")
     path = Path(path).expanduser()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     auth = OwnerAuth(auth_path(path))
@@ -429,9 +431,13 @@ def make_server(path, provider, port=8001, *, https_origin=None):
                     or not re.fullmatch(r"[a-zA-Z0-9.-]+(?::[0-9]+)?", origin.netloc)
                     or origin.port == 443):
                 raise ValueError("Expected a canonical HTTPS origin")
-            private_directory(auth.path.parent)
-            proxy_lock = exclusive_lock(auth.path.parent / "proxy.lock")
-            server = ProxyServer(str(auth.path.parent / "proxy.sock"), Handler)
+            socket_path = Path(proxy_socket) if proxy_socket is not None else auth.path.parent / "proxy.sock"
+            if proxy_socket is not None and (not socket_path.is_absolute()
+                    or ".." in socket_path.parts or socket_path.suffix != ".sock"):
+                raise ValueError("Expected an absolute proxy socket path ending in .sock")
+            private_directory(socket_path.parent)
+            proxy_lock = exclusive_lock(socket_path.with_suffix(".lock"))
+            server = ProxyServer(str(socket_path), Handler)
             server.origins = {origin.netloc: https_origin}
         else:
             server = ConversationServer(("127.0.0.1", port), Handler)
@@ -538,7 +544,8 @@ def main():
                 private_file(state_file)
         stage = "listener_or_database"
         port = int(os.environ.get("SORA_PORT", "8001"))
-        server = make_server(path, provider, port=port, https_origin=os.environ.get("SORA_HTTPS_ORIGIN"))
+        server = make_server(path, provider, port=port, https_origin=os.environ.get("SORA_HTTPS_ORIGIN"),
+                             proxy_socket=os.environ.get("SORA_PROXY_SOCKET"))
     except (ValueError, OSError, RuntimeError, sqlite3.Error, TypeError):
         event("startup_failed", "lifecycle", level=logging.ERROR, reason=stage)
         raise SystemExit(1) from None

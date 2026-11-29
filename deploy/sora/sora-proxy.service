@@ -1,0 +1,47 @@
+[Unit]
+Description=SORA dedicated private Nginx proxy
+Wants=sora.service
+After=sora.service
+StartLimitIntervalSec=120
+StartLimitBurst=4
+
+[Service]
+Type=exec
+User=sora
+Group=sora
+RuntimeDirectory=sora-proxy
+RuntimeDirectoryMode=0700
+ExecStartPre=/usr/sbin/nginx -t -p /run/sora-proxy/ -c /etc/sora-proxy/nginx.conf
+ExecStart=/usr/sbin/nginx -p /run/sora-proxy/ -c /etc/sora-proxy/nginx.conf
+ExecReload=/usr/sbin/nginx -p /run/sora-proxy/ -c /etc/sora-proxy/nginx.conf -s reload
+KillSignal=SIGQUIT
+KillMode=mixed
+TimeoutStartSec=30s
+TimeoutStopSec=10s
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+StandardOutput=journal
+StandardError=journal
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+InaccessiblePaths=-/var/lib/sora -/etc/sora -/var/backups/sora
+
+[Install]
+WantedBy=multi-user.target

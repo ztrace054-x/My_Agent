@@ -2,9 +2,9 @@ name: Backend tests
 
 on:
   pull_request:
-    branches: [main, fix/sora-phase7-report-redaction, security/phase10-single-owner-auth, feat/sora-phase11-backup-restore, feat/sora-phase12-operational-reliability]
+    branches: [main, fix/sora-phase7-report-redaction, security/phase10-single-owner-auth, feat/sora-phase11-backup-restore, feat/sora-phase12-operational-reliability, feat/sora-phase13-security-hardening]
   push:
-    branches: [fix/sora-phase7-report-redaction, security/phase10-single-owner-auth, feat/sora-phase11-backup-restore, feat/sora-phase12-operational-reliability, feat/sora-phase13-security-hardening]
+    branches: [fix/sora-phase7-report-redaction, security/phase10-single-owner-auth, feat/sora-phase11-backup-restore, feat/sora-phase12-operational-reliability, feat/sora-phase13-security-hardening, feat/sora-phase14-vps-readiness]
 
 permissions:
   contents: read
@@ -37,5 +37,7 @@ jobs:
         run: python -m pytest -q -ra tests/test_operational_reliability.py
       - name: Focused security hardening tests
         run: python -m pytest -q -ra tests/test_security_hardening.py
+      - name: Focused VPS readiness tests
+        run: python -m pytest -q -ra tests/test_vps_deployment.py
       - name: Full backend regression
         run: python -m pytest -q -ra tests
