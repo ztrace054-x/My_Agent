@@ -52,7 +52,7 @@ export function follow(id       , update                    )               {
     const abort=()=>{close();reject(new Error('session_ended'));};
     signal.addEventListener('abort', abort, {once:true});
     let text='', failures=0;
-    events.onopen=()=>{text='';update('');};
+    events.onopen=()=>{text='';};
     events.onerror=async()=>{
       // EventSource does not expose HTTP status. Check the session before retrying.
       try { await api('auth/session'); }

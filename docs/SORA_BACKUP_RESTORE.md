@@ -6,7 +6,7 @@
 |---|---|---|
 | Conversations, messages, events, model usage, owner memory, knowledge chunks and search index | `MY_AGENT_DB`, default `~/.local/share/my-agent/conversations.sqlite3` | Included. Evidence delivered in a conversation is part of its messages. |
 | Owner password verifier and salt, session digests and expiry, login failure records | `.sora-auth/<conversation-database-name>.sqlite3` beside the database | Included. The owner record and failure records are preserved. All restored sessions are deleted. |
-| SQLite WAL, shared-memory and journal files, application lock, proxy socket | Beside the corresponding database or under `.sora-auth` | Runtime artifacts. SQLite incorporates committed WAL data into each snapshot. Do not copy sidecars onto a restored database. |
+| SQLite WAL, shared-memory and journal files, application lock, proxy lock, proxy socket | Beside the corresponding database or under `.sora-auth` | Runtime artifacts. SQLite incorporates committed WAL data into each snapshot. Do not copy sidecars onto a restored database. |
 | Groq quota-stop marker | `${XDG_STATE_HOME:-$HOME/.local/state}/my-agent/groq-quota-stop` | Outside the database pair. Preserve or re-establish the operator's quota-stop decision separately before enabling that provider. |
 | Original knowledge source files, environment settings, TLS configuration and provider credentials | Owner-managed locations | Back up separately with appropriate access restrictions. Indexed knowledge is included, but source files and secrets are outside this backup. |
 | Review service's audit ledger, checkpoint, and evidence files | Independent review service state | Use the separate review service backup and recovery procedures. |
@@ -15,7 +15,7 @@
 
 Run with the same dedicated OS account and hash-locked Python 3.12 environment used for SORA. Use a private directory on a local Linux filesystem that supports SQLite locking and atomic no-replace rename. Set `MY_AGENT_DB` if the service uses a nondefault database.
 
-1. Stop the trusted proxy and conversation service. Stop memory, knowledge, owner-management commands and any other process that can write either database. Prevent automatic restarts and check the supervisor and database users before proceeding.
+1. Stop the trusted proxy and send SIGTERM to the conversation service. Wait for it to exit before starting backup. See [SORA operations](SORA_OPERATIONS.md). Stop memory, knowledge, owner-management commands and any other process that can write either database. Prevent automatic restarts and check the supervisor and database users before proceeding.
 2. Create a private backup parent outside every Git worktree. Choose a new name for each backup.
 
 ```sh

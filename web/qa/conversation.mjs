@@ -20,6 +20,12 @@ await click('#new');await until("!document.querySelector('#draft').disabled");
 async function send(text){await js("document.querySelector('#draft').value="+JSON.stringify(text)+";document.querySelector('#draft').dispatchEvent(new Event('input'));document.querySelector('#send').click()");}
 await send("Browser integration");await until("document.querySelector('#thread').innerText.includes('Synthetic reply') && !document.querySelector('#live')");
 await cmd('Page.reload');await until("document.querySelector('#thread')?.innerText.includes('Synthetic reply')");
+await send("Reconnect fixture");
+await until("document.querySelector('#stream')?.textContent.includes('Reconnect prefix')");
+await cmd('Page.reload');
+await until("document.querySelector('#stream')?.textContent.includes('Reconnect prefix')");
+await until("document.querySelector('#thread')?.innerText.includes('Reconnect prefix and tail') && !document.querySelector('#live')");
+assert.equal(await js("document.querySelector('#thread').innerText.match(/Reconnect prefix/g).length"),1);
 await send("wait");await until("!!document.querySelector('#cancel')");await click('#cancel');await until("document.querySelector('#thread').innerText.includes('cancelled') && !document.querySelector('#live')");
 const signedOut="document.querySelector('#owner-login')?.open && document.querySelector('#logout').hidden && getComputedStyle(document.querySelector('.shell')).display==='none' && !document.querySelector('#thread') && !document.body.innerText.includes('Browser integration')";
 await click('#logout');try{await until(signedOut);}catch(error){console.error(authResponses,await js("document.querySelector('#logout')?.textContent"));ws.close();throw error;}

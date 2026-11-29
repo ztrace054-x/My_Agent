@@ -2,9 +2,9 @@ name: Backend tests
 
 on:
   pull_request:
-    branches: [main, fix/sora-phase7-report-redaction, security/phase10-single-owner-auth]
+    branches: [main, fix/sora-phase7-report-redaction, security/phase10-single-owner-auth, feat/sora-phase11-backup-restore]
   push:
-    branches: [fix/sora-phase7-report-redaction, security/phase10-single-owner-auth, feat/sora-phase11-backup-restore]
+    branches: [fix/sora-phase7-report-redaction, security/phase10-single-owner-auth, feat/sora-phase11-backup-restore, feat/sora-phase12-operational-reliability]
 
 permissions:
   contents: read
@@ -31,5 +31,7 @@ jobs:
           python -m pip check
       - name: Focused report output redaction tests
         run: python -m pytest -q -ra tests/test_report_output_redaction.py
+      - name: Focused operational reliability tests
+        run: python -m pytest -q -ra tests/test_operational_reliability.py
       - name: Full backend regression
         run: python -m pytest -q -ra tests

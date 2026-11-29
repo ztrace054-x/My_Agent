@@ -1,10 +1,15 @@
 """Single-owner Linux local HTTP API and UI."""
+import errno
 import fcntl
 import json
+import logging
 import os
 import re
 import socket
 import socketserver
+import signal
+import stat
+import threading
 import sqlite3
 import time
 import uuid
@@ -16,22 +21,36 @@ from app.core.config import unique_object, reject_constant
 from .store import Store, Problem
 from .engine import Engine
 from .providers import configured_provider, ProviderRouter
+from .operations import configure, event
 
 ASSETS=Path(__file__).resolve().parents[2]/"web/dist"
 TYPES={"index.html":"text/html","style.css":"text/css","app.js":"text/javascript","live.js":"text/javascript","mock.js":"text/javascript"}
 ROOT="/api/v1/"
 ID=r"[a-f0-9-]{36}"
+MAX_CONNECTIONS = 48
+MAX_REQUESTS = 24
+MAX_STREAMS = 12
+PAGE_SIZE = 100
+REQUEST_SECONDS = 10
+STREAM_SECONDS = 195
+SHUTDOWN_SECONDS = 5
 
 class Handler(BaseHTTPRequestHandler):
     def setup(self):
         super().setup()
-        self.connection.settimeout(10)
+        self.connection.settimeout(REQUEST_SECONDS)
+        self.responded = False
+        self.correlation = uuid.uuid4().hex
+        self.status = None
     def log_message(self,*args):
         pass
     def log_error(self,*args):
         pass
     def headers_for(self,status,mime,size=None,cookie=None):
+        self.responded = True
+        self.status = status
         self.send_response(status)
+        self.send_header("X-Request-ID", self.correlation)
         self.send_header("Content-Type",mime)
         self.send_header("Cache-Control","no-store")
         self.send_header("X-Content-Type-Options","nosniff")
@@ -87,16 +106,29 @@ class Handler(BaseHTTPRequestHandler):
             self.headers_for(200,TYPES[name],len(data))
             self.wfile.write(data)
             return
-        path=self.path[len(ROOT):]
-        if self.command == "GET" and path == "health":
+        path, _, query = self.path[len(ROOT):].partition("?")
+        if self.command == "GET" and path == "health" and not query:
             return self.reply(200, {"status": "ok", "version": 1})
-        if self.command == "POST" and path == "auth/login":
+        if self.command == "GET" and path == "ready" and not query:
+            reason = self.server.readiness()
+            return self.reply(503 if reason else 200,
+                              {"status": "unavailable", "reason": reason} if reason else {"status": "ready"})
+        if self.command == "POST" and path == "auth/login" and not query:
             obj = self.body()
             if set(obj) != {"password"}:
                 raise Problem(401, "invalid_credentials")
             token = self.server.auth.login(obj["password"])
             return self.reply(200, {"authenticated": True}, session_cookie(token, self.server.secure))
         self.authorize()
+        if query and (self.command != "GET" or not (
+            (path == "conversations" and re.fullmatch(r"offset=[0-9]{1,9}", query))
+            or (re.fullmatch("conversations/(" + ID + ")", path)
+                and re.fullmatch(r"before=[0-9]{1,19}", query))
+        )):
+            raise Problem(400, "invalid_page")
+        page = int(query.partition("=")[2]) if query else None
+        if page is not None and page > 2**63 - 1:
+            raise Problem(400, "invalid_page")
         if self.command == "GET" and path == "auth/session":
             return self.reply(200, {"authenticated": True})
         if self.command == "POST" and path == "auth/logout":
@@ -111,29 +143,11 @@ class Handler(BaseHTTPRequestHandler):
             if path=="provider":
                 return self.reply(200,engine.router.status())
             if path=="conversations":
-                return self.reply(200,store.list())
+                return self.reply(200,store.list(limit=PAGE_SIZE, offset=page or 0))
             if m:=re.fullmatch("conversations/("+ID+")",path):
-                return self.reply(200,store.chat(m[1]))
+                return self.reply(200,store.chat(m[1], limit=PAGE_SIZE, before=page))
             if m:=re.fullmatch("messages/("+ID+")/events",path):
-                mid=m[1]
-                row=store.message(mid)
-                self.headers_for(200,"text/event-stream")
-                offset=0
-                while True:
-                    try:
-                        self.authorize()
-                    except (Problem, sqlite3.Error, OSError, ValueError):
-                        return
-                    delta=row["text"][offset:]
-                    if delta or row["state"]!="streaming":
-                        event=json.dumps(dict(delta=delta,state=row["state"],error=row["error"]))
-                        self.wfile.write(("data: "+event+"\n\n").encode())
-                        self.wfile.flush()
-                        offset=len(row["text"])
-                    if row["state"]!="streaming":
-                        return
-                    time.sleep(.045)
-                    row=store.message(mid)
+                return self.stream(m[1])
         else:
             obj=self.body()
             if path=="conversations" and not obj:
@@ -141,7 +155,7 @@ class Handler(BaseHTTPRequestHandler):
             if (m:=re.fullmatch("conversations/("+ID+")/delete",path)) and not obj:
                 return self.reply(200,store.delete(m[1]))
             if (m:=re.fullmatch("conversations/("+ID+")/rename",path)) and set(obj)=={"title"}:
-                return self.reply(200,store.rename(m[1],obj["title"]))
+                return self.reply(200,store.rename(m[1],obj["title"], limit=PAGE_SIZE))
             if m:=re.fullmatch("conversations/("+ID+")/messages",path):
                 if engine.router.provider.name in ("GroqCloud", "Gemini") and obj.pop("approved_context",None) is not True:
                     raise Problem(403,"context_approval_required")
@@ -155,90 +169,355 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError
                 except ValueError:
                     raise Problem(400,"invalid_message") from None
-                return self.reply(202,{"id":engine.submit(m[1],request,text.strip(),started)})
+                return self.reply(202,{"id":engine.submit(m[1],request,text.strip(),started,self.correlation)})
             if (m:=re.fullmatch("messages/("+ID+")/cancel",path)) and not obj:
                 return self.reply(200,{"state":engine.cancel(m[1])})
         raise Problem(404,"not_found")
-    def do_GET(self):
-        try:
-            self.route()
-        except Problem as exc:
-            self.reply(exc.status,{"error":exc.code})
-        except (ConnectionError,socket.timeout):
-            return
-        except Exception:
-            self.reply(500,{"error":"service_error"})
-    do_POST=do_GET
+    def stream(self, mid):
+        row = self.server.engine.store.message(mid)
+        self.headers_for(200, "text/event-stream")
+        offset = 0
+        heartbeat = time.monotonic() + 1
+        while True:
+            self.authorize()
+            delta = row["text"][offset:]
+            if delta or row["state"] != "streaming":
+                payload = json.dumps(dict(delta=delta, state=row["state"], error=row["error"]))
+                self.wfile.write(("data: " + payload + "\n\n").encode())
+                self.wfile.flush()
+                offset = len(row["text"])
+            elif time.monotonic() >= heartbeat:
+                self.wfile.write(b": heartbeat\n\n")
+                self.wfile.flush()
+                heartbeat = time.monotonic() + 1
+            if row["state"] != "streaming":
+                return
+            time.sleep(.1)
+            row = self.server.engine.store.message(mid)
 
-class ProxyServer(ThreadingHTTPServer):
+    def do_GET(self):
+        started = time.monotonic()
+        # Use separate admission for control requests so normal and SSE
+        # saturation leave capacity for health checks and cancellation.
+        path = self.path.removeprefix(ROOT)
+        if self.command == "GET" and path in ("health", "ready"):
+            slots = self.server.health_slots
+        elif self.command == "POST" and re.fullmatch(f"messages/{ID}/cancel", path):
+            slots = self.server.cancel_slots
+        elif self.command == "GET" and re.fullmatch(f"messages/{ID}/events", path):
+            slots = self.server.stream_slots
+        else:
+            slots = self.server.request_slots
+        reason = None
+        acquired = slots.acquire(blocking=False)
+        try:
+            if not acquired:
+                raise Problem(429, "http_capacity")
+            if slots is self.server.stream_slots:
+                self.server.set_connection_deadline(self.connection, STREAM_SECONDS)
+            self.route()
+        except (ConnectionError, socket.timeout):
+            reason = "client_disconnected"
+        except Exception as exc:
+            if isinstance(exc, Problem):
+                status, reason = exc.status, exc.code
+            elif isinstance(exc, sqlite3.Error):
+                status, reason = 503, "storage_unavailable"
+            else:
+                status, reason = 500, "service_error"
+            if not self.responded:
+                try:
+                    self.reply(status, {"error": reason})
+                except (ConnectionError, socket.timeout):
+                    pass
+        finally:
+            if acquired:
+                slots.release()
+            if reason or self.command == "POST":
+                event("http_request", "http", request_id=self.correlation, reason=reason,
+                      status=self.status, duration_ms=round((time.monotonic() - started) * 1000, 1))
+
+    do_POST = do_GET
+
+
+class ConversationServer(ThreadingHTTPServer):
+    def __init__(self, address, handler):
+        self.connections = {}
+        self.connection_lock = threading.Condition()
+        self.request_slots = threading.BoundedSemaphore(MAX_REQUESTS)
+        self.stream_slots = threading.BoundedSemaphore(MAX_STREAMS)
+        self.health_slots = threading.BoundedSemaphore(4)
+        self.cancel_slots = threading.BoundedSemaphore(4)
+        self.maintenance = None
+        super().__init__(address, handler)
+
+    def process_request(self, request, address):
+        with self.connection_lock:
+            if len(self.connections) >= MAX_CONNECTIONS:
+                self.shutdown_request(request)
+                return
+            self.connections[request] = time.monotonic() + REQUEST_SECONDS
+        try:
+            super().process_request(request, address)
+        except BaseException:
+            self.release_connection(request)
+            raise
+
+    def process_request_thread(self, request, address):
+        try:
+            super().process_request_thread(request, address)
+        finally:
+            self.release_connection(request)
+
+    def release_connection(self, request):
+        with self.connection_lock:
+            self.connections.pop(request, None)
+            self.connection_lock.notify_all()
+
+    def set_connection_deadline(self, request, seconds):
+        with self.connection_lock:
+            self.connections[request] = time.monotonic() + seconds
+
+    @staticmethod
+    def interrupt_connection(request):
+        try:
+            request.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+    def service_actions(self):
+        now = time.monotonic()
+        with self.connection_lock:
+            for request, deadline in self.connections.items():
+                if now >= deadline:
+                    self.interrupt_connection(request)
+
+    def serve_forever(self, poll_interval=.5):
+        stopped = threading.Event()
+
+        def reconcile():
+            while not stopped.wait(.25):
+                self.engine.recover()
+
+        self.maintenance = threading.Thread(target=reconcile, daemon=True, name="sora-storage-recovery")
+        self.maintenance.start()
+        try:
+            super().serve_forever(poll_interval)
+        finally:
+            stopped.set()
+
+    def handle_error(self, request, address):
+        event("http_handler_failed", "http", level=logging.ERROR)
+
+    def readiness(self):
+        reason = self.engine.readiness(inference=False)
+        if reason:
+            return reason
+        try:
+            if not self.auth.ready():
+                return "owner_unavailable"
+            self.engine.store.ready()
+        except (sqlite3.Error, OSError, ValueError, Problem):
+            return "storage_unavailable"
+        return self.engine.readiness()
+
+    def drain_connections(self, deadline):
+        with self.connection_lock:
+            self.connection_lock.wait_for(lambda: not self.connections,
+                                          timeout=min(.3, max(0, deadline - time.monotonic())))
+            for request in self.connections:
+                self.interrupt_connection(request)
+            return self.connection_lock.wait_for(lambda: not self.connections,
+                                                timeout=max(0, deadline - time.monotonic()))
+
+
+class ProxyServer(ConversationServer):
     """The TLS proxy reaches the origin only through an owner-private Unix socket."""
     address_family = socket.AF_UNIX
 
     def server_bind(self):
+        path = Path(self.server_address)
+        try:
+            existing = path.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            if not stat.S_ISSOCK(existing.st_mode) or existing.st_uid != os.getuid():
+                raise ValueError("Unsafe proxy socket")
+            with socket.socket(socket.AF_UNIX) as probe:
+                probe.settimeout(.2)
+                try:
+                    probe.connect(str(path))
+                except OSError as exc:
+                    if exc.errno != errno.ECONNREFUSED:
+                        raise
+                else:
+                    raise OSError(errno.EADDRINUSE, "Proxy listener already running")
+            current = path.lstat()
+            if (current.st_dev, current.st_ino) != (existing.st_dev, existing.st_ino):
+                raise OSError(errno.EADDRINUSE, "Proxy socket changed")
+            path.unlink()
         socketserver.TCPServer.server_bind(self)
         self.server_name = "localhost"
         self.server_port = 0
-        self.bound_socket = self.server_address
-        os.chmod(self.bound_socket, 0o600)
+        self.bound_socket = path
+        identity = path.lstat()
+        self.socket_identity = (identity.st_dev, identity.st_ino)
+        os.chmod(path, 0o600)
 
     def server_close(self):
         super().server_close()
         if hasattr(self, "bound_socket"):
-            Path(self.bound_socket).unlink(missing_ok=True)
+            try:
+                identity = self.bound_socket.lstat()
+                if (identity.st_dev, identity.st_ino) == self.socket_identity:
+                    self.bound_socket.unlink()
+            except FileNotFoundError:
+                pass
+
+
+def exclusive_lock(path):
+    descriptor = os.open(path, os.O_CREAT | os.O_APPEND | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    lock = os.fdopen(descriptor, "a")
+    try:
+        private_file(Path(path))
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BaseException:
+        lock.close()
+        raise
+    return lock
 
 
 def make_server(path, provider, port=8001, *, https_origin=None):
     path = Path(path).expanduser()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     auth = OwnerAuth(auth_path(path))
-    if https_origin is not None:
-        origin = urlsplit(https_origin)
-        if (origin.scheme != "https" or not origin.hostname or origin.username is not None
-                or origin.password is not None or https_origin != f"https://{origin.netloc}"
-                or not re.fullmatch(r"[a-zA-Z0-9.-]+(?::[0-9]+)?", origin.netloc)
-                or origin.port == 443):
-            raise ValueError("Expected a canonical HTTPS origin")
-        private_directory(auth.path.parent)
-        server = ProxyServer(str(auth.path.parent / "proxy.sock"), Handler)
-        server.origins = {origin.netloc: https_origin}
-    else:
-        server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-        hosts = (f"127.0.0.1:{server.server_port}", f"localhost:{server.server_port}")
-        server.origins = {host: f"http://{host}" for host in hosts}
-    server.auth = auth
-    server.secure = https_origin is not None
+    lock = exclusive_lock(str(path) + ".lock")
+    proxy_lock = None
+    server = None
     try:
-        server.db_lock=open(str(path)+".lock","a")
-        fcntl.flock(server.db_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        server.engine=Engine(Store(path),ProviderRouter(provider))
+        if https_origin is not None:
+            origin = urlsplit(https_origin)
+            if (origin.scheme != "https" or not origin.hostname or origin.username is not None
+                    or origin.password is not None or https_origin != f"https://{origin.netloc}"
+                    or not re.fullmatch(r"[a-zA-Z0-9.-]+(?::[0-9]+)?", origin.netloc)
+                    or origin.port == 443):
+                raise ValueError("Expected a canonical HTTPS origin")
+            private_directory(auth.path.parent)
+            proxy_lock = exclusive_lock(auth.path.parent / "proxy.lock")
+            server = ProxyServer(str(auth.path.parent / "proxy.sock"), Handler)
+            server.origins = {origin.netloc: https_origin}
+        else:
+            server = ConversationServer(("127.0.0.1", port), Handler)
+            hosts = (f"127.0.0.1:{server.server_port}", f"localhost:{server.server_port}")
+            server.origins = {host: f"http://{host}" for host in hosts}
+        server.auth = auth
+        server.secure = https_origin is not None
+        server.engine = Engine(Store(path), ProviderRouter(provider))
+        server.db_lock = lock
+        server.proxy_lock = proxy_lock
+        return server
     except BaseException:
-        if hasattr(server,"db_lock"):
-            server.db_lock.close()
-        server.server_close()
+        try:
+            if server is not None:
+                server.server_close()
+        finally:
+            if proxy_lock is not None:
+                proxy_lock.close()
+            lock.close()
         raise
-    return server
+
+
+def serve(server):
+    stopped = threading.Event()
+
+    def run():
+        try:
+            server.serve_forever(poll_interval=.1)
+        except Exception:
+            event("listener_failed", "lifecycle", level=logging.ERROR)
+        finally:
+            stopped.set()
+
+    # Signal handlers run on the main thread. Assign only here so repeated
+    # signals cannot interrupt cleanup or contend with an Event's internal lock.
+    stopping = False
+
+    def request_stop(_signal, _frame):
+        nonlocal stopping
+        stopping = True
+
+    previous = {sig: signal.signal(sig, request_stop) for sig in (signal.SIGTERM, signal.SIGINT)}
+    listener = threading.Thread(target=run, daemon=True, name="sora-http")
+    listener.start()
+    event("service_started", "lifecycle", reason="proxy" if server.secure else "loopback")
+    while not stopping and not stopped.wait(.1):
+        pass
+
+    deadline = time.monotonic() + SHUTDOWN_SECONDS
+    # Even a wedged filesystem or log sink must not make SIGTERM unbounded.
+    # At forced process exit the OS releases locks after all writers stop.
+    watchdog = threading.Timer(SHUTDOWN_SECONDS, os._exit, args=(1,))
+    watchdog.daemon = True
+    watchdog.start()
+    drained = False
+    try:
+        event("shutdown_started", "lifecycle")
+        server.engine.begin_shutdown()
+        server.shutdown()
+        listener.join(max(0, deadline - time.monotonic()))
+        try:
+            server.server_close()
+        except OSError:
+            event("socket_cleanup_failed", "lifecycle", level=logging.ERROR)
+        workers_done = server.engine.shutdown(timeout=max(0, deadline - time.monotonic() - .7))
+        requests_done = server.drain_connections(deadline - .3)
+        if server.maintenance is not None:
+            server.maintenance.join(max(0, deadline - time.monotonic() - .3))
+        drained = (workers_done and requests_done and not listener.is_alive()
+                   and (server.maintenance is None or not server.maintenance.is_alive()))
+        if not drained:
+            event("shutdown_deadline", "lifecycle", level=logging.ERROR)
+            return 1
+        while server.engine.pending and time.monotonic() < deadline - .4:
+            server.engine.recover()
+            if server.engine.pending:
+                time.sleep(.05)
+        pending = bool(server.engine.pending)
+        event("shutdown_finished", "lifecycle", level=logging.ERROR if pending else logging.INFO,
+              reason="storage_recovery_pending" if pending else "drained")
+        return int(pending or not stopping)
+    finally:
+        if not drained:
+            os._exit(1)
+        if server.proxy_lock is not None:
+            server.proxy_lock.close()
+        server.db_lock.close()
+        watchdog.cancel()
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
 
 def main():
+    configure()
     os.umask(0o077)
+    stage = "configuration"
     try:
-        p=configured_provider()
+        provider = configured_provider()
         path = Path(os.environ.get("MY_AGENT_DB", Path.home()/".local/share/my-agent/conversations.sqlite3")).expanduser()
+        stage = "state_permissions"
         private_directory(path.parent)
         for state_file in (path, Path(str(path) + ".lock")):
             if state_file.exists() or state_file.is_symlink():
                 private_file(state_file)
-        server = make_server(path, p, https_origin=os.environ.get("SORA_HTTPS_ORIGIN"))
-    except (ValueError,OSError,RuntimeError,sqlite3.Error):
-        raise SystemExit("Startup failed. Check local port, database and provider configuration.") from None
-    print(f"MY_AGENT on {next(iter(server.origins.values()))} (Ctrl+C to stop)",flush=True)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.engine.shutdown()
-        server.server_close()
-        server.db_lock.close()
+        stage = "listener_or_database"
+        port = int(os.environ.get("SORA_PORT", "8001"))
+        server = make_server(path, provider, port=port, https_origin=os.environ.get("SORA_HTTPS_ORIGIN"))
+    except (ValueError, OSError, RuntimeError, sqlite3.Error, TypeError):
+        event("startup_failed", "lifecycle", level=logging.ERROR, reason=stage)
+        raise SystemExit(1) from None
+    raise SystemExit(serve(server))
+
 
 if __name__=="__main__":
     main()
