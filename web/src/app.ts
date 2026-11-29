@@ -1,5 +1,5 @@
 import {findings} from './mock.js';
-import {api,requestId,follow} from './live.js';
+import {api,requestId,follow,ApiError,endSession} from './live.js';
 import type {Conversation,Message,ProviderStatus} from './live.js';
 const $=(selector:string)=>document.querySelector(selector) as HTMLElement;
 const esc=(s:string)=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
@@ -173,10 +173,17 @@ async function launch(){
  dialog.addEventListener('cancel',event=>event.preventDefault());
  logout.onclick=async()=>{
    logout.disabled=true;
-   try{await api('auth/logout',{});location.reload();}
-   catch{logout.disabled=false;logout.textContent='Retry sign out';}
+   $('#logout-error').textContent='';
+   try{await api('auth/logout',{});endSession();}
+   catch(error){
+     if(error instanceof ApiError && error.status===401){endSession();return;}
+     logout.disabled=false;
+     $('#logout-error').textContent=error instanceof TypeError
+       ? 'Network error. Sign-out could not be confirmed.'
+       : 'Sign-out could not be confirmed.';
+   }
  };
- const openWorkspace=()=>{dialog.close();logout.hidden=false;void openChat('');};
+ const openWorkspace=()=>{dialog.close();$('.shell').hidden=false;logout.hidden=false;void openChat('');};
  form.onsubmit=async event=>{
    event.preventDefault();
    if(submit.disabled)return;
@@ -195,6 +202,11 @@ async function launch(){
      password.focus();
    }finally{submit.disabled=false;}
  };
+ if(location.hash==='#signed-out'){
+   history.replaceState(null,'','/');
+   dialog.showModal();
+   return;
+ }
  try{await api('auth/session');openWorkspace();}
  catch{dialog.showModal();}
 }

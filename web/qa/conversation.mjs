@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
 const debugPort=process.env.SORA_QA_DEBUG_PORT || '9222';
 const appPort=process.env.SORA_QA_PORT || '8001';
 let pages=[];
@@ -19,5 +21,56 @@ async function send(text){await js("document.querySelector('#draft').value="+JSO
 await send("Browser integration");await until("document.querySelector('#thread').innerText.includes('Synthetic reply') && !document.querySelector('#live')");
 await cmd('Page.reload');await until("document.querySelector('#thread')?.innerText.includes('Synthetic reply')");
 await send("wait");await until("!!document.querySelector('#cancel')");await click('#cancel');await until("document.querySelector('#thread').innerText.includes('cancelled') && !document.querySelector('#live')");
-await click('#logout');try{await until("document.querySelector('#owner-login')?.open");}catch(error){console.error(authResponses,await js("document.querySelector('#logout')?.textContent"));ws.close();throw error;}
-assert.deepEqual(errors,[]);console.log('PASS new chat, browser submission, SSE reply, reload recovery, cancel and mock identity.');ws.close();
+const signedOut="document.querySelector('#owner-login')?.open && document.querySelector('#logout').hidden && getComputedStyle(document.querySelector('.shell')).display==='none' && !document.querySelector('#thread') && !document.body.innerText.includes('Browser integration')";
+await click('#logout');try{await until(signedOut);}catch(error){console.error(authResponses,await js("document.querySelector('#logout')?.textContent"));ws.close();throw error;}
+if(process.env.SORA_QA_DB_PATH_FILE){
+ const database=readFileSync(process.env.SORA_QA_DB_PATH_FILE,'utf8');
+ const python=process.env.SORA_QA_PYTHON || 'python3';
+ const origin='http://127.0.0.1:'+appPort;
+ const revoke=()=>execFileSync(python,['-m','app.conversation.auth','revoke','--db',database]);
+ const expire=()=>execFileSync(python,['-c',`
+import sqlite3, sys
+from pathlib import Path
+from app.conversation.auth import auth_path
+with sqlite3.connect(auth_path(Path(sys.argv[1])).as_uri() + '?mode=rw', uri=True) as db:
+    db.execute('UPDATE sessions SET expires=0')
+`,database]);
+ async function signIn(){
+   await js("document.querySelector('#owner-password').value='synthetic browser fixture password'");
+   await click('#owner-submit');
+   await until("document.querySelector('#thread')?.innerText.includes('Browser integration') && !document.querySelector('#draft').disabled");
+ }
+ async function invalidatedLogout(invalidate){
+   await signIn();
+   await invalidate();
+   await click('#logout');
+   await until(signedOut);
+   assert.deepEqual(authResponses.findLast(([route])=>route==='/api/v1/auth/logout'),['/api/v1/auth/logout',401]);
+ }
+ await invalidatedLogout(expire);
+ await invalidatedLogout(revoke);
+ await invalidatedLogout(async()=>{
+   const response=await fetch(origin+'/api/v1/auth/login',{method:'POST',headers:{
+     Origin:origin,'Content-Type':'application/json','X-MY-Agent':'1'
+   },body:JSON.stringify({password:'synthetic browser fixture password'})});
+   assert.equal(response.status,200);
+ });
+ await signIn();
+ await cmd('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:-1,uploadThroughput:-1});
+ await click('#logout');
+ await until("document.querySelector('#logout-error').textContent.includes('Network error') && !document.querySelector('#logout').disabled");
+ assert(await js("document.querySelector('#thread').innerText.includes('Browser integration')"));
+ await cmd('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
+ await click('#logout');await until(signedOut);
+ await signIn();
+ await send('wait');
+ await until("document.querySelector('#stream')?.innerText.includes('Synthetic')");
+ expire();
+ await until(signedOut);
+ await signIn();
+ revoke();
+ await cmd('Page.reload');
+ await until(signedOut);
+ console.log('PASS expired, CLI-revoked and replaced sessions, network failure, stream expiry and revoked reload.');
+}
+assert.deepEqual(errors,[]);console.log('PASS new chat, browser submission, SSE reply, reload recovery, cancel, normal logout and mock identity.');ws.close();

@@ -4,3 +4,5 @@
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 
 .message-body :not(pre)>code{background:#edf0e9;border:1px solid #e0e6dc;border-radius:4px;padding:2px 5px;font-size:.88em}.message-body ul,.message-body ol{padding-left:22px;margin:10px 0}.message-body li{padding-left:3px;margin:4px 0}.message-body blockquote{margin:12px 0;padding:4px 16px;border-left:3px solid #b5c6b4;color:#657663}.hint,.header-title small,.message-heading time,.chat-row small,.tools{color:#677369}
+
+.shell[hidden]{display:none}
