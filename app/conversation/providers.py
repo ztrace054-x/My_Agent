@@ -34,6 +34,7 @@ class Control:
         self.category = "conversation"
         self.memory = ""
         self.knowledge = ""
+        self.skill_references = None
         self.on_attempt = None
         self.reason = None
 
@@ -105,7 +106,9 @@ class ChatCompletions:
             control.check()
             if monotonic() < getattr(self, "_auth_retry_after", 0):
                 raise ProviderFailure("provider_auth")
-            assembled = wire_messages(messages, control.memory, control.knowledge)
+            assembled = wire_messages(
+                messages, control.memory, control.knowledge, references=control.skill_references
+            )
             payload = dict(model=self.model, messages=assembled, stream=True)
             if self.name == "Gemini":
                 payload["stream_options"] = {"include_usage": True}

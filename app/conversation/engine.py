@@ -9,6 +9,8 @@ import sqlite3
 from time import monotonic
 from dataclasses import dataclass
 from typing import Protocol
+from app.security.redaction import redact_evidence
+from .instructions import skill_references
 from .providers import Control, ProviderFailure
 from .store import Problem
 from .context import context_budget, plan_task, select_history
@@ -127,16 +129,30 @@ class Engine:
                 if self.store.append(mid, answer) and self.store.finish(mid, "completed") and control.knowledge != "[]":
                     self.router.record(True)
                 return
+            control.skill_references = skill_references(selected)
+            report_chunks = [] if any(
+                reference.startswith("---\nname: evidence-report\n")
+                for reference in control.skill_references
+            ) else None
             for text in p.stream(selected,control):
                 control.check()
                 length+=len(text)
                 if length>64000:
                     raise ProviderFailure("output_limit")
-                if not self.store.append(mid,text):
+                if report_chunks is not None:
+                    report_chunks.append(text)
+                elif not self.store.append(mid,text):
                     return
             control.check()
             if not length:
                 raise ProviderFailure("empty_response")
+            if report_chunks is not None:
+                # Match across provider chunks and publish only after successful completion.
+                answer = redact_evidence("".join(report_chunks))
+                if not answer:
+                    raise ProviderFailure("empty_response")
+                if not self.store.append(mid, answer):
+                    return
             if self.store.finish(mid,"completed"):
                 self.router.record(True)
         except Exception as exc:

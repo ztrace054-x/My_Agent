@@ -9,7 +9,12 @@ CONFIG = Path(__file__).resolve().parents[2] / "config"
 SKILLS = Registry()
 
 
-def wire_messages(history, memory="", knowledge=""):
+def skill_references(history):
+    query = history[-1]["text"] if history and history[-1]["role"] == "user" else ""
+    return SKILLS.references(query)
+
+
+def wire_messages(history, memory="", knowledge="", *, references=None):
     if any(row["role"] not in ("user", "assistant") for row in history):
         raise ValueError("invalid conversation history role")
     core = (CONFIG / "sora-core.md").read_text(encoding="utf-8").strip()
@@ -25,8 +30,10 @@ def wire_messages(history, memory="", knowledge=""):
             "Choose partial when only part of the question is supported. Return insufficient with an "
             "empty passages list when excerpts do not answer the question. Do not add general knowledge.\n"
             + knowledge})
-    query = history[-1]["text"] if history and history[-1]["role"] == "user" else ""
-    references = SKILLS.references(query) if not knowledge else []
+    if knowledge:
+        references = ()
+    elif references is None:
+        references = skill_references(history)
     for reference in references:
         messages.append({"role": "user", "content": "Optional local reference material:\n" + reference})
     messages.extend(
