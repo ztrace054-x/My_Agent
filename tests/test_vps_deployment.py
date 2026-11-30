@@ -247,6 +247,7 @@ def test_private_tls_proxy_backup_and_rollback(tmp_path):
                 assert redirect.status == 308
                 assert redirect.getheader("Location") == origin + "/?fixture=1"
             assert request("health")[0] == 200
+            assert request("operations")[0] == 404
             with closing(connection(("127.0.0.2", 0))) as denied:
                 denied.request("GET", "/api/v1/health", headers={"Host": hostname})
                 assert denied.getresponse().status == 403

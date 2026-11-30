@@ -1,0 +1,11 @@
+[Unit]
+Description=Sample SORA operations health
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=1min
+AccuracySec=10s
+Unit=sora-ops@monitor.service
+
+[Install]
+WantedBy=timers.target

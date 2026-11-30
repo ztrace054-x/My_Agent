@@ -1,0 +1,27 @@
+[service]
+origin = "https://sora.example.test"
+socket = "/run/sora/origin/proxy.sock"
+database = "/var/lib/sora/data/conversations.sqlite3"
+
+[backup]
+archive_root = "/var/backups/sora"
+restore_root = "/var/lib/sora/restores"
+# Example settings only. Set these from your capacity, maintenance and recovery budget.
+maximum_mib = 8192
+minimum_free_mib = 1024
+retention_days = 14
+worker_timeout_seconds = 300
+max_age_hours = 30
+verification_max_age_hours = 30
+
+[monitor]
+# CPU percentages use one logical core as 100 percent.
+cpu_warning = 70
+cpu_critical = 95
+memory_warning_mib = 512
+memory_critical_mib = 1024
+disk_warning_mib = 2048
+disk_critical_mib = 1024
+restart_warning = 2
+diagnostic_max_kib = 256
+diagnostic_generations = 4

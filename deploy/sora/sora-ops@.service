@@ -1,0 +1,30 @@
+[Unit]
+Description=SORA operations task %i
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/sora/current
+Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ExecStart=/opt/sora/current/.venv/bin/python -m deploy.sora.ops %i
+StateDirectory=sora-ops
+StateDirectoryMode=0700
+UMask=0077
+TimeoutStartSec=2h15min
+TimeoutStopSec=120s
+KillMode=mixed
+StandardOutput=journal
+StandardError=journal
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_SETUID CAP_SETGID
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=/var/lib/sora /var/backups/sora
+InaccessiblePaths=-/etc/sora/sora.env -/etc/sora-proxy

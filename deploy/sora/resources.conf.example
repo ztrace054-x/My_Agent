@@ -1,0 +1,7 @@
+# Optional systemd drop-in for sora.service. Illustrative, not an enabled sizing policy.
+[Service]
+CPUQuota=100%
+MemoryHigh=768M
+MemoryMax=1G
+TasksMax=128
+TemporaryFileSystem=/tmp:size=128M,mode=1777 /var/tmp:size=32M,mode=1777

@@ -2,7 +2,7 @@
 Description=SORA private application origin
 Wants=network-online.target
 After=network-online.target
-StartLimitIntervalSec=120
+StartLimitIntervalSec=300
 StartLimitBurst=4
 
 [Service]
@@ -14,6 +14,7 @@ EnvironmentFile=/etc/sora/sora.env
 Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 ExecStartPre=/opt/sora/current/.venv/bin/python -m deploy.sora.preflight
 ExecStart=/opt/sora/current/.venv/bin/python -m app.conversation.server
+ExecStartPost=/opt/sora/current/.venv/bin/python -m deploy.sora.ops startup
 StateDirectory=sora sora/data
 StateDirectoryMode=0700
 RuntimeDirectory=sora sora/origin
@@ -21,6 +22,10 @@ RuntimeDirectoryMode=0700
 UMask=0077
 Restart=on-failure
 RestartSec=5s
+RestartSteps=3
+RestartMaxDelaySec=30s
+CPUAccounting=yes
+MemoryAccounting=yes
 TimeoutStartSec=30s
 TimeoutStopSec=12s
 KillSignal=SIGTERM
