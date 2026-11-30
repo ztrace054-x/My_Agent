@@ -1,0 +1,92 @@
+name: Release validation
+
+on:
+  pull_request:
+    branches: [feat/sora-phase16-vps-provisioning, feat/sora-phase17-release-engineering]
+  push:
+    branches: [feat/sora-phase17-release-engineering]
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    name: Build and rehearse release candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      SOURCE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+      SOURCE_BRANCH: ${{ github.head_ref || github.ref_name }}
+      BASELINE_COMMIT: 0e9e5902168332d54ed3d0a0d14579ce9fbf8981
+      SORA_LIVE_IDENTITY: "0"
+      SORA_RAG_LIVE: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.16"
+          architecture: x64
+      - name: Verify checkout and scan indexed source
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          git cat-file -e "$BASELINE_COMMIT^{commit}"
+          python -I scripts/check_committed_secrets.py
+      - name: Build twice and verify the source-bound archive
+        run: |
+          python -m deploy.sora.release --commit "$SOURCE_COMMIT" --branch "$SOURCE_BRANCH" build --output "$RUNNER_TEMP/sora-release"
+          python -m deploy.sora.release --commit "$SOURCE_COMMIT" --branch "$SOURCE_BRANCH" build --output "$RUNNER_TEMP/sora-repeat"
+          cmp "$RUNNER_TEMP/sora-release/sora-rc.tar.gz" "$RUNNER_TEMP/sora-repeat/sora-rc.tar.gz"
+          cd "$RUNNER_TEMP/sora-release"
+          sha256sum --check sora-rc.tar.gz.sha256
+      - name: Install the verified artifact and check locked dependencies
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          from deploy.sora import provision, release
+
+          work = Path(os.environ["RUNNER_TEMP"])
+          package = work / "sora-release"
+          candidate = provision.install_artifact(
+              Path.cwd(), os.environ["SOURCE_COMMIT"], os.environ["SOURCE_BRANCH"],
+              package / release.ARCHIVE, (package / release.CHECKSUM).read_text().split()[0],
+              work / "sora-install", sys.executable,
+          )
+          inventory = json.loads((candidate / release.SBOM).read_bytes())
+          expected = {part["name"]: part["version"] for part in inventory["components"]}
+          listing = subprocess.check_output([str(candidate / ".venv/bin/python"), "-Im", "pip",
+                                             "--disable-pip-version-check", "list", "--format=json"])
+          installed = {release.normalized(part["name"]): part["version"] for part in json.loads(listing)}
+          assert {name: installed.get(name) for name in expected} == expected
+          assert installed.keys() - expected.keys() <= {"pip", "setuptools", "wheel"}
+          print(f"Verified {len(expected)} installed locked Python distributions")
+          with open(os.environ["GITHUB_ENV"], "a") as environment:
+              print(f"SORA_TEST_CANDIDATE_RELEASE={candidate}", file=environment)
+          PY
+      - name: Rehearse installation, Phase 16 upgrade and rollback
+        run: |
+          command -v nginx
+          command -v openssl
+          command -v systemd-analyze
+          mkdir "$RUNNER_TEMP/sora-phase16"
+          git archive "$BASELINE_COMMIT" | tar -x -C "$RUNNER_TEMP/sora-phase16"
+          export SORA_TEST_PREVIOUS_RELEASE="$RUNNER_TEMP/sora-phase16"
+          "$SORA_TEST_CANDIDATE_RELEASE/.venv/bin/python" -m pytest -q -ra tests/test_vps_deployment.py tests/test_provisioning.py tests/test_sora_release.py
+      - name: Upload temporary verified release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sora-release-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/sora-release/sora-rc.tar.gz
+            ${{ runner.temp }}/sora-release/sora-rc.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

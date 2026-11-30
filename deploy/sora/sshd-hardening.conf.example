@@ -1,0 +1,10 @@
+# Install only after testing the approved admin's key in a second session.
+# Validate effective values with sshd -T -C for the real user and source.
+PubkeyAuthentication yes
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+PermitEmptyPasswords no
+X11Forwarding no
+AllowAgentForwarding no

@@ -217,9 +217,11 @@ def test_private_tls_proxy_backup_and_rollback(tmp_path):
 
     # A local operator can supply an archived Phase 13 release. The automated
     # fixture otherwise exercises a compatible release pointer without Git history.
-    prior_release = os.environ.get("SORA_TEST_PHASE13_RELEASE")
+    legacy_release = os.environ.get("SORA_TEST_PHASE13_RELEASE")
+    prior_release = os.environ.get("SORA_TEST_PREVIOUS_RELEASE")
+    candidate = Path(os.environ["SORA_TEST_CANDIDATE_RELEASE"]) if os.environ.get("SORA_TEST_CANDIDATE_RELEASE") else ROOT
     releases = tmp_path / "releases"
-    for name, source in (("previous", prior_release or ROOT), ("candidate", ROOT)):
+    for name, source in (("previous", prior_release or legacy_release or ROOT), ("candidate", candidate)):
         release = releases / name
         release.mkdir(parents=True)
         (release / "source").symlink_to(source)
@@ -234,8 +236,35 @@ def test_private_tls_proxy_backup_and_rollback(tmp_path):
     env = start_env(database)
     env["PYTHONPATH"] = str(current / "source")
     app = [sys.executable, str(current / "start.py")]
+    candidate_app = [str(candidate / ".venv/bin/python"), str(current / "start.py")] if candidate != ROOT else app
+
+    def recovery(*args):
+        output = subprocess.check_output([sys.executable, "-m", "app.conversation.backup", *args],
+                                         timeout=15)
+        return json.loads(output)
+
+    baseline_chat = None
+    if prior_release:
+        select_release("previous")
+        with child(app, env=env, cwd=tmp_path) as previous:
+            wait_ready(origin_socket.exists, previous)
+            with child(nginx_args) as proxy:
+                wait_ready(lambda: request("ready")[0] == 200, proxy)
+                session = login()
+                status, body, _ = request("conversations", {}, session)
+                assert status == 201
+                baseline_chat = json.loads(body)["id"]
+                mid = submit(baseline_chat, "previous release completed turn", session)
+                assert b"completed" in request(f"messages/{mid}/events", cookie=session)[1]
+            previous.send_signal(signal.SIGTERM)
+            assert previous.wait(timeout=7) == 0
+        assert not origin_socket.exists()
+        baseline_archive = tmp_path / "pre-upgrade"
+        recovery("create", "--db", str(database), "--quiesced", "--output", str(baseline_archive))
+        recovery("verify", str(baseline_archive))
+
     select_release("candidate")
-    with child(app, env=env, cwd=tmp_path) as service:
+    with child(candidate_app, env=env, cwd=tmp_path) as service:
         wait_ready(origin_socket.exists, service)
         assert origin_socket.stat().st_mode & 0o777 == 0o600
         assert origin_socket.parent.stat().st_mode & 0o777 == 0o700
@@ -255,6 +284,9 @@ def test_private_tls_proxy_backup_and_rollback(tmp_path):
             assert request("auth/login", {"password": "x" * 33000})[0] == 413
             assert request("conversations", **{"X-Forwarded-Host": hostname})[0] == 401
             old_cookie = login()
+            if baseline_chat:
+                status, history, _ = request(f"conversations/{baseline_chat}", cookie=old_cookie)
+                assert status == 200 and b"fixture-end" in history
             status, body, _ = request("conversations", {}, old_cookie)
             assert status == 201
             cid = json.loads(body)["id"]
@@ -271,11 +303,6 @@ def test_private_tls_proxy_backup_and_rollback(tmp_path):
         assert service.wait(timeout=7) == 0
     assert not origin_socket.exists()
 
-    def recovery(*args):
-        output = subprocess.check_output([sys.executable, "-m", "app.conversation.backup", *args],
-                                         timeout=15)
-        return json.loads(output)
-
     archive = tmp_path / "archive"
     restored = tmp_path / "restored"
     recovery("create", "--db", str(database), "--quiesced", "--output", str(archive))
@@ -286,7 +313,7 @@ def test_private_tls_proxy_backup_and_rollback(tmp_path):
     assert current.resolve() == releases / "previous"
     # Code rollback retains the live database path. Phase 13 requires its
     # legacy socket path and matching Nginx configuration.
-    previous_socket = auth_path(database).parent / "proxy.sock" if prior_release else origin_socket
+    previous_socket = auth_path(database).parent / "proxy.sock" if legacy_release else origin_socket
     previous_proxy = nginx_command("previous", previous_socket)
     with child(app, env=env, cwd=tmp_path) as service:
         wait_ready(previous_socket.exists, service)
@@ -300,7 +327,7 @@ def test_private_tls_proxy_backup_and_rollback(tmp_path):
     select_release("candidate")
     rollback_env = start_env(Path(result["conversation_database"]))
     rollback_env["PYTHONPATH"] = str(current / "source")
-    with child(app, env=rollback_env, cwd=tmp_path) as service:
+    with child(candidate_app, env=rollback_env, cwd=tmp_path) as service:
         wait_ready(origin_socket.exists, service)
         with child(nginx_args) as proxy:
             wait_ready(lambda: request("ready")[0] == 200, proxy)
