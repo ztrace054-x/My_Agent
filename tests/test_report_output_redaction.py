@@ -51,6 +51,7 @@ def test_report_output_boundary(tmp_path, query, error, state):
 
     handler = Handler.__new__(Handler)
     handler.check = lambda: None
+    handler.authorize = lambda: None  # Engine/SSE fixture; HTTP authorization is tested separately.
     handler.headers_for = lambda *args: None
     handler.server = SimpleNamespace(engine=engine)
     handler.command = "GET"

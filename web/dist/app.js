@@ -1,5 +1,5 @@
 import {findings} from './mock.js';
-import {api,requestId,follow} from './live.js';
+import {api,requestId,follow,ApiError,endSession} from './live.js';
 
 const $=(selector       )=>document.querySelector(selector)               ;
 const esc=(s       )=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c] ));
@@ -163,4 +163,51 @@ function manageChat(cid       , deleting        ){
  dialog.showModal();if(deleting)cancel.focus();else{input.focus();input.select();}
 }
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){document.body.classList.remove('open');$('#menu').setAttribute('aria-expanded','false');}});
-void openChat('');
+async function launch(){
+ const dialog=$('#owner-login')                     ;
+ const form=$('#owner-form')                   ;
+ const password=$('#owner-password')                    ;
+ const submit=$('#owner-submit')                     ;
+ const status=$('#owner-error');
+ const logout=$('#logout')                     ;
+ dialog.addEventListener('cancel',event=>event.preventDefault());
+ logout.onclick=async()=>{
+   logout.disabled=true;
+   $('#logout-error').textContent='';
+   try{await api('auth/logout',{});endSession();}
+   catch(error){
+     if(error instanceof ApiError && error.status===401){endSession();return;}
+     logout.disabled=false;
+     $('#logout-error').textContent=error instanceof TypeError
+       ? 'Network error. Sign-out could not be confirmed.'
+       : 'Sign-out could not be confirmed.';
+   }
+ };
+ const openWorkspace=()=>{dialog.close();$('.shell').hidden=false;logout.hidden=false;void openChat('');};
+ form.onsubmit=async event=>{
+   event.preventDefault();
+   if(submit.disabled)return;
+   submit.disabled=true;
+   status.textContent='';
+   try{
+     const value=password.value;
+     password.value='';
+     await api('auth/login',{password:value});
+     openWorkspace();
+   }catch(error){
+     const code=(error         ).message;
+     status.textContent=code==='owner_not_initialized'?'Initialize the owner from the local SORA command line.':
+       code==='login_rate_limited'?'Too many attempts. Try again in a minute.':
+       code==='invalid_credentials'?'Incorrect password.':'Sign-in failed. Try again.';
+     password.focus();
+   }finally{submit.disabled=false;}
+ };
+ if(location.hash==='#signed-out'){
+   history.replaceState(null,'','/');
+   dialog.showModal();
+   return;
+ }
+ try{await api('auth/session');openWorkspace();}
+ catch{dialog.showModal();}
+}
+void launch();

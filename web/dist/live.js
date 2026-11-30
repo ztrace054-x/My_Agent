@@ -2,14 +2,31 @@
 
 
 
+const workspace = new AbortController();
+
+export class ApiError extends Error {
+           status       ;
+  constructor(status       , code       ) { super(code); this.status=status; }
+}
+
+export function endSession() {
+  if (workspace.signal.aborted) return;
+  // Conceal the current document before navigation discards its state and controls.
+  document.body.hidden = true;
+  workspace.abort();
+  history.replaceState(null,'','/#signed-out');
+  location.reload();
+}
+
 export async function api(path       , body        ) {
   const options             = body === undefined ? {} : {
     method:'POST', headers:{'Content-Type':'application/json','X-MY-Agent':'1'}, body:JSON.stringify(body)
   };
-  const response = await fetch('/api/v1/'+path, options);
+  const response = await fetch('/api/v1/'+path, {...options, signal:workspace.signal});
   if (!response.ok) {
-    const data = await response.json();
-    throw new Error(data.error || 'service_error');
+    if (response.status===401 && !path.startsWith('auth/')) endSession();
+    const data = await response.json().catch(()=>({}));
+    throw new ApiError(response.status, data.error || 'service_error');
   }
   return response.json();
 }
@@ -25,12 +42,25 @@ export function requestId()        {
 // Each subscription replays the persisted prefix. Discard the previous view on reconnect.
 export function follow(id       , update                    )               {
   return new Promise((resolve,reject)=>{
+    const signal=workspace.signal;
+    if (signal.aborted) { reject(new Error('session_ended')); return; }
     const events=new EventSource('/api/v1/messages/'+id+'/events');
+    const close=()=>{
+      events.close();
+      signal.removeEventListener('abort', abort);
+    };
+    const abort=()=>{close();reject(new Error('session_ended'));};
+    signal.addEventListener('abort', abort, {once:true});
     let text='', failures=0;
     events.onopen=()=>{text='';update('');};
-    events.onerror=()=>{
+    events.onerror=async()=>{
+      // EventSource does not expose HTTP status. Check the session before retrying.
+      try { await api('auth/session'); }
+      catch (error) {
+        if (error instanceof ApiError && error.status===401) endSession();
+      }
       if (++failures>=3 || events.readyState===EventSource.CLOSED) {
-        events.close();reject(new Error('connection_lost'));
+        close();reject(new Error('connection_lost'));
       }
     };
     events.onmessage=e=>{
@@ -38,12 +68,12 @@ export function follow(id       , update                    )               {
         const data=JSON.parse(e.data);
         text+=data.delta;update(text);
         if(data.state!=='streaming'){
-          events.close();
+          close();
           if(data.state==='completed'||data.state==='cancelled')resolve();
           else reject(new Error(data.error||'provider_error'));
         }
       } catch {
-        events.close();reject(new Error('invalid_stream'));
+        close();reject(new Error('invalid_stream'));
       }
     };
   });
