@@ -2,9 +2,9 @@ name: Backend tests
 
 on:
   pull_request:
-    branches: [main, fix/sora-phase7-report-redaction, security/phase10-single-owner-auth, feat/sora-phase11-backup-restore, feat/sora-phase12-operational-reliability, feat/sora-phase13-security-hardening, feat/sora-phase14-vps-readiness, feat/sora-phase15-24x7-operations, feat/sora-phase16-vps-provisioning]
+    branches: [main, fix/sora-phase7-report-redaction, security/phase10-single-owner-auth, feat/sora-phase11-backup-restore, feat/sora-phase12-operational-reliability, feat/sora-phase13-security-hardening, feat/sora-phase14-vps-readiness, feat/sora-phase15-24x7-operations, feat/sora-phase16-vps-provisioning, feat/sora-phase17-release-engineering]
   push:
-    branches: [fix/sora-phase7-report-redaction, security/phase10-single-owner-auth, feat/sora-phase11-backup-restore, feat/sora-phase12-operational-reliability, feat/sora-phase13-security-hardening, feat/sora-phase14-vps-readiness, feat/sora-phase15-24x7-operations, feat/sora-phase16-vps-provisioning, feat/sora-phase17-release-engineering]
+    branches: [fix/sora-phase7-report-redaction, security/phase10-single-owner-auth, feat/sora-phase11-backup-restore, feat/sora-phase12-operational-reliability, feat/sora-phase13-security-hardening, feat/sora-phase14-vps-readiness, feat/sora-phase15-24x7-operations, feat/sora-phase16-vps-provisioning, feat/sora-phase17-release-engineering, feat/sora-phase18-rag-intelligence]
 
 permissions:
   contents: read
@@ -45,5 +45,7 @@ jobs:
         run: python -m pytest -q -ra tests/test_provisioning.py
       - name: Focused release integrity tests
         run: python -m pytest -q -ra tests/test_sora_release.py
+      - name: Focused offline RAG tests
+        run: python -m pytest -q -ra tests/test_rag_intelligence.py tests/test_rag_readiness.py
       - name: Full backend regression
         run: python -m pytest -q -ra tests

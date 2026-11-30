@@ -10,6 +10,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .memory import stamp, words
+from .documents import FORMATS, MAX_TEXT, extract
+from .retrieval import CANDIDATES, LocalConcepts, configured, semantic_scores
 
 ALIASES = {"throttling": ("rate", "limits"), "throttle": ("rate", "limits"),
            "restoration": ("restore", "recovery"), "snapshots": ("snapshot",),
@@ -54,22 +56,27 @@ def chunks(text):
 
 
 class Knowledge:
-    def __init__(self, tx):
+    def __init__(self, tx, *, embedder=..., minimum=None, rerank=None):
         self.tx = tx
+        default, threshold, diversity = configured()
+        self.embedder = default if embedder is ... else embedder
+        self.minimum = threshold if minimum is None else minimum
+        self.rerank = diversity if rerank is None else rerank
+        if not 0 < self.minimum <= 1:
+            raise ValueError("Invalid relevance threshold")
 
     def ingest(self, path, *, approve=False, share=False, replace=False, version=None, url=None):
         if approve is not True:
             raise ValueError("Explicit ingestion approval required")
         path = Path(path).resolve()
-        if path.suffix.lower() not in {".txt", ".md", ".json"} or not stat.S_ISREG(path.stat().st_mode):
-            raise ValueError("Select a regular TXT, Markdown or JSON file")
+        extension = path.suffix.lower()
+        if extension not in FORMATS or not stat.S_ISREG(path.stat().st_mode):
+            raise ValueError("Select a supported regular document")
         with path.open("rb") as stream:
-            raw = stream.read(512001)
-        if len(raw) > 512000:
+            raw = stream.read(MAX_TEXT + 1)
+        if len(raw) > MAX_TEXT:
             raise ValueError("Document exceeds 512 KB")
-        text = raw.decode("utf-8-sig").replace("\r\n", "\n")
-        if path.suffix.lower() == ".json":
-            json.loads(text)
+        text = extract(raw, extension)
         if url:
             parts = urlsplit(url)
             if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username or parts.password or parts.query or parts.fragment:
@@ -118,27 +125,62 @@ class Knowledge:
             return []
         # Quote every term so document queries cannot introduce FTS operators.
         expression = " OR ".join(f'"{term}"' for term in expanded)
+        projection = """SELECT d.id AS document,d.name,d.url,d.version,c.id,c.ordinal,c.heading,c.body"""
+        scope = " AND (?=0 OR d.share=1) AND (? IS NULL OR d.id=?)"
+        args = (int(shared), document, document)
         with self.tx(False) as db:
-            rows = db.execute("""SELECT d.id AS document, d.name,d.url,d.version,c.id AS chunk_id,c.ordinal,c.heading,c.body
+            lexical = list(db.execute(projection + """
                 FROM knowledge_index JOIN knowledge_chunks c ON c.id=knowledge_index.rowid
-                JOIN knowledge_documents d ON d.id=c.document
-                WHERE knowledge_index MATCH ? AND (?=0 OR d.share=1) AND (? IS NULL OR d.id=?)
-                ORDER BY bm25(knowledge_index),c.id LIMIT 120""",
-                (expression,int(shared),document,document))
-            ranked = []
-            seen = set()
-            for row in rows:
-                key = " ".join(row["body"].casefold().split())
-                if key in seen:
-                    continue
+                JOIN knowledge_documents d ON d.id=c.document WHERE knowledge_index MATCH ?""" + scope
+                + " ORDER BY bm25(knowledge_index),c.id LIMIT 120", (expression, *args)))
+            ranked = {}
+            for row in lexical:
                 tokens = words(row["body"] + " " + (row["heading"] or ""))
-                score = sum(bool(group & tokens) for group in groups)
-                literal = len(tokens.intersection(terms))
-                if score >= min(2, len(groups)):
-                    ranked.append((score, literal, dict(row)))
-                    seen.add(key)
-            ranked.sort(key=lambda item: item[:2], reverse=True)
-            return [item[2] for item in ranked[:limit]]
+                coverage = sum(bool(group & tokens) for group in groups)
+                if coverage >= min(2, len(groups)):
+                    ranked[row["id"]] = (coverage, len(tokens.intersection(terms)), row)
+            candidates = list(lexical)
+            if self.embedder is not None and (not ranked or not isinstance(self.embedder, LocalConcepts)):
+                candidates.extend(db.execute(projection + """
+                    FROM knowledge_chunks c JOIN knowledge_documents d ON d.id=c.document WHERE 1=1"""
+                    + scope + " ORDER BY c.id DESC LIMIT ?", (*args, CANDIDATES)))
+        candidates = list({row["id"]: row for row in candidates}.values())
+        scores = semantic_scores(self.embedder, query, candidates,
+                                 lambda row: row["body"] + " " + (row["heading"] or ""), self.minimum)
+
+        def rank(row):
+            coverage, literal, _ = ranked.get(row["id"], (0, 0, row))
+            return coverage, literal, scores.get(row["id"], 0)
+
+        use_semantic_only = not ranked or not isinstance(self.embedder, LocalConcepts)
+        options = [row for row in candidates if row["id"] in ranked
+                   or (use_semantic_only and row["id"] in scores)]
+        options.sort(key=rank, reverse=True)
+        if self.rerank:
+            seen_docs = set()
+            def repeated(row):
+                document = row["document"]
+                seen = document in seen_docs
+                seen_docs.add(document)
+                return seen
+            options.sort(key=repeated)
+        output, seen = [], set()
+        for row in options:
+            body = " ".join(row["body"].casefold().split())
+            if body in seen:
+                continue
+            seen.add(body)
+            item = dict(row)
+            item["chunk_id"] = item.pop("id")
+            item["format"] = Path(item["name"]).suffix.lower().lstrip(".")
+            item["match"] = ("hybrid" if row["id"] in ranked and row["id"] in scores
+                             else "keyword" if row["id"] in ranked else "semantic")
+            if row["id"] in scores:
+                item["similarity"] = round(scores[row["id"]], 3)
+            output.append(item)
+            if len(output) == limit:
+                break
+        return output
 
     def context(self, query, limit=4, budget=3200):
         started = time.monotonic()

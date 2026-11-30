@@ -16,6 +16,7 @@ app/conversation/__init__.py
 app/conversation/auth.py
 app/conversation/backup.py
 app/conversation/context.py
+app/conversation/documents.py
 app/conversation/engine.py
 app/conversation/evidence.py
 app/conversation/instructions.py
@@ -25,6 +26,7 @@ app/conversation/memory.py
 app/conversation/memory_cli.py
 app/conversation/operations.py
 app/conversation/providers.py
+app/conversation/retrieval.py
 app/conversation/server.py
 app/conversation/skills.py
 app/conversation/store.py
@@ -77,6 +79,8 @@ deploy/sora/sshd-hardening.conf.example
 deploy/sora/staging.env.example
 docs/GEMINI.md
 docs/PHASE10B.md
+docs/PHASE5_KNOWLEDGE.md
+docs/SECURITY_ARCHITECTURE.md
 docs/SORA_24_7_OPERATIONS.md
 docs/SORA_BACKEND.md
 docs/SORA_BACKUP_RESTORE.md

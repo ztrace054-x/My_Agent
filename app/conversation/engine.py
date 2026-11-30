@@ -183,6 +183,7 @@ class Engine:
                 control.knowledge = self.knowledge.context(query[4:], self.knowledge_limit)
             selected = select_history(history, self.context_chars)
             if knowledge_turn:
+                control.check()
                 if control.knowledge == "[]":
                     answer = INSUFFICIENT
                 else:
