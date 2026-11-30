@@ -34,7 +34,28 @@ MAX_STREAMS = 12
 PAGE_SIZE = 100
 REQUEST_SECONDS = 10
 STREAM_SECONDS = 195
+STREAM_DB_BUSY_SECONDS = 1
 SHUTDOWN_SECONDS = 5
+
+SAFE_SQLITE_MESSAGES = frozenset({
+    "database is locked",
+    "database table is locked",
+    "database schema is locked",
+    "database disk image is malformed",
+    "database or disk is full",
+    "disk I/O error",
+    "unable to open database file",
+    "attempt to write a readonly database",
+})
+
+
+def log_sqlite_error(exc):
+    message = str(exc)
+    if message not in SAFE_SQLITE_MESSAGES:
+        message = "SQLite error details redacted"
+    event("sqlite_error", "storage", level=logging.WARNING,
+          reason=f"{type(exc).__name__}: {message}")
+
 
 @dataclass(frozen=True)
 class Limits:
@@ -235,7 +256,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200,{"state":engine.cancel(m[1])})
         raise Problem(404,"not_found")
     def stream(self, mid):
-        row = self.server.engine.store.message(mid)
+        # Rollback-journal commits can briefly exclude readers. Let the SSE
+        # read wait out the commit while keeping other database deadlines short.
+        store = self.server.engine.store
+        row = store.message(mid, timeout=STREAM_DB_BUSY_SECONDS)
         self.headers_for(200, "text/event-stream")
         offset = 0
         heartbeat = time.monotonic() + 1
@@ -254,7 +278,7 @@ class Handler(BaseHTTPRequestHandler):
             if row["state"] != "streaming":
                 return
             time.sleep(.1)
-            row = self.server.engine.store.message(mid)
+            row = store.message(mid, timeout=STREAM_DB_BUSY_SECONDS)
 
     def do_GET(self):
         started = time.monotonic()
@@ -284,6 +308,7 @@ class Handler(BaseHTTPRequestHandler):
                 status, reason = exc.status, exc.code
             elif isinstance(exc, sqlite3.Error):
                 status, reason = 503, "storage_unavailable"
+                log_sqlite_error(exc)
             else:
                 status, reason = 500, "service_error"
             if not self.responded:
@@ -397,7 +422,10 @@ class ConversationServer(ThreadingHTTPServer):
             if not self.auth.ready():
                 return "owner_unavailable"
             self.engine.store.ready()
-        except (sqlite3.Error, OSError, ValueError, Problem):
+        except sqlite3.Error as exc:
+            log_sqlite_error(exc)
+            return "storage_unavailable"
+        except (OSError, ValueError, Problem):
             return "storage_unavailable"
         return self.engine.readiness()
 

@@ -7,6 +7,8 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
+BUSY_TIMEOUT = .25
+
 def now():
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
@@ -54,10 +56,10 @@ class Store:
             db.execute("UPDATE messages SET state='interrupted',error='server_restart' WHERE state='streaming'")
 
     @contextmanager
-    def tx(self, write=True, *, create=False):
+    def tx(self, write=True, *, create=False, timeout=BUSY_TIMEOUT):
         mode = "rwc" if create else "rw"
         uri = Path(self.path).absolute().as_uri() + "?mode=" + mode
-        db = sqlite3.connect(uri, uri=True, timeout=.25)
+        db = sqlite3.connect(uri, uri=True, timeout=timeout)
         db.row_factory = sqlite3.Row
         try:
             db.execute("PRAGMA foreign_keys=ON")
@@ -196,8 +198,8 @@ class Store:
                 history.pop(0)
             return history
 
-    def message(self,mid):
-        with self.tx(False) as db:
+    def message(self, mid, *, timeout=BUSY_TIMEOUT):
+        with self.tx(False, timeout=timeout) as db:
             r=db.execute("SELECT * FROM messages WHERE id=? AND role='assistant'",(mid,)).fetchone()
             if not r:
                 raise Problem(404,"unknown_message")
