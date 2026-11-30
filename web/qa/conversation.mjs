@@ -27,6 +27,9 @@ await until("document.querySelector('#stream')?.textContent.includes('Reconnect 
 await until("document.querySelector('#thread')?.innerText.includes('Reconnect prefix and tail') && !document.querySelector('#live')");
 assert.equal(await js("document.querySelector('#thread').innerText.match(/Reconnect prefix/g).length"),1);
 await send("wait");await until("!!document.querySelector('#cancel')");await click('#cancel');await until("document.querySelector('#thread').innerText.includes('cancelled') && !document.querySelector('#live')");
+await send("fail");await until("document.querySelector('#thread').innerText.includes('provider_error') && !document.querySelector('#live')");
+assert.equal(await js("document.body.innerText.includes('fake-private-credential')"),false);
+await send("Recovery after provider error");await until("document.querySelector('#thread').innerText.match(/Synthetic reply/g)?.length===2 && !document.querySelector('#live')");
 const signedOut="document.querySelector('#owner-login')?.open && document.querySelector('#logout').hidden && getComputedStyle(document.querySelector('.shell')).display==='none' && !document.querySelector('#thread') && !document.body.innerText.includes('Browser integration')";
 await click('#logout');try{await until(signedOut);}catch(error){console.error(authResponses,await js("document.querySelector('#logout')?.textContent"));ws.close();throw error;}
 if(process.env.SORA_QA_DB_PATH_FILE){
@@ -79,4 +82,4 @@ with sqlite3.connect(auth_path(Path(sys.argv[1])).as_uri() + '?mode=rw', uri=Tru
  await until(signedOut);
  console.log('PASS expired, CLI-revoked and replaced sessions, network failure, stream expiry and revoked reload.');
 }
-assert.deepEqual(errors,[]);console.log('PASS new chat, browser submission, SSE reply, reload recovery, cancel, normal logout and mock identity.');ws.close();
+assert.deepEqual(errors,[]);console.log('PASS new chat, browser submission, SSE reply, reload recovery, cancel, provider error and recovery, normal logout and mock identity.');ws.close();

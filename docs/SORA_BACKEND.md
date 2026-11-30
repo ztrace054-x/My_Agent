@@ -24,6 +24,8 @@ Chat skill selection cannot authorize execution. When enabled, an exact `/skill`
 
 ## Verification and remaining work
 
+Current integration results, measured local performance and limitations are recorded in [SORA Phase 21 acceptance](SORA_FINAL_ACCEPTANCE.md).
+
 The original Gemini server returned SORA_LIVE_OK. The feature checkout sent the same exact acceptance request on a temporary database, recalled it in a second turn and retained all four messages after restart. Each response arrived as one SSE event. Live calls used synthetic conversation text. Cancellation and multi-event delivery were exercised with fixtures. Billing tier was not independently verified.
 
 Final tests: 298 backend tests and 9 subtests passed. The frontend test command passed, and Chrome regression checks passed on four widths against the final backend. The web directory has no diff from eb5b9e4. No UI rebuild, deployment or push was performed.

@@ -2,9 +2,9 @@ name: Backend tests
 
 on:
   pull_request:
-    branches: [main, fix/sora-phase7-report-redaction, security/phase10-single-owner-auth, feat/sora-phase11-backup-restore, feat/sora-phase12-operational-reliability, feat/sora-phase13-security-hardening, feat/sora-phase14-vps-readiness, feat/sora-phase15-24x7-operations, feat/sora-phase16-vps-provisioning, feat/sora-phase17-release-engineering, feat/sora-phase18-rag-intelligence, feat/sora-phase19-skills-execution]
+    branches: [main, fix/sora-phase7-report-redaction, security/phase10-single-owner-auth, feat/sora-phase11-backup-restore, feat/sora-phase12-operational-reliability, feat/sora-phase13-security-hardening, feat/sora-phase14-vps-readiness, feat/sora-phase15-24x7-operations, feat/sora-phase16-vps-provisioning, feat/sora-phase17-release-engineering, feat/sora-phase18-rag-intelligence, feat/sora-phase19-skills-execution, feat/sora-phase20-reasoning-engine]
   push:
-    branches: [fix/sora-phase7-report-redaction, security/phase10-single-owner-auth, feat/sora-phase11-backup-restore, feat/sora-phase12-operational-reliability, feat/sora-phase13-security-hardening, feat/sora-phase14-vps-readiness, feat/sora-phase15-24x7-operations, feat/sora-phase16-vps-provisioning, feat/sora-phase17-release-engineering, feat/sora-phase18-rag-intelligence, feat/sora-phase19-skills-execution, feat/sora-phase20-reasoning-engine]
+    branches: [fix/sora-phase7-report-redaction, security/phase10-single-owner-auth, feat/sora-phase11-backup-restore, feat/sora-phase12-operational-reliability, feat/sora-phase13-security-hardening, feat/sora-phase14-vps-readiness, feat/sora-phase15-24x7-operations, feat/sora-phase16-vps-provisioning, feat/sora-phase17-release-engineering, feat/sora-phase18-rag-intelligence, feat/sora-phase19-skills-execution, feat/sora-phase20-reasoning-engine, feat/sora-phase21-final-qa]
 
 permissions:
   contents: read
@@ -51,5 +51,7 @@ jobs:
         run: python -m pytest -q -ra tests/test_skill_execution.py
       - name: Focused reasoning evaluation
         run: python -m pytest -q -ra tests/test_reasoning.py
+      - name: Focused final AI integration
+        run: python -m pytest -q -ra tests/test_final_acceptance.py
       - name: Full backend regression
         run: python -m pytest -q -ra tests
