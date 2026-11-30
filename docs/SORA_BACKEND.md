@@ -12,7 +12,7 @@ config/sora-core.md defines SORA's identity, Saad as owner, language matching, e
 
 config/skills/catalog.json records descriptions, triggers, dependencies, compatibility, authorship, license and version. The loader validates metadata and cycles and reads only the activated text and its dependencies. Longest matching trigger wins, with a deterministic name tie-break. References have lower precedence than the system message. The installed evidence-report skill is independently authored for analysis of supplied material and remediation. The file format follows the metadata-plus-Markdown convention described at https://agentskills.io/specification. Imported executable packages are unsupported. The loader logs selected names and versions. No executable tools are registered on the conversation path.
 
-The existing backend provides exact asset allowlists/exclusions and a separate owner-review system. Chat skill selection cannot authorize execution. No external scan was performed. Enforcement of written scope, rules of engagement, per-target rate limits and owner confirmation for future active tools has not been demonstrated as an end-to-end workflow. Autonomous offensive workflows and exploit development were excluded.
+Chat skill selection cannot authorize execution. The owner-local CLI applies a separate, exact-plan approval for fixed text artifact metadata tools and records results in an owner-private SQLite ledger. Conversation and retrieval content stay outside the approval path. See [SORA skill execution](SORA_SKILL_EXECUTION.md).
 
 ## Verification and remaining work
 

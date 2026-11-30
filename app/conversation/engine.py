@@ -7,29 +7,13 @@ from .evidence import INSUFFICIENT, evidence_answer
 import logging
 import sqlite3
 from time import monotonic
-from dataclasses import dataclass
-from typing import Protocol
 from app.security.redaction import redact_evidence
 from .instructions import skill_references
 from .providers import Control, ProviderFailure
 from .operations import event
 from .store import Problem
+from .tool_policy import ToolPolicy
 from .context import context_budget, plan_task, select_history
-
-@dataclass(frozen=True)
-class ExecutionResult:
-    allowed: bool
-    reason: str
-
-class OwnerAuthorization(Protocol):
-    def permits(self, owner_id: str, tool: str, operation_id: str) -> bool: ...
-
-class ToolPolicy:
-    registry: tuple[str,...] = ()
-    def authorize(self, tool, owner_id, operation_id, authority: OwnerAuthorization):
-        if tool not in self.registry:
-            return ExecutionResult(False,"unregistered_tool")
-        return ExecutionResult(authority.permits(owner_id,tool,operation_id),"owner_decision")
 
 class Engine:
     def __init__(self,store,router, *, max_workers=8):
@@ -183,6 +167,7 @@ class Engine:
                 control.knowledge = self.knowledge.context(query[4:], self.knowledge_limit)
             selected = select_history(history, self.context_chars)
             if knowledge_turn:
+                control.check()
                 if control.knowledge == "[]":
                     answer = INSUFFICIENT
                 else:

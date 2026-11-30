@@ -1,0 +1,311 @@
+"""Owner-local planning, approval and execution of fixed, read-only tools."""
+import argparse
+from contextlib import closing, contextmanager
+from dataclasses import asdict, dataclass
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+from .auth import private_directory, private_file
+from .skills import Registry
+from .tool_policy import ToolPolicy
+from .workspace_tools import MAX_OUTPUT, PROFILES, READ_PERMISSION, TOOLS, private_dir, valid_output, valid_path
+
+WORKER = Path(__file__).with_name("workspace_tools.py").resolve()
+TOOL_SECONDS = 2
+POLICY = ToolPolicy(TOOLS)
+
+
+class ExecutionError(Exception):
+    pass
+
+
+def operation_id(value):
+    try:
+        if str(uuid.UUID(value)) == value:
+            return value
+    except (ValueError, AttributeError):
+        pass
+    raise ExecutionError("invalid_operation_id")
+
+
+@dataclass(frozen=True)
+class Plan:
+    operation: str
+    owner: int
+    skill: str
+    workspace: str
+    device: int
+    inode: int
+    path: str
+    steps: tuple[str, ...]
+    version: int = 1
+
+    def digest(self):
+        return hashlib.sha256(json.dumps(asdict(self), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+@contextmanager
+def workspace_fd(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        private_dir(fd, os.getuid())
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def plan_task(registry, intent, workspace, path, operation):
+    if os.getuid() == 0:
+        raise ExecutionError("non_root_owner_required")
+    skill = registry.select(intent)
+    entry = registry.entries.get(skill, {})
+    steps = tuple(entry.get("execution", ()))
+    if not steps or steps != PROFILES.get(skill):
+        raise ExecutionError("no_supported_execution_profile")
+    if not valid_path(path):
+        raise ExecutionError("invalid_workspace_path")
+    root = Path(workspace).resolve(strict=True)
+    with workspace_fd(root) as fd:
+        info = os.fstat(fd)
+    return Plan(operation_id(operation), os.getuid(), skill, str(root),
+                info.st_dev, info.st_ino, path, steps)
+
+
+@dataclass(frozen=True)
+class Approval:
+    plan: Plan
+    digest: str
+    permissions: frozenset[str]
+    defensive_scope: bool
+
+    def permits(self, owner_id, tool, operation_id):
+        return (self.defensive_scope is True and READ_PERMISSION in self.permissions
+                and self.plan.owner == os.getuid() != 0 and owner_id == str(self.plan.owner)
+                and self.plan.operation == operation_id and tool in self.plan.steps
+                and isinstance(self.digest, str) and re.fullmatch(r"[0-9a-f]{64}", self.digest)
+                and hmac.compare_digest(self.digest, self.plan.digest()))
+
+
+class Journal:
+    """Separate owner-private SQLite ledger. No tool arguments or content in audit events."""
+
+    def __init__(self, root):
+        root = Path(root).absolute()
+        private_directory(root)
+        self.path = root / "skill-execution.sqlite3"
+        fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        os.close(fd)
+        private_file(self.path)
+        if self.path.stat().st_nlink != 1:
+            raise ExecutionError("private_journal_required")
+        with self.connection() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS tasks(
+                id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, skill TEXT NOT NULL,
+                status TEXT NOT NULL, cancel INTEGER NOT NULL DEFAULT 0, result TEXT)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS audit(
+                seq INTEGER PRIMARY KEY, operation TEXT NOT NULL, event TEXT NOT NULL,
+                tool TEXT, timestamp INTEGER NOT NULL)""")
+
+    @contextmanager
+    def connection(self):
+        with closing(sqlite3.connect(self.path, timeout=1)) as db, db:
+            yield db
+
+    @staticmethod
+    def record(db, operation, event, tool=None):
+        db.execute("INSERT INTO audit(operation,event,tool,timestamp) VALUES(?,?,?,?)",
+                   (operation, event, tool, int(time.time())))
+
+    def reserve(self, plan):
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT fingerprint,status,result FROM tasks WHERE id=?", (plan.operation,)).fetchone()
+            if row:
+                if row[0] != plan.digest():
+                    raise ExecutionError("operation_id_conflict")
+                return (json.loads(row[2]) if row[2] else
+                        {"operation": plan.operation, "status": row[1]}) | {"replayed": True}
+            db.execute("INSERT INTO tasks(id,fingerprint,skill,status) VALUES(?,?,?,'running')",
+                       (plan.operation, plan.digest(), plan.skill))
+            self.record(db, plan.operation, "reserved")
+        return None
+
+    def status(self, operation):
+        with self.connection() as db:
+            row = db.execute("SELECT status,cancel,result FROM tasks WHERE id=?", (operation,)).fetchone()
+        if row is None:
+            raise ExecutionError("operation_not_found")
+        return json.loads(row[2]) if row[2] else {"operation": operation, "status": row[0],
+                                                  "cancel_requested": bool(row[1])}
+
+    def cancel(self, operation):
+        with self.connection() as db:
+            if db.execute("""UPDATE tasks SET cancel=1 WHERE id=? AND status='running'
+                          AND cancel=0""", (operation,)).rowcount:
+                self.record(db, operation, "cancel_requested")
+        return self.status(operation)
+
+    def cancelled(self, operation):
+        with self.connection() as db:
+            return bool(db.execute("SELECT cancel FROM tasks WHERE id=?", (operation,)).fetchone()[0])
+
+    def event(self, operation, event, tool=None):
+        with self.connection() as db:
+            self.record(db, operation, event, tool)
+
+    def finish(self, result):
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            operation = result["operation"]
+            if db.execute("SELECT cancel FROM tasks WHERE id=?", (operation,)).fetchone()[0]:
+                result["status"] = "cancelled"
+                result["reason"] = "cancelled"
+            db.execute("UPDATE tasks SET status=?,result=? WHERE id=?",
+                       (result["status"], json.dumps(result), operation))
+            self.record(db, operation, result["status"])
+
+
+def invoke(tool, fd, path, cancelled, *, expected_sha256=None, timeout=TOOL_SECONDS):
+    if cancelled():
+        raise ExecutionError("cancelled")
+    deadline = time.monotonic() + timeout
+    with tempfile.TemporaryFile() as arguments, tempfile.TemporaryFile() as output:
+        arguments.write(json.dumps({"path": path, "expected_sha256": expected_sha256}).encode())
+        arguments.seek(0)
+        process = subprocess.Popen([sys.executable, "-I", "-B", str(WORKER), tool, str(fd)],
+                                   stdin=arguments, stdout=output, stderr=subprocess.DEVNULL,
+                                   pass_fds=(fd,), cwd="/", env={"LANG": "C.UTF-8"})
+        try:
+            while True:
+                if cancelled():
+                    raise ExecutionError("cancelled")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise ExecutionError("tool_timeout")
+                try:
+                    status = process.wait(timeout=min(0.05, remaining))
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+            if status:
+                raise ExecutionError("tool_failed")
+            output.seek(0)
+            raw = output.read(MAX_OUTPUT + 1)
+            if len(raw) > MAX_OUTPUT:
+                raise ExecutionError("tool_output_limit")
+            result = json.loads(raw)
+            if not valid_output(tool, result):
+                raise ExecutionError("invalid_tool_output")
+            return result
+        finally:
+            if process.poll() is None:
+                process.kill()
+                try:
+                    process.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    pass
+
+
+def execute(plan, approval, journal, *, dispatch=invoke):
+    operation_id(plan.operation)
+    if (plan.version != 1 or plan.steps != PROFILES.get(plan.skill)
+            or not valid_path(plan.path) or approval.plan != plan
+            or not all(POLICY.authorize(tool, str(plan.owner), plan.operation, approval).allowed
+                       for tool in plan.steps)):
+        journal.event(plan.operation, "denied")
+        raise ExecutionError("permission_or_approval_required")
+    previous = journal.reserve(plan)
+    if previous is not None:
+        return previous
+    result = {"operation": plan.operation, "skill": plan.skill, "status": "completed", "steps": []}
+
+    def cancelled():
+        return journal.cancelled(plan.operation)
+
+    expected = None
+    try:
+        with workspace_fd(plan.workspace) as fd:
+            info = os.fstat(fd)
+            if (info.st_dev, info.st_ino) != (plan.device, plan.inode):
+                raise ExecutionError("workspace_changed")
+            for tool in plan.steps:
+                if cancelled():
+                    raise ExecutionError("cancelled")
+                if not POLICY.authorize(tool, str(plan.owner), plan.operation, approval).allowed:
+                    raise ExecutionError("permission_or_approval_required")
+                journal.event(plan.operation, "tool_started", tool)
+                output = dispatch(tool, fd, plan.path, cancelled, expected_sha256=expected)
+                if not valid_output(tool, output):
+                    raise ExecutionError("invalid_tool_output")
+                expected = output.get("sha256")
+                result["steps"].append({"tool": tool, "output": output})
+                journal.event(plan.operation, "tool_completed", tool)
+    except KeyboardInterrupt:
+        result.update(status="cancelled", reason="cancelled")
+    except ExecutionError as error:
+        # Even an adapter error is kept out of the audit and result unless allowlisted.
+        code = str(error)
+        allowed = {"cancelled", "tool_timeout", "tool_failed", "tool_output_limit",
+                   "invalid_tool_output", "workspace_changed", "permission_or_approval_required"}
+        result.update(status="cancelled" if code == "cancelled" else "failed",
+                      reason=code if code in allowed else "tool_failed")
+    except Exception:
+        result.update(status="failed", reason="tool_failed")
+    journal.finish(result)
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--state-dir", type=Path, default=Path.home() / ".sora-skills")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("discover").add_argument("--intent")
+    for name in ("plan", "run"):
+        command = commands.add_parser(name)
+        command.add_argument("intent")
+        command.add_argument("workspace", type=Path)
+        command.add_argument("path")
+        command.add_argument("--operation", required=True)
+        if name == "run":
+            command.add_argument("--approve-plan", required=True)
+            command.add_argument("--allow-workspace-read", action="store_true")
+            command.add_argument("--confirm-defensive-scope", action="store_true")
+    for name in ("status", "cancel"):
+        commands.add_parser(name).add_argument("operation")
+    args = parser.parse_args()
+    try:
+        if args.command == "discover":
+            result = Registry().discover(args.intent)
+        elif args.command in ("status", "cancel"):
+            journal = Journal(args.state_dir)
+            operation = operation_id(args.operation)
+            result = getattr(journal, args.command)(operation)
+        else:
+            plan = plan_task(Registry(), args.intent, args.workspace, args.path, args.operation)
+            if args.command == "plan":
+                result = asdict(plan) | {"approval_digest": plan.digest(), "permissions": [READ_PERMISSION]}
+            else:
+                permissions = frozenset({READ_PERMISSION}) if args.allow_workspace_read else frozenset()
+                approval = Approval(plan, args.approve_plan, permissions, args.confirm_defensive_scope)
+                result = execute(plan, approval, Journal(args.state_dir))
+        print(json.dumps(result, indent=2))
+        return int(isinstance(result, dict) and result.get("status") in {"failed", "cancelled"})
+    except ExecutionError as error:
+        print(str(error), file=sys.stderr)
+    except (OSError, ValueError, sqlite3.Error):
+        print("skill_operation_failed", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
