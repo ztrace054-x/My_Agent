@@ -1,0 +1,10 @@
+[Unit]
+Description=Reverify the latest SORA archive
+
+[Timer]
+OnCalendar=*-*-* 12:00:00 UTC
+Persistent=false
+Unit=sora-ops@verify.service
+
+[Install]
+WantedBy=timers.target

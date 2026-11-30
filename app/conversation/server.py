@@ -13,6 +13,7 @@ import threading
 import sqlite3
 import time
 import uuid
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -35,10 +36,41 @@ REQUEST_SECONDS = 10
 STREAM_SECONDS = 195
 SHUTDOWN_SECONDS = 5
 
+@dataclass(frozen=True)
+class Limits:
+    connections: int
+    requests: int
+    streams: int
+    workers: int
+    request_seconds: int
+    stream_seconds: int
+
+    @classmethod
+    def load(cls):
+        defaults = (
+            ("MAX_CONNECTIONS", MAX_CONNECTIONS, 256),
+            ("MAX_REQUESTS", MAX_REQUESTS, 128),
+            ("MAX_STREAMS", MAX_STREAMS, 128),
+            ("MAX_WORKERS", 8, 32),
+            ("REQUEST_SECONDS", REQUEST_SECONDS, 60),
+            ("STREAM_SECONDS", STREAM_SECONDS, 600),
+        )
+        values = []
+        for name, default, ceiling in defaults:
+            limit = int(os.environ.get("SORA_" + name, default))
+            if not 1 <= limit <= ceiling:
+                raise ValueError("Invalid resource limit")
+            values.append(limit)
+        limits = cls(*values)
+        if limits.connections < limits.requests + limits.streams + 8:
+            raise ValueError("Insufficient reserved HTTP capacity")
+        return limits
+
+
 class Handler(BaseHTTPRequestHandler):
     def setup(self):
         super().setup()
-        self.connection.settimeout(REQUEST_SECONDS)
+        self.connection.settimeout(self.server.limits.request_seconds)
         self.responded = False
         self.correlation = uuid.uuid4().hex
         self.status = None
@@ -135,6 +167,9 @@ class Handler(BaseHTTPRequestHandler):
         path, _, query = self.path[len(ROOT):].partition("?")
         if self.command == "GET" and path == "health" and not query:
             return self.reply(200, {"status": "ok", "version": 1})
+        if (self.command == "GET" and path == "operations" and self.server.secure and not query
+                and self.headers.get_all("X-SORA-Local-Metrics", []) == ["1"]):
+            return self.reply(200, self.server.metrics())
         if self.command == "GET" and path == "ready" and not query:
             reason = self.server.readiness()
             return self.reply(503 if reason else 200,
@@ -226,7 +261,7 @@ class Handler(BaseHTTPRequestHandler):
         # Use separate admission for control requests so normal and SSE
         # saturation leave capacity for health checks and cancellation.
         path = self.path.removeprefix(ROOT)
-        if self.command == "GET" and path in ("health", "ready"):
+        if self.command == "GET" and path in ("health", "ready", "operations"):
             slots = self.server.health_slots
         elif self.command == "POST" and re.fullmatch(f"messages/{ID}/cancel", path):
             slots = self.server.cancel_slots
@@ -240,7 +275,7 @@ class Handler(BaseHTTPRequestHandler):
             if not acquired:
                 raise Problem(429, "http_capacity")
             if slots is self.server.stream_slots:
-                self.server.set_connection_deadline(self.connection, STREAM_SECONDS)
+                self.server.set_stream_deadline(self.connection)
             self.route()
         except (ConnectionError, socket.timeout):
             reason = "client_disconnected"
@@ -268,10 +303,13 @@ class Handler(BaseHTTPRequestHandler):
 
 class ConversationServer(ThreadingHTTPServer):
     def __init__(self, address, handler):
+        self.limits = Limits.load()
         self.connections = {}
+        self.streams = set()
+        self.started = time.monotonic()
         self.connection_lock = threading.Condition()
-        self.request_slots = threading.BoundedSemaphore(MAX_REQUESTS)
-        self.stream_slots = threading.BoundedSemaphore(MAX_STREAMS)
+        self.request_slots = threading.BoundedSemaphore(self.limits.requests)
+        self.stream_slots = threading.BoundedSemaphore(self.limits.streams)
         self.health_slots = threading.BoundedSemaphore(4)
         self.cancel_slots = threading.BoundedSemaphore(4)
         self.maintenance = None
@@ -279,10 +317,10 @@ class ConversationServer(ThreadingHTTPServer):
 
     def process_request(self, request, address):
         with self.connection_lock:
-            if len(self.connections) >= MAX_CONNECTIONS:
+            if len(self.connections) >= self.limits.connections:
                 self.shutdown_request(request)
                 return
-            self.connections[request] = time.monotonic() + REQUEST_SECONDS
+            self.connections[request] = time.monotonic() + self.limits.request_seconds
         try:
             super().process_request(request, address)
         except BaseException:
@@ -298,11 +336,27 @@ class ConversationServer(ThreadingHTTPServer):
     def release_connection(self, request):
         with self.connection_lock:
             self.connections.pop(request, None)
+            self.streams.discard(request)
             self.connection_lock.notify_all()
 
-    def set_connection_deadline(self, request, seconds):
+    def set_stream_deadline(self, request):
         with self.connection_lock:
-            self.connections[request] = time.monotonic() + seconds
+            self.streams.add(request)
+            self.connections[request] = time.monotonic() + self.limits.stream_seconds
+
+    def metrics(self):
+        with self.connection_lock:
+            requests = len(self.connections)
+            streams = len(self.streams)
+        with self.engine.lock:
+            workers = len(self.engine.active)
+        try:
+            owner_state = "available" if self.auth.ready() else "unavailable"
+        except (sqlite3.Error, OSError, ValueError, Problem):
+            owner_state = "unavailable"
+        return {"uptime_seconds": int(time.monotonic() - self.started),
+                "active_connections": max(0, requests - 1), "active_streams": streams,
+                "active_workers": workers, "owner_state": owner_state, "provider_state": self.engine.router.status()["state"]}
 
     @staticmethod
     def interrupt_connection(request):
@@ -414,7 +468,9 @@ def exclusive_lock(path):
     return lock
 
 
-def make_server(path, provider, port=8001, *, https_origin=None):
+def make_server(path, provider, port=8001, *, https_origin=None, proxy_socket=None):
+    if proxy_socket is not None and https_origin is None:
+        raise ValueError("A proxy socket requires an HTTPS origin")
     path = Path(path).expanduser()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     auth = OwnerAuth(auth_path(path))
@@ -429,9 +485,13 @@ def make_server(path, provider, port=8001, *, https_origin=None):
                     or not re.fullmatch(r"[a-zA-Z0-9.-]+(?::[0-9]+)?", origin.netloc)
                     or origin.port == 443):
                 raise ValueError("Expected a canonical HTTPS origin")
-            private_directory(auth.path.parent)
-            proxy_lock = exclusive_lock(auth.path.parent / "proxy.lock")
-            server = ProxyServer(str(auth.path.parent / "proxy.sock"), Handler)
+            socket_path = Path(proxy_socket) if proxy_socket is not None else auth.path.parent / "proxy.sock"
+            if proxy_socket is not None and (not socket_path.is_absolute()
+                    or ".." in socket_path.parts or socket_path.suffix != ".sock"):
+                raise ValueError("Expected an absolute proxy socket path ending in .sock")
+            private_directory(socket_path.parent)
+            proxy_lock = exclusive_lock(socket_path.with_suffix(".lock"))
+            server = ProxyServer(str(socket_path), Handler)
             server.origins = {origin.netloc: https_origin}
         else:
             server = ConversationServer(("127.0.0.1", port), Handler)
@@ -439,7 +499,7 @@ def make_server(path, provider, port=8001, *, https_origin=None):
             server.origins = {host: f"http://{host}" for host in hosts}
         server.auth = auth
         server.secure = https_origin is not None
-        server.engine = Engine(Store(path), ProviderRouter(provider))
+        server.engine = Engine(Store(path), ProviderRouter(provider), max_workers=server.limits.workers)
         server.db_lock = lock
         server.proxy_lock = proxy_lock
         return server
@@ -538,7 +598,8 @@ def main():
                 private_file(state_file)
         stage = "listener_or_database"
         port = int(os.environ.get("SORA_PORT", "8001"))
-        server = make_server(path, provider, port=port, https_origin=os.environ.get("SORA_HTTPS_ORIGIN"))
+        server = make_server(path, provider, port=port, https_origin=os.environ.get("SORA_HTTPS_ORIGIN"),
+                             proxy_socket=os.environ.get("SORA_PROXY_SOCKET"))
     except (ValueError, OSError, RuntimeError, sqlite3.Error, TypeError):
         event("startup_failed", "lifecycle", level=logging.ERROR, reason=stage)
         raise SystemExit(1) from None

@@ -1,0 +1,11 @@
+[Unit]
+Description=Quiesced SORA backup during approved maintenance window
+
+[Timer]
+# Example UTC schedule. This timer is intentionally opt-in.
+OnCalendar=*-*-* 03:30:00 UTC
+Persistent=false
+Unit=sora-ops@backup.service
+
+[Install]
+WantedBy=timers.target
