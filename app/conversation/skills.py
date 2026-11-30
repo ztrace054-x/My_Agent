@@ -1,8 +1,11 @@
-"""Reviewed text skills only. Registry metadata never registers executable tools."""
+"""Reviewed skill discovery. Catalog metadata never grants executable authority."""
 import json
 import logging
 import re
 from pathlib import Path
+from copy import deepcopy
+
+from .workspace_tools import PATH_SCHEMA, PROFILES, READ_PERMISSION, metadata
 
 ROOT = Path(__file__).resolve().parents[2] / "config" / "skills"
 
@@ -31,6 +34,9 @@ class Registry:
             path = (self.root / name / "SKILL.md").resolve()
             if not path.is_relative_to(self.root) or not path.is_file():
                 raise ValueError("invalid skill resource")
+            if "execution" in entry and (not isinstance(entry["execution"], list)
+                                         or tuple(entry["execution"]) != PROFILES.get(name)):
+                raise ValueError("invalid skill execution profile")
             self.entries[name] = entry
         for name in self.entries:
             self.dependencies(name)
@@ -43,12 +49,35 @@ class Registry:
             ordered.extend(self.dependencies(dependency, parents + (name,)))
         return list(dict.fromkeys([*ordered, name]))
 
-    def references(self, query):
+    def select(self, query):
+        folded = query.casefold()
         matches = [(len(trigger), name) for name, entry in self.entries.items()
-                   for trigger in entry["triggers"] if trigger.casefold() in query.casefold()]
-        if not matches:
+                   for trigger in entry["triggers"]
+                   if re.search(r"(?<!\w)" + re.escape(trigger.casefold()) + r"(?!\w)", folded)]
+        return max(matches)[1] if matches else None
+
+    def discover(self, query=None):
+        selected = self.select(query) if query is not None else None
+        names = self.dependencies(selected) if selected else [] if query is not None else self.entries
+        results = []
+        for name in names:
+            entry = self.entries[name]
+            tools = [metadata(tool) for tool in entry.get("execution", ())]
+            profile = {"tools": tools, "required_permissions": [READ_PERMISSION] if tools else []}
+            if tools:
+                profile.update(input_schema=PATH_SCHEMA, output_schema={
+                    "type": "object", "required": ["operation", "skill", "status", "steps"],
+                    "properties": {"operation": {"type": "string"}, "skill": {"const": name},
+                                   "status": {"enum": ["completed", "failed", "cancelled"]},
+                                   "steps": {"type": "array", "maxItems": len(tools)}},
+                })
+            results.append(deepcopy(entry | profile))
+        return results
+
+    def references(self, query):
+        selected = self.select(query)
+        if selected is None:
             return []
-        _, selected = max(matches)
         references = []
         for name in self.dependencies(selected):
             path = (self.root / name / "SKILL.md").resolve()

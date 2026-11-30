@@ -12,6 +12,7 @@
     "source": "SORA project, independently authored",
     "license": "Local project use; no upstream material",
     "version": "1.1",
+    "execution": ["file-sha256", "text-stats"],
     "compatibility": "text-only-v1"
   },
   {
@@ -31,6 +32,7 @@
     "source": "https://github.com/NoorQureshi/security-skills/blob/ee0e0c50d2f6d941a14b73dd85a2b470d0ab976e/skills/tradecraft/tradecraft-scope-roe/SKILL.md",
     "license": "MIT (see scope-roe/LICENSE)",
     "version": "1.0",
+    "execution": ["text-stats"],
     "compatibility": "text-only-v1"
   }
 ]
