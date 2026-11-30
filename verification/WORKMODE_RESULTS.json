@@ -1,0 +1,68 @@
+{
+  "phase": "08A",
+  "candidate": "RC3",
+  "status": "NOT ACCEPTED",
+  "rc2_input_sha256": "232b88dbc7f01142ed390fbb511c7f22d0cc4b9770f334d4845d730957635eab",
+  "rc3_harness_fixes": [
+    "R6 distinct alternate reviewer with process-local socket-group grant",
+    "K2 exact server-side kernel-peer UID/action/operation/outcome evidence"
+  ],
+  "local_audit_runtime": {
+    "python": "3.13.5",
+    "locked_target": "3.12.14",
+    "target_interpreter_available": false
+  },
+  "rc3_focused_regressions": {
+    "passed": 7,
+    "failed": 0,
+    "skipped": 0
+  },
+  "selected_security_suite": {
+    "passed": 80,
+    "failed": 0,
+    "skipped": 0,
+    "subtests": 9,
+    "runtime": "CPython 3.13.5",
+    "status": "PASS_SELECTED_FILES_ONLY",
+    "files": [
+      "tests/test_acceptance_identity.py",
+      "tests/test_durable_review.py",
+      "tests/test_initialization.py",
+      "tests/test_k1_result.py",
+      "tests/test_phase08a.py",
+      "tests/test_checkpoint_lock.py"
+    ]
+  },
+  "compileall": "PASS_CPYTHON_3_13_5",
+  "shell_syntax": "PASS_four_scripts",
+  "setpriv_process_local_group_probe": "PASS",
+  "ruff": "NOT RUN",
+  "mypy": "NOT RUN",
+  "full_locked_cp312_suite": "NOT RUN",
+  "four_account_parrot": {
+    "A1": "NOT RUN",
+    "A2": "NOT RUN",
+    "F1": "NOT RUN",
+    "F2": "NOT RUN",
+    "F3": "NOT RUN",
+    "K1": "NOT RUN",
+    "K2": "NOT RUN",
+    "R1": "NOT RUN",
+    "R2": "NOT RUN",
+    "R3": "NOT RUN",
+    "R4": "NOT RUN",
+    "R5": "NOT RUN",
+    "R6": "NOT RUN",
+    "R7": "NOT RUN",
+    "R8": "NOT RUN",
+    "R9": "NOT RUN",
+    "I1": "NOT RUN",
+    "I2": "NOT RUN",
+    "I3": "NOT RUN",
+    "I4": "NOT RUN",
+    "L1": "NOT RUN",
+    "L2": "NOT RUN",
+    "L3": "NOT RUN",
+    "L4": "NOT RUN"
+  }
+}

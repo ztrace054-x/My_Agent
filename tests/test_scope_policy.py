@@ -4,9 +4,12 @@ import pytest
 from langgraph.types import Command
 
 from app import __main__ as cli
-from app.security.scope_policy import ScopeDecisionEngine, ScopePolicyLoader, ScopeRequest
+from app.security.scope_policy import (
+    ScopeDecisionEngine,
+    ScopePolicyLoader,
+    ScopeRequest,
+)
 from app.workflows.review import build_review_graph
-
 
 POLICY = {
     "version": 1,

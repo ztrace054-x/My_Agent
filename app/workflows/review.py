@@ -10,11 +10,15 @@ from langsmith import tracing_context
 
 from app.core.models import Approval, ReviewInput, ReviewState
 from app.modules.evidence import normalize
-from app.providers import Assessment, AssessmentProvider
 from app.modules.report import render_draft
+from app.providers import Assessment, AssessmentProvider
 from app.security.audit import ApprovalAudit, canonical, digest
 from app.security.redaction import redact_evidence
-from app.security.scope_policy import ScopeDecisionEngine, ScopePolicyLoader, ScopeRequest
+from app.security.scope_policy import (
+    ScopeDecisionEngine,
+    ScopePolicyLoader,
+    ScopeRequest,
+)
 
 
 class LocalReview:
@@ -100,10 +104,12 @@ def build_review_graph(scope_config: object, *, audit: ApprovalAudit | None = No
 
     def assess_evidence(state: ReviewState) -> dict:
         try:
+            if provider is None:
+                return {"status": "provider_failure"}
             assessment = Assessment.model_validate(provider.assess(state["evidence"].copy()))
         except TimeoutError:
             return {"status": "provider_timeout"}
-        except Exception:
+        except Exception:  # noqa: BLE001 - provider exceptions must never expose evidence.
             return {"status": "provider_failure"}
         evidence = state["evidence"]
         return {"observation": (

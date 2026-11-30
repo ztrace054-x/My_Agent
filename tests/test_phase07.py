@@ -12,7 +12,6 @@ from app.security.audit import ApprovalAudit, digest
 from app.security.checkpoint import CheckpointAudit
 from app.workflows.review import build_review_graph
 
-
 POLICY = {"version": 1, "allowed_assets": ["sample", "retired"], "excluded_assets": ["retired"]}
 EVIDENCE = {"owner_status": "missing", "observation": "Inventory note. password=TEST_ONLY_SECRET"}
 INPUT = {"asset_id": "sample", "evidence": EVIDENCE}
@@ -105,9 +104,9 @@ def test_demo_and_duplicate_cli_request(tmp_path):
         "--scope", "config/scope.versioned.example.json",
         "--input", "config/phase07.example.json", "--audit-db", str(tmp_path / "demo.sqlite3"),
     ]
-    first = subprocess.run(args, cwd=ROOT, input="Demo Reviewer\nyes\n", text=True, capture_output=True)
+    first = subprocess.run(args, check=False, cwd=ROOT, input="Demo Reviewer\nyes\n", text=True, capture_output=True)
     assert first.returncode == 0, first.stderr
     assert "Defensive review draft" in first.stdout
-    duplicate = subprocess.run(args, cwd=ROOT, input="Demo Reviewer\nyes\n", text=True, capture_output=True)
+    duplicate = subprocess.run(args, check=False, cwd=ROOT, input="Demo Reviewer\nyes\n", text=True, capture_output=True)
     assert duplicate.returncode == 2
     assert "Defensive review draft" not in duplicate.stdout

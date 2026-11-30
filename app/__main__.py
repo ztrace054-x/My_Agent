@@ -22,7 +22,7 @@ def main() -> int:
     except AuditError:
         print(json.dumps({"status": "blocked", "error_category": "audit_integrity_or_storage"}), file=sys.stderr)
         return 2
-    except Exception:
+    except Exception:  # noqa: BLE001 - CLI boundary must redact arbitrary exception text.
         # Exception text and tracebacks can contain inputs and file paths.
         print(json.dumps({"status": "error", "error_category": "unexpected_error"}), file=sys.stderr)
         return 1
@@ -105,10 +105,10 @@ def run() -> int:
             return 2
         result = graph.invoke(Command(resume={"reviewer": reviewer, "accepted": accepted}), config=config)
 
-    status = {"status": result["status"]}
+    summary = {"status": result["status"]}
     if "scope_decision" in result:
-        status["scope_decision"] = result["scope_decision"]
-    print(json.dumps(status), file=sys.stderr)
+        summary["scope_decision"] = result["scope_decision"]
+    print(json.dumps(summary), file=sys.stderr)
     if result["status"] == "drafted":
         print(result["draft"], end="")
         return 0

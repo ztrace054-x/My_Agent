@@ -1,0 +1,13 @@
+{
+  "release_state": "NOT ACCEPTED",
+  "rc3_archive_sha256": "cb92b503df9d332582ebdd8962d36d22e228e6201db52620700a35b3e06db1d1",
+  "runtime": "Debian 13 x86_64 CPython 3.12.14, locked offline",
+  "full_pytest": {"passed": 169, "failed": 0, "skipped": 1, "passed_subtests": 9},
+  "skip": "tests/test_durable_review.py::test_real_unix_listener_restart: EPERM on Unix listener creation",
+  "historical_compatibility": {"passed": 97, "failed": 1, "skipped": 1, "failure": "test_interrupted_checkpoint_update[True], ADR-002"},
+  "focused_regressions": {"passed": 14, "failed": 0, "skipped": 0},
+  "selected_security": {"passed": 101, "failed": 0, "skipped": 1},
+  "ruff": "NOT RUN: unavailable",
+  "mypy": "NOT RUN: unavailable",
+  "parrot_host_cases": {"count": 24, "status": "NOT RUN"}
+}

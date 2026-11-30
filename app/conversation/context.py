@@ -1,0 +1,60 @@
+"""Local planning only. No network, model calls, or changes to saved messages."""
+import os
+import re
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class TaskPlan:
+    category: str
+    source: str
+
+
+def plan_task(text):
+    query = text.casefold()
+    rules = (
+        ("explicit tool", "requested source", r"\b(use|call|run) (the )?(tool|browser|search|calculator)\b"),
+        ("external research", "external if necessary", r"\b(search the web|look up|latest|current price|verify online)\b"),
+        ("security analysis", "supplied evidence first", r"\b(security|vulnerability|threat model)\b"),
+        ("coding", "project-local first", r"\b(debug|code|traceback|unit test|compiler)\b"),
+        ("complex reasoning", "conversation first", r"\b(compare|tradeoffs?|trade-offs?|plan|analyze)\b"),
+    )
+    for category, source, pattern in rules:
+        if re.search(pattern, query):
+            return TaskPlan(category, source)
+    return TaskPlan("conversation", "conversation first")
+
+
+def context_budget():
+    raw = os.getenv("SORA_CONTEXT_CHARS")
+    if raw is None:
+        return None
+    value = int(raw)
+    if not 1 <= value <= 48000:
+        raise ValueError("SORA_CONTEXT_CHARS must be between 1 and 48000")
+    return value
+
+
+def select_history(history, budget):
+    """Retain every user message; only older assistant detail is optional."""
+    if budget is None or sum(len(row["text"]) for row in history) <= budget:
+        return history
+    if not history or history[-1]["role"] != "user":
+        return history
+    # Always preserve recent turns and historical statements of constraints/decisions.
+    decision = re.compile(r"\b(decid\w*|agreed|must|never|require\w*|prefer\w*|chosen|constraint\w*)\b|সিদ্ধান্ত|অবশ্যই", re.I)
+    required = {i for i, row in enumerate(history)
+                if row["role"] == "user" or i >= len(history)-5 or decision.search(row["text"])}
+    remaining = budget - sum(len(history[i]["text"]) for i in required)
+    if remaining < 0:
+        return history  # Prefer continuity when a smaller window cannot protect required material.
+    terms = set(re.findall(r"\w+", history[-1]["text"].casefold()))
+    def rank(i):
+        words = set(re.findall(r"\w+", (history[i-1]["text"] + " " + history[i]["text"]).casefold()))
+        return len(terms & words), i
+    for i in sorted(set(range(len(history))) - required, key=rank, reverse=True):
+        size = len(history[i]["text"])
+        if size <= remaining:
+            required.add(i)
+            remaining -= size
+    return [row for i, row in enumerate(history) if i in required]

@@ -2,9 +2,9 @@ import sqlite3
 
 import pytest
 
+from app import __main__ as cli
 from app.security.audit import ApprovalAudit, AuditError
 from app.security.checkpoint import CheckpointAudit
-from app import __main__ as cli
 
 
 @pytest.fixture
@@ -88,11 +88,9 @@ def test_interrupted_checkpoint_update(pinned, monkeypatch, after_publish):
     with pytest.raises(AuditError):
         pinned.record("second", {})
     assert ApprovalAudit(pinned.path).verify() == 1
-    if after_publish:
-        with pytest.raises(AuditError):
-            pinned.verify()
-    else:
-        assert pinned.verify() == 1
+    monkeypatch.undo()
+    assert pinned.verify() == 1  # Only the intent could have been published.
+    assert not pinned.intent.exists()
 
 
 def test_different_valid_history_with_same_count_rejected(pinned, tmp_path):
@@ -101,3 +99,59 @@ def test_different_valid_history_with_same_count_rejected(pinned, tmp_path):
     assert ApprovalAudit(replacement).verify() == 1
     with pytest.raises(AuditError, match="checkpoint mismatch"):
         CheckpointAudit(replacement, pinned.checkpoint).verify()
+
+
+@pytest.mark.parametrize("damage", ["other_database", "missing_pin", "bad_payload", "wrong_pin"])
+def test_pending_recovery_requires_matching_proof(pinned, tmp_path, monkeypatch, damage):
+    import json
+
+    from app.security import checkpoint
+    other = tmp_path / "other.db"
+    pinned.copy_verified(other)
+    original = checkpoint.publish
+
+    def stop_after_pin(path, *args, **kwargs):
+        original(path, *args, **kwargs)
+        if path == pinned.checkpoint:
+            raise OSError("interrupted")
+
+    monkeypatch.setattr(checkpoint, "publish", stop_after_pin)
+    with pytest.raises(AuditError):
+        pinned.record("second", {})
+    monkeypatch.undo()
+    target = pinned
+    if damage == "other_database":
+        target = CheckpointAudit(other, pinned.checkpoint)
+    elif damage == "missing_pin":
+        pinned.checkpoint.unlink()
+    elif damage == "bad_payload":
+        intent = json.loads(pinned.intent.read_bytes())
+        intent["payload"] += " "
+        pinned.intent.write_text(json.dumps(intent))
+    else:
+        pinned.checkpoint.write_bytes(b"{}")
+    with pytest.raises(AuditError):
+        target.verify()
+    assert pinned.intent.exists()
+    assert ApprovalAudit(target.path).verify() == 1
+
+
+def test_restart_after_sqlite_commit_before_intent_retirement(pinned, monkeypatch):
+    from pathlib import Path
+    unlink = Path.unlink
+
+    def stop_at_cleanup(path, *args, **kwargs):
+        if path == pinned.intent:
+            raise OSError("interrupted after commit")
+        return unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", stop_at_cleanup)
+    with pytest.raises(AuditError):
+        pinned.record("second", {})
+    assert ApprovalAudit(pinned.path).verify() == 2
+    assert pinned.intent.exists()
+    monkeypatch.undo()
+    restarted = CheckpointAudit(pinned.path, pinned.checkpoint)
+    assert restarted.verify() == 2
+    assert restarted.verify() == 2
+    assert not restarted.intent.exists()

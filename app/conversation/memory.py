@@ -1,0 +1,148 @@
+"""Owner-managed durable memory. Only the local CLI supplies write authority."""
+import json
+import logging
+import re
+import sqlite3
+import time
+import unicodedata
+import uuid
+from datetime import datetime, timezone
+
+CATEGORIES = {"personal", "project", "decision", "task"}
+IDENT = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
+SECRET = re.compile(r"password|passwd|passphrase|api[ _-]?key|access[ _-]?token|secret|private key|bearer\s|authorization:|://[^\s/]+:[^\s/]+@|AIza[\w-]{20}|\b(?:sk-|gh[pousr]_|github_pat_|AKIA|xox[baprs]-)|[A-Za-z0-9_+/=-]{32,}", re.I)
+STOP = set("a an the what is are my me i our your about how to for with of in on please do we and this that tell project personal decision task".split())
+SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS owner_memories(
+    id TEXT PRIMARY KEY, owner TEXT NOT NULL, project TEXT NOT NULL, category TEXT NOT NULL,
+    topic TEXT NOT NULL, content TEXT NOT NULL, normalized TEXT NOT NULL, share INTEGER NOT NULL,
+    source TEXT NOT NULL, created TEXT NOT NULL, updated TEXT NOT NULL, expires TEXT,
+    version INTEGER NOT NULL, UNIQUE(owner,project,category,topic),UNIQUE(owner,project,normalized))""",
+    """CREATE TABLE IF NOT EXISTS memory_terms(term TEXT NOT NULL, memory TEXT NOT NULL
+    REFERENCES owner_memories(id) ON DELETE CASCADE, PRIMARY KEY(term,memory))""",
+    "CREATE INDEX IF NOT EXISTS memory_term_parent ON memory_terms(memory)",
+    """CREATE TABLE IF NOT EXISTS memory_audit(id INTEGER PRIMARY KEY,owner TEXT NOT NULL,
+    operation TEXT NOT NULL, affected INTEGER NOT NULL, time TEXT NOT NULL)""",
+)
+
+
+def stamp():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def words(text):
+    return set(re.findall(r"[^\W_]+", text.casefold())) - STOP
+
+
+def validate_text(value):
+    if not isinstance(value, str):
+        raise ValueError("Invalid memory text")
+    value = unicodedata.normalize("NFKC", value)
+    if not 3 <= len(value.strip()) <= 1000 or SECRET.search(value) or any(unicodedata.category(c) in {"Cc","Cf"} for c in value):
+        raise ValueError("Invalid or potentially sensitive memory text")
+    return " ".join(value.split())
+
+
+class Memory:
+    def __init__(self, tx, owner="saad"):
+        self.tx = tx
+        self.owner = owner
+
+    def list(self):
+        with self.tx(False) as db:
+            return [dict(r) for r in db.execute("SELECT * FROM owner_memories WHERE owner=? ORDER BY updated DESC",(self.owner,))]
+
+    def view(self, ident):
+        with self.tx(False) as db:
+            row=db.execute("SELECT * FROM owner_memories WHERE owner=? AND id=?",(self.owner,ident)).fetchone()
+            if not row:
+                raise ValueError("Memory not found")
+            return dict(row)
+
+    def save(self, category, project, topic, content, *, confirmed=False, share=False, expires=None, ident=None, version=None):
+        if confirmed is not True:
+            raise ValueError("Owner confirmation required")
+        if category not in CATEGORIES or (category=="personal") != (project=="") or (project and not IDENT.fullmatch(project)):
+            raise ValueError("Invalid category or project")
+        if not IDENT.fullmatch(topic) or SECRET.search(topic) or SECRET.search(project):
+            raise ValueError("Invalid topic or project")
+        content=validate_text(content)
+        if not words(content):
+            raise ValueError("Memory must contain meaningful searchable text")
+        if expires:
+            expiry=datetime.fromisoformat(expires)
+            if expiry.tzinfo is None or expiry<=datetime.now(timezone.utc):
+                raise ValueError("Use a future timestamp with timezone")
+            expires=expiry.astimezone(timezone.utc).isoformat()
+        now=stamp()
+        try:
+            with self.tx() as db:
+                if ident is None:
+                    ident=str(uuid.uuid4())
+                    db.execute("INSERT INTO owner_memories VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (ident,self.owner,project,category,topic,content,content.casefold(),int(share),"owner-cli",now,now,expires,1))
+                    op="create"
+                else:
+                    changed=db.execute("""UPDATE owner_memories SET content=?,normalized=?,share=?,updated=?,expires=?,version=version+1
+                        WHERE owner=? AND id=? AND version=? AND category=? AND project=? AND topic=?""",
+                        (content,content.casefold(),int(share),now,expires,self.owner,ident,version,category,project,topic))
+                    if not changed.rowcount:
+                        raise ValueError("Missing memory, stale version, or mismatched scope")
+                    db.execute("DELETE FROM memory_terms WHERE memory=?",(ident,))
+                    op="update"
+                db.executemany("INSERT INTO memory_terms VALUES(?,?)",[(term,ident) for term in words(content+" "+topic.replace("-"," ")+" "+project)])
+                self.audit(db,op,1)
+            return ident
+        except sqlite3.IntegrityError:
+            raise ValueError("Duplicate content or conflicting topic; inspect and update the existing entry") from None
+
+    def audit(self,db,op,count):
+        db.execute("INSERT INTO memory_audit(owner,operation,affected,time) VALUES(?,?,?,?)",(self.owner,op,count,stamp()))
+
+    def delete(self, *, confirmed=False, ident=None, category=None, project=None):
+        if confirmed is not True or not any((ident,category,project)):
+            raise ValueError("A scoped, confirmed deletion is required")
+        clauses=["owner=?"];args=[self.owner]
+        for column,value in (("id",ident),("category",category),("project",project)):
+            if value is not None:
+                clauses.append(column+"=?");args.append(value)
+        with self.tx() as db:
+            db.execute("PRAGMA secure_delete=ON")
+            count=db.execute("DELETE FROM owner_memories WHERE "+" AND ".join(clauses),args).rowcount
+            self.audit(db,"delete",count)
+            return count
+
+    def search(self,query,project,limit=5,shared=False,category=None):
+        terms=sorted(words(query))[:64]
+        if not terms or not 1<=limit<=30:
+            return []
+        marks=",".join("?" for _ in terms)
+        sql=f"""SELECT m.*,count(*) AS relevance FROM memory_terms t JOIN owner_memories m ON m.id=t.memory
+           WHERE t.term IN ({marks}) AND owner=? AND project=? AND (expires IS NULL OR expires>?)"""
+        args=[*terms,self.owner,project,stamp()]
+        if shared:
+            sql+=" AND share=1"
+        if category:
+            sql+=" AND category=?";args.append(category)
+        sql+=" GROUP BY m.id ORDER BY relevance DESC, updated DESC, m.id LIMIT ?"
+        with self.tx(False) as db:
+            return [dict(r) for r in db.execute(sql,(*args,limit))]
+
+    def context(self,query,history,limit,budget):
+        start=time.monotonic()
+        scopes=re.findall(r"(?<!\w)@project:([a-z0-9_-]+)",query.casefold())
+        if len(set(scopes))>1:
+            return ""
+        project=scopes[0] if scopes else ("my_agent" if re.search(r"\bmy_agent\b",query,re.I) else "")
+        rows=self.search(query,project,limit,shared=True)
+        seen={r["text"].casefold() for r in history}
+        entries=[]
+        for row in rows:
+            if row["normalized"] in seen:
+                continue
+            entry={key:row[key] for key in ("category","project","topic","content","updated","source")}
+            candidate=json.dumps(entries+[entry],ensure_ascii=False)
+            if len(candidate)<=budget:
+                entries.append(entry)
+        logging.getLogger(__name__).info("Memory lookup rows=%d elapsed_ms=%.3f",len(entries),(time.monotonic()-start)*1000)
+        return json.dumps(entries,ensure_ascii=False) if entries else ""
