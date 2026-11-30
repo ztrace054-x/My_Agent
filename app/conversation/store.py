@@ -1,5 +1,6 @@
 """One SQLite connection per transaction. Message sequence is independent of clock time."""
 import sqlite3
+from pathlib import Path
 from .knowledge import SCHEMA as KNOWLEDGE_SCHEMA
 from .memory import SCHEMA as MEMORY_SCHEMA
 import uuid
@@ -20,7 +21,7 @@ class Problem(Exception):
 class Store:
     def __init__(self, path):
         self.path = path
-        with self.tx() as db:
+        with self.tx(create=True) as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version == 0:
                 for sql in (
@@ -53,8 +54,10 @@ class Store:
             db.execute("UPDATE messages SET state='interrupted',error='server_restart' WHERE state='streaming'")
 
     @contextmanager
-    def tx(self, write=True):
-        db = sqlite3.connect(self.path, timeout=5)
+    def tx(self, write=True, *, create=False):
+        mode = "rwc" if create else "rw"
+        uri = Path(self.path).absolute().as_uri() + "?mode=" + mode
+        db = sqlite3.connect(uri, uri=True, timeout=.25)
         db.row_factory = sqlite3.Row
         try:
             db.execute("PRAGMA foreign_keys=ON")
@@ -97,17 +100,21 @@ class Store:
             db.execute("INSERT INTO chats VALUES(:id,:title,:created)", chat)
         return chat
 
-    def list(self):
+    def list(self, *, limit=-1, offset=0):
         with self.tx(False) as db:
-            return [dict(r) for r in db.execute("SELECT c.*, COALESCE((SELECT MAX(time) FROM messages WHERE chat=c.id),c.created) AS updated FROM chats c ORDER BY updated DESC, c.rowid DESC")]
+            rows = db.execute("""
+                SELECT c.*, COALESCE((SELECT MAX(time) FROM messages WHERE chat=c.id), c.created) AS updated
+                FROM chats c ORDER BY updated DESC, c.rowid DESC LIMIT ? OFFSET ?
+            """, (limit, offset))
+            return [dict(row) for row in rows]
 
-    def rename(self, cid, title):
+    def rename(self, cid, title, *, limit=-1):
         if not isinstance(title, str) or not title.strip() or len(title.strip()) > 100:
             raise Problem(400, "invalid_title")
         with self.tx() as db:
             if not db.execute("UPDATE chats SET title=? WHERE id=?", (title.strip(), cid)).rowcount:
                 raise Problem(404, "unknown_conversation")
-        return self.chat(cid)
+        return self.chat(cid, limit=limit)
 
     def delete(self, cid):
         with self.tx() as db:
@@ -120,22 +127,46 @@ class Store:
             db.execute("DELETE FROM chats WHERE id=?", (cid,))
         return {"deleted": cid}
 
-    def chat(self, cid):
+    def chat(self, cid, *, limit=-1, before=None):
         with self.tx(False) as db:
             row = db.execute("SELECT * FROM chats WHERE id=?", (cid,)).fetchone()
             if not row:
                 raise Problem(404, "unknown_conversation")
-            return dict(row) | {"messages": [dict(m) for m in db.execute("SELECT * FROM messages WHERE chat=? ORDER BY seq", (cid,))]}
+            if before is None:
+                messages = db.execute(
+                    "SELECT * FROM messages WHERE chat=? ORDER BY seq DESC LIMIT ?", (cid, limit))
+            else:
+                messages = db.execute(
+                    "SELECT * FROM messages WHERE chat=? AND seq<? ORDER BY seq DESC LIMIT ?", (cid, before, limit))
+            return dict(row) | {"messages": [dict(message) for message in reversed(messages.fetchall())]}
+
+    def ready(self):
+        # Exercise the writer reservation without modifying application data.
+        with self.tx() as db:
+            db.execute("SELECT seq FROM messages LIMIT 1").fetchone()
+
+    @staticmethod
+    def existing(db, cid, request, text):
+        old = db.execute(
+            "SELECT id, text FROM messages WHERE chat=? AND request=? ORDER BY seq",
+            (cid, request),
+        ).fetchall()
+        if old:
+            if old[0]["text"] != text:
+                raise Problem(409, "idempotency_conflict")
+            return old[1]["id"]
+        return None
+
+    def lookup(self, cid, request, text):
+        with self.tx(False) as db:
+            return self.existing(db, cid, request, text)
 
     def reserve(self, cid, request, text, provider, model):
         with self.tx() as db:
             if not db.execute("SELECT 1 FROM chats WHERE id=?", (cid,)).fetchone():
                 raise Problem(404, "unknown_conversation")
-            old = db.execute("SELECT id,role,text FROM messages WHERE chat=? AND request=? ORDER BY seq",(cid,request)).fetchall()
-            if old:
-                if old[0]["text"] != text:
-                    raise Problem(409, "idempotency_conflict")
-                return old[1]["id"], False
+            if mid := self.existing(db, cid, request, text):
+                return mid, False
             if db.execute("SELECT 1 FROM messages WHERE chat=? AND state='streaming'",(cid,)).fetchone():
                 raise Problem(409, "turn_in_progress")
             if not db.execute("SELECT 1 FROM messages WHERE chat=? LIMIT 1",(cid,)).fetchone():
@@ -176,9 +207,12 @@ class Store:
         with self.tx() as db:
             return db.execute("UPDATE messages SET text=text||? WHERE id=? AND state='streaming'",(text,mid)).rowcount
 
-    def finish(self,mid,state,error=None):
+    def finish(self, mid, state, error=None, *, text=""):
         with self.tx() as db:
-            changed=db.execute("UPDATE messages SET state=?,error=? WHERE id=? AND state='streaming'",(state,error,mid)).rowcount
+            changed = db.execute(
+                "UPDATE messages SET state=?,error=?,text=text||? WHERE id=? AND state='streaming'",
+                (state, error, text, mid),
+            ).rowcount
             if changed:
                 db.execute("INSERT INTO events(message,event,time) VALUES(?,?,?)",(mid,state,now()))
             return changed

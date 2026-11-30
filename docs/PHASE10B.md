@@ -8,7 +8,7 @@ Use CPython 3.12.14 or a compatible Python 3.12 installation. The conversation s
 python3 -m app.conversation.server
 ```
 
-Open http://127.0.0.1:8000 in Chrome. Stop with Ctrl+C. The original Python CLI and review daemon retain their own dependencies and startup commands. They can run independently of the chat service.
+Open http://127.0.0.1:8001 in Chrome. Stop with Ctrl+C. The original Python CLI and review daemon retain their own dependencies and startup commands. They can run independently of the chat service.
 
 ## Configure real inference
 
@@ -58,7 +58,7 @@ By default SQLite lives at ~/.local/share/my-agent/conversations.sqlite3. Overri
 
 The schema v1 migration runs in one transaction and sets PRAGMA user_version. Unknown versions fail closed. A Linux advisory lock excludes concurrent server instances sharing the database. User message, reserved assistant row, title and start event are committed together. Sequence numbers order messages. Completion and terminal audit metadata are transactional. Each received text chunk is appended durably. On restart, pending assistant rows become interrupted, keeping their partial text. Prior failed or interrupted pairs are excluded from future context. History input is bounded by turn order, 31 messages and 48,000 characters. Context limits are character based, not model token counts.
 
-The API controller delegates to Engine. Store selects ordered context and owns transactions and metadata-only audit events. ProviderRouter selects the configured AIProvider and tracks observed health. ChatCompletions handles the upstream authenticated SSE connection. The empty tool registry, OwnerAuthorization protocol and ExecutionResult define a fail-closed extension point. No tool runner, approval mutation, scanning or RAG ingestion is connected. Model output is treated only as escaped display text. Attachments remain on-device. Production request logging is disabled.
+The API controller delegates to Engine. Store selects ordered context and owns transactions and metadata-only audit events. ProviderRouter selects the configured AIProvider and tracks observed health. ChatCompletions handles the upstream authenticated SSE connection. The empty tool registry, OwnerAuthorization protocol and ExecutionResult define a fail-closed extension point. No tool runner, approval mutation, scanning or RAG ingestion is connected. Model output is treated only as escaped display text. Attachments remain on-device. Managed service events use allowlisted structured logs. See [SORA operations](SORA_OPERATIONS.md).
 
 The initial adapter targets the OpenAI Chat Completions text-stream contract. Multimodal, tool-call, provider-specific and reasoning-only streams are outside this milestone. No compatibility claim is made for untested providers. The documented upstream contract is https://platform.openai.com/docs/api-reference/chat/create.
 

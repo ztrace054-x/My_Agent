@@ -1,4 +1,4 @@
-export type Message = {id:string, role:string, text:string, time:string, state:string, error:string|null, provider:string};
+export type Message = {seq:number, id:string, role:string, text:string, time:string, state:string, error:string|null, provider:string};
 export type Conversation = {id:string, title:string, created?:string, updated?:string, messages:Message[]};
 export type ProviderStatus = {state:string, provider:string, model:string};
 
@@ -52,7 +52,7 @@ export function follow(id:string, update:(text:string)=>void):Promise<void> {
     const abort=()=>{close();reject(new Error('session_ended'));};
     signal.addEventListener('abort', abort, {once:true});
     let text='', failures=0;
-    events.onopen=()=>{text='';update('');};
+    events.onopen=()=>{text='';};
     events.onerror=async()=>{
       // EventSource does not expose HTTP status. Check the session before retrying.
       try { await api('auth/session'); }

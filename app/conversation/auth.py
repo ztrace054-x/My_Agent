@@ -106,12 +106,22 @@ class OwnerAuth:
             raise Problem(503, "owner_not_initialized")
         private_directory(self.path.parent)
         private_file(self.path)
-        db = sqlite3.connect(self.path.absolute().as_uri() + "?mode=rw", uri=True)
+        db = sqlite3.connect(self.path.absolute().as_uri() + "?mode=rw", uri=True, timeout=.25)
         try:
             with db:
                 yield db
         finally:
             db.close()
+
+    def ready(self):
+        if not self.path.exists():
+            return False
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            owner = db.execute("SELECT 1 FROM owner WHERE id=1").fetchone()
+            db.execute("SELECT digest FROM sessions LIMIT 1").fetchone()
+            db.execute("SELECT at FROM failures LIMIT 1").fetchone()
+            return owner is not None
 
     def login(self, password):
         if not self.login_slot.acquire(blocking=False):
@@ -162,9 +172,12 @@ class OwnerAuth:
 
 
 def session_token(header, secure):
+    name = HTTPS_COOKIE if secure else LOCAL_COOKIE
+    if len(re.findall(r"(?:^|;)\s*" + re.escape(name) + r"\s*=", header)) != 1:
+        return None
     try:
         values = SimpleCookie(header)
-        token = values[HTTPS_COOKIE if secure else LOCAL_COOKIE].value
+        token = values[name].value
     except (CookieError, KeyError):
         return None
     return token if re.fullmatch(r"[A-Za-z0-9_-]{43}", token) else None
