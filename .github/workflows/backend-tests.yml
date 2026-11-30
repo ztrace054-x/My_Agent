@@ -2,9 +2,9 @@ name: Backend tests
 
 on:
   pull_request:
-    branches: [main, fix/sora-phase7-report-redaction]
+    branches: [main, fix/sora-phase7-report-redaction, security/phase10-single-owner-auth]
   push:
-    branches: [fix/sora-phase7-report-redaction, security/phase10-single-owner-auth]
+    branches: [fix/sora-phase7-report-redaction, security/phase10-single-owner-auth, feat/sora-phase11-backup-restore]
 
 permissions:
   contents: read
