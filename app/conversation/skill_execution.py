@@ -22,6 +22,7 @@ from .workspace_tools import MAX_OUTPUT, PROFILES, READ_PERMISSION, TOOLS, priva
 
 WORKER = Path(__file__).with_name("workspace_tools.py").resolve()
 TOOL_SECONDS = 2
+GRANT_SECONDS = 900
 POLICY = ToolPolicy(TOOLS)
 
 
@@ -115,6 +116,9 @@ class Journal:
             db.execute("""CREATE TABLE IF NOT EXISTS audit(
                 seq INTEGER PRIMARY KEY, operation TEXT NOT NULL, event TEXT NOT NULL,
                 tool TEXT, timestamp INTEGER NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS conversation_grants(
+                operation TEXT PRIMARY KEY, conversation TEXT NOT NULL,
+                plan TEXT NOT NULL, digest TEXT NOT NULL, expires INTEGER NOT NULL)""")
 
     @contextmanager
     def connection(self):
@@ -162,6 +166,33 @@ class Journal:
     def event(self, operation, event, tool=None):
         with self.connection() as db:
             self.record(db, operation, event, tool)
+
+    def grant(self, plan, approval, conversation):
+        operation_id(conversation)
+        check_approval(plan, approval)
+        expires = int(time.time()) + GRANT_SECONDS
+        with self.connection() as db:
+            db.execute("""UPDATE conversation_grants SET plan='',digest=''
+                WHERE expires<=? AND plan<>''""", (int(time.time()),))
+            if not db.execute("INSERT OR IGNORE INTO conversation_grants VALUES(?,?,?,?,?)",
+                              (plan.operation, conversation, json.dumps(asdict(plan)),
+                               approval.digest, expires)).rowcount:
+                raise ExecutionError("conversation_grant_exists")
+            self.record(db, plan.operation, "conversation_granted")
+        return expires
+
+    def conversation_grant(self, operation, conversation):
+        with self.connection() as db:
+            row = db.execute("""SELECT plan,digest FROM conversation_grants
+                WHERE operation=? AND conversation=? AND expires>?""",
+                             (operation, conversation, int(time.time()))).fetchone()
+        if row is None:
+            return None
+        data = json.loads(row[0])
+        plan = Plan(**(data | {"steps": tuple(data["steps"])}))
+        if plan.operation != operation:
+            raise ExecutionError("invalid_conversation_grant")
+        return plan, Approval(plan, row[1], frozenset({READ_PERMISSION}), True)
 
     def finish(self, result):
         with self.connection() as db:
@@ -216,21 +247,28 @@ def invoke(tool, fd, path, cancelled, *, expected_sha256=None, timeout=TOOL_SECO
                     pass
 
 
-def execute(plan, approval, journal, *, dispatch=invoke):
+def check_approval(plan, approval):
     operation_id(plan.operation)
     if (plan.version != 1 or plan.steps != PROFILES.get(plan.skill)
             or not valid_path(plan.path) or approval.plan != plan
             or not all(POLICY.authorize(tool, str(plan.owner), plan.operation, approval).allowed
                        for tool in plan.steps)):
-        journal.event(plan.operation, "denied")
         raise ExecutionError("permission_or_approval_required")
+
+
+def execute(plan, approval, journal, *, dispatch=invoke, stop_requested=None):
+    try:
+        check_approval(plan, approval)
+    except ExecutionError:
+        journal.event(operation_id(plan.operation), "denied")
+        raise
     previous = journal.reserve(plan)
     if previous is not None:
         return previous
     result = {"operation": plan.operation, "skill": plan.skill, "status": "completed", "steps": []}
 
     def cancelled():
-        return journal.cancelled(plan.operation)
+        return (stop_requested is not None and stop_requested()) or journal.cancelled(plan.operation)
 
     expected = None
     try:
@@ -250,6 +288,8 @@ def execute(plan, approval, journal, *, dispatch=invoke):
                 expected = output.get("sha256")
                 result["steps"].append({"tool": tool, "output": output})
                 journal.event(plan.operation, "tool_completed", tool)
+            if stop_requested is not None and stop_requested():
+                raise ExecutionError("cancelled")
     except KeyboardInterrupt:
         result.update(status="cancelled", reason="cancelled")
     except ExecutionError as error:
@@ -270,16 +310,18 @@ def main():
     parser.add_argument("--state-dir", type=Path, default=Path.home() / ".sora-skills")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("discover").add_argument("--intent")
-    for name in ("plan", "run"):
+    for name in ("plan", "run", "grant"):
         command = commands.add_parser(name)
         command.add_argument("intent")
         command.add_argument("workspace", type=Path)
         command.add_argument("path")
         command.add_argument("--operation", required=True)
-        if name == "run":
+        if name in ("run", "grant"):
             command.add_argument("--approve-plan", required=True)
             command.add_argument("--allow-workspace-read", action="store_true")
             command.add_argument("--confirm-defensive-scope", action="store_true")
+        if name == "grant":
+            command.add_argument("--conversation", required=True)
     for name in ("status", "cancel"):
         commands.add_parser(name).add_argument("operation")
     args = parser.parse_args()
@@ -297,7 +339,13 @@ def main():
             else:
                 permissions = frozenset({READ_PERMISSION}) if args.allow_workspace_read else frozenset()
                 approval = Approval(plan, args.approve_plan, permissions, args.confirm_defensive_scope)
-                result = execute(plan, approval, Journal(args.state_dir))
+                journal = Journal(args.state_dir)
+                if args.command == "grant":
+                    expires = journal.grant(plan, approval, args.conversation)
+                    result = {"operation": plan.operation, "conversation": args.conversation,
+                              "expires": expires, "command": f"/skill {plan.operation}"}
+                else:
+                    result = execute(plan, approval, journal)
         print(json.dumps(result, indent=2))
         return int(isinstance(result, dict) and result.get("status") in {"failed", "cancelled"})
     except ExecutionError as error:

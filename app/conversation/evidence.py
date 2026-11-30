@@ -1,6 +1,7 @@
 """Validate extractive answers before publishing them to the chat stream."""
 import json
 import re
+import unicodedata
 from decimal import Decimal
 
 INSUFFICIENT = "The approved knowledge base has insufficient verified evidence to answer this question."
@@ -11,6 +12,25 @@ NUMERIC_FACT = re.compile(
     r"([A-Za-z][A-Za-z0-9 _-]{0,80} (?:is|are|equals)) (\d+(?:\.\d+)?) ([A-Za-z%]+)\.?$",
     re.I,
 )
+
+
+def contains_excerpt(body, quote):
+    if not quote:
+        return False
+
+    def word_character(char):
+        return char.isalnum() or char == "_" or unicodedata.category(char).startswith("M")
+
+    start_word = word_character(quote[0])
+    end_word = word_character(quote[-1])
+    start = body.find(quote)
+    while start != -1:
+        end = start + len(quote)
+        if ((not start_word or start == 0 or not word_character(body[start - 1]))
+                and (not end_word or end == len(body) or not word_character(body[end]))):
+            return True
+        start = body.find(quote, start + 1)
+    return False
 
 
 def evidence_answer(raw, knowledge):
@@ -29,7 +49,7 @@ def evidence_answer(raw, knowledge):
         for item in passages:
             source = sources[item["citation"]]
             quote = item["quote"].strip()
-            if not quote or quote not in source["body"]:
+            if not contains_excerpt(source["body"], quote):
                 return INSUFFICIENT
             documents.add(source["document"])
             fact = NUMERIC_FACT.fullmatch(quote)

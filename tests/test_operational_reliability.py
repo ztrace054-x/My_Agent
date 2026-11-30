@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -147,6 +148,7 @@ def test_readiness_and_structured_log_privacy(tmp_path, caplog):
         provider.configured = True
         with server.engine.store.tx():
             assert request(server, "ready")[1]["reason"] == "storage_unavailable"
+        assert "OperationalError: database is locked" in caplog.text
         assert request(server, "ready")[0] == 200
         with caplog.at_level(logging.INFO, logger="sora.operations"):
             _, _, headers = request(server, "auth/login", {"password": PASSWORD})
@@ -171,7 +173,7 @@ def test_readiness_and_structured_log_privacy(tmp_path, caplog):
             assert secret not in caplog.text
 
 
-def test_admission_and_stream_error_keep_health_and_cancel_responsive(tmp_path, monkeypatch):
+def test_admission_and_stream_error_keep_health_and_cancel_responsive(tmp_path, monkeypatch, caplog):
     db = tmp_path / "test.sqlite3"
     initialize(auth_path(db), PASSWORD)
     provider = Provider()
@@ -212,16 +214,56 @@ def test_admission_and_stream_error_keep_health_and_cancel_responsive(tmp_path, 
             response = open_stream(stream)
             assert b"synthetic-private-output" in response.readline()
             with monkeypatch.context() as patch:
-                def fail(_mid):
+                def fail(_mid, *, timeout):
                     raise sqlite3.OperationalError("synthetic only")
                 patch.setattr(server.engine.store, "message", fail)
                 assert response.read() == b"\n"
+        assert "OperationalError: SQLite error details redacted" in caplog.text
+        assert "synthetic only" not in caplog.text
         provider.proceed.set()
         eventually(lambda: not server.engine.active)
         with closing(http.client.HTTPConnection(*server.server_address, timeout=3)) as stream:
             replay = open_stream(stream)
             assert replay.status == 200
             assert replay.read().count(b"synthetic-private-output") == 1
+
+
+def test_stream_waits_for_a_brief_exclusive_conversation_writer(tmp_path, monkeypatch):
+    db = tmp_path / "test.sqlite3"
+    initialize(auth_path(db), PASSWORD)
+    provider = Provider()
+    provider.proceed.set()
+    with running(db, provider) as server:
+        token = "sora_session=" + OwnerAuth(auth_path(db)).login(PASSWORD)
+        store = server.engine.store
+        cid = store.create()["id"]
+        mid = server.engine.submit(cid, str(uuid.uuid4()), "stream")
+        eventually(lambda: not server.engine.active)
+        read_started = threading.Event()
+        message = store.message
+
+        def observe_read(*args, **kwargs):
+            read_started.set()
+            return message(*args, **kwargs)
+
+        def read_stream():
+            with closing(http.client.HTTPConnection(*server.server_address, timeout=3)) as conn:
+                conn.request("GET", f"/api/v1/messages/{mid}/events", headers={"Cookie": token})
+                response = conn.getresponse()
+                return response.status, response.read()
+
+        monkeypatch.setattr(store, "message", observe_read)
+        with ThreadPoolExecutor(max_workers=1) as worker, closing(sqlite3.connect(db)) as writer:
+            writer.execute("BEGIN EXCLUSIVE")
+            result = worker.submit(read_stream)
+            assert read_started.wait(2)
+            # Hold longer than the ordinary 250 ms timeout, then let SSE proceed.
+            with pytest.raises(TimeoutError):
+                result.result(timeout=.45)
+            writer.commit()
+            status, events = result.result(timeout=3)
+        assert status == 200
+        assert b'"state": "completed"' in events
 
 
 @pytest.mark.parametrize("phase", ["headers", "first_byte", "stream_idle", "cancel"])

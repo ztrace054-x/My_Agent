@@ -153,12 +153,18 @@ class Memory:
 
     def context(self,query,history,limit,budget):
         start=time.monotonic()
-        scopes=re.findall(r"(?<!\w)@project:([a-z0-9_-]+)",query.casefold())
+        scope_pattern = r"(?<!\w)@project:([a-z0-9_-]+)"
+        scopes=re.findall(scope_pattern,query.casefold())
         if len(set(scopes))>1:
             return ""
         project=scopes[0] if scopes else ("my_agent" if re.search(r"\bmy_agent\b",query,re.I) else "")
-        rows=self.search(query,project,limit,shared=True)
-        seen={r["text"].casefold() for r in history}
+        query = re.sub(scope_pattern, " ", query, flags=re.I)
+        if not scopes and project:
+            query = re.sub(r"\bmy_agent\b", " ", query, flags=re.I)
+        if not 1 <= limit <= 30:
+            return ""
+        rows=self.search(query,project,min(30,2*limit),shared=True)
+        seen={" ".join(r["text"].casefold().split()) for r in history}
         entries=[]
         for row in rows:
             if row["normalized"] in seen:
@@ -167,5 +173,7 @@ class Memory:
             candidate=json.dumps(entries+[entry],ensure_ascii=False)
             if len(candidate)<=budget:
                 entries.append(entry)
+                if len(entries) == limit:
+                    break
         logging.getLogger(__name__).info("Memory lookup rows=%d elapsed_ms=%.3f",len(entries),(time.monotonic()-start)*1000)
         return json.dumps(entries,ensure_ascii=False) if entries else ""

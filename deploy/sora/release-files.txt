@@ -26,6 +26,7 @@ app/conversation/memory.py
 app/conversation/memory_cli.py
 app/conversation/operations.py
 app/conversation/providers.py
+app/conversation/reasoning.py
 app/conversation/retrieval.py
 app/conversation/server.py
 app/conversation/skill_execution.py
@@ -87,6 +88,7 @@ docs/SECURITY_ARCHITECTURE.md
 docs/SORA_24_7_OPERATIONS.md
 docs/SORA_BACKEND.md
 docs/SORA_BACKUP_RESTORE.md
+docs/SORA_FINAL_ACCEPTANCE.md
 docs/SORA_OPERATIONS.md
 docs/SORA_OWNER_AUTH.md
 docs/SORA_PRODUCTION_ACCEPTANCE.md
