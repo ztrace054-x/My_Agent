@@ -14,9 +14,11 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import zlib
 from pathlib import Path
 
 from deploy.sora import ops
+from deploy.sora.release import ReleaseError
 
 ROOT = Path("/opt/sora")
 ENV = Path("/etc/sora/sora.env")
@@ -36,9 +38,9 @@ def require(condition, reason):
         raise ProvisionError(reason)
 
 
-def run(*args, timeout=60, cwd=None, env=None):
+def run(*args, timeout=60, cwd=None, env=None, umask=-1):
     return subprocess.run(args, check=True, capture_output=True, text=True,
-                          timeout=timeout, cwd=cwd, env=env).stdout
+                          timeout=timeout, cwd=cwd, env=env, umask=umask).stdout
 
 
 def host_check():
@@ -98,13 +100,42 @@ def install_release(source, commit, root, python, *, execute=run):
             bundle.extractall(contents, members=entries, filter="data")
         # Create the venv in its permanent path. Venv entry-point shebangs are absolute.
         contents.rename(target)
-        execute(python, "-m", "venv", str(target / ".venv"), timeout=180)
-        interpreter = str(target / ".venv/bin/python")
-        execute(interpreter, "-Im", "pip", "install", "--isolated", "--require-hashes",
-                "--only-binary=:all:", "--index-url", "https://pypi.org/simple",
-                "-r", str(target / "requirements-linux-cp312.lock"), timeout=900)
-        execute(interpreter, "-Im", "pip", "check")
-        publish(target / ".sora-release", (commit + "\n").encode())
+        install_dependencies(target, commit, python, execute)
+    return target
+
+
+def install_dependencies(target, commit, python, execute):
+    execute(python, "-m", "venv", str(target / ".venv"), timeout=180, umask=0o022)
+    interpreter = str(target / ".venv/bin/python")
+    execute(interpreter, "-Im", "pip", "install", "--isolated", "--require-hashes",
+            "--only-binary=:all:", "--index-url", "https://pypi.org/simple",
+            "-r", str(target / "requirements-linux-cp312.lock"), timeout=900, umask=0o022)
+    execute(interpreter, "-Im", "pip", "check")
+    publish(target / ".sora-release", (commit + "\n").encode())
+
+
+def install_artifact(source, commit, branch, archive, checksum, root, python, *, execute=run):
+    from deploy.sora import release
+
+    # Reject invalid input even if an installation with this SHA exists.
+    files = release.verify(source, commit, branch, archive, checksum)
+    root = root.absolute()
+    parent = root / "releases"
+    parent.mkdir(parents=True, exist_ok=True)
+    target = parent / commit
+    if os.path.lexists(target):
+        selected = release_path(root, commit)
+        for name, data in files.items():
+            path = selected / name
+            require(path.is_file() and path.resolve() == path and path.read_bytes() == data,
+                    "existing_release_artifact_differs")
+        return selected
+    with tempfile.TemporaryDirectory(prefix=".artifact-", dir=parent) as scratch:
+        staged = Path(scratch) / "release"
+        release.materialize(files, staged)
+        staged.chmod(0o755)
+        staged.rename(target)
+        install_dependencies(target, commit, python, execute)
     return target
 
 
@@ -326,16 +357,20 @@ def execute(args):
                 "required_packages_missing")
         require(sys.version_info[:2] == (3, 12), "python312_required")
         return
-    if command in ("install", "configure", "bootstrap", "activate", "rollback", "start",
+    if command in ("install", "install-artifact", "configure", "bootstrap", "activate", "rollback", "start",
                    "stop", "restart", "backup", "restore", "migrate"):
         gate(args)
     if command == "bootstrap":
         bootstrap()
         return
-    if command == "install":
+    if command in ("install", "install-artifact"):
         require(sys.version_info[:2] == (3, 12), "python312_required")
         with ops.operation_lock(ROOT):
-            install_release(args.source, args.commit, ROOT, sys.executable)
+            if command == "install":
+                install_release(args.source, args.commit, ROOT, sys.executable)
+            else:
+                install_artifact(args.source, args.commit, args.branch, args.archive,
+                                 args.sha256, ROOT, sys.executable)
         return
     if command == "configure":
         with ops.operation_lock(ROOT):
@@ -423,6 +458,12 @@ def main():
     install = sub.add_parser("install")
     install.add_argument("--source", type=Path, required=True)
     install.add_argument("--commit", required=True)
+    artifact = sub.add_parser("install-artifact")
+    artifact.add_argument("--source", type=Path, required=True)
+    artifact.add_argument("--commit", required=True)
+    artifact.add_argument("--branch", required=True)
+    artifact.add_argument("--archive", type=Path, required=True)
+    artifact.add_argument("--sha256", required=True)
     render_cli = sub.add_parser("configure")
     for name in ("commit", "address", "clients", "admin", "dns", "ntp", "hostname"):
         render_cli.add_argument("--" + name, required=True)
@@ -439,10 +480,11 @@ def main():
     args = parser.parse_args()
     try:
         execute(args)
-    except ProvisionError as error:
+    except (ProvisionError, ReleaseError) as error:
         print(str(error), file=sys.stderr)
         return 1
-    except (OSError, ValueError, KeyError, tarfile.TarError, subprocess.SubprocessError, ops.OpsError):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, EOFError, RecursionError, zlib.error,
+            tarfile.TarError, subprocess.SubprocessError, ops.OpsError):
         print("provisioning_command_failed", file=sys.stderr)
         return 1
     print(args.command + "_ok")
