@@ -172,9 +172,12 @@ class OwnerAuth:
 
 
 def session_token(header, secure):
+    name = HTTPS_COOKIE if secure else LOCAL_COOKIE
+    if len(re.findall(r"(?:^|;)\s*" + re.escape(name) + r"\s*=", header)) != 1:
+        return None
     try:
         values = SimpleCookie(header)
-        token = values[HTTPS_COOKIE if secure else LOCAL_COOKIE].value
+        token = values[name].value
     except (CookieError, KeyError):
         return None
     return token if re.fullmatch(r"[A-Za-z0-9_-]{43}", token) else None
