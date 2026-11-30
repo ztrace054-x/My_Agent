@@ -8,11 +8,19 @@ The conversation API records a turn in SQLite, the engine builds recent history,
 
 config/sora-core.md defines SORA's identity, Saad as owner, language matching, evidence discipline and instruction hierarchy. Persistent chat history is separate from the prompt. Model compliance is probabilistic.
 
+## Request orchestration
+
+The conversation engine classifies the current request as direct, research, coding, debugging, multi-step, `/kb`, or `/skill`. It answers a small set of context-free ambiguous requests with a clarification before inference. Complex routes use a bounded task outline with up to three steps and the same single streaming inference call. The outline contains directions for the answer and does not include private reasoning. Classification is local and heuristic. Research routing does not give the provider web access.
+
+The `sora.turn.v1` prompt puts reviewed core instructions first, followed by scoped memory or evidence, advisory skill references when relevant, selected conversation history, and the latest user request. Auxiliary data stays at user privilege. Memory lookup removes project control tags before matching and filters records already present in the history. `/kb` continues to send only the current question and approved retrieved excerpts, with citations and quotes checked locally before publication. Empty evidence skips inference entirely. Ordinary chat never automatically retrieves knowledge-base documents.
+
+`SORA_PROMPT_BYTES` caps the compact UTF-8 JSON message array at 65,536 bytes by default, configurable from 32,768 to 131,072. This is a deterministic payload bound, not a provider token count. The current request and required instruction block are preserved. Older turns compete for the remaining budget and duplicate historical pairs are dropped. `SORA_CONTEXT_CHARS` continues to provide the optional earlier history-selection pass.
+
 ## Skills and permissions
 
 config/skills/catalog.json records descriptions, triggers, dependencies, compatibility, authorship, license and version. The loader validates metadata and cycles and reads only the activated text and its dependencies. Longest matching trigger wins, with a deterministic name tie-break. References have lower precedence than the system message. The installed evidence-report skill is independently authored for analysis of supplied material and remediation. The file format follows the metadata-plus-Markdown convention described at https://agentskills.io/specification. Imported executable packages are unsupported. The loader logs selected names and versions. No executable tools are registered on the conversation path.
 
-Chat skill selection cannot authorize execution. The owner-local CLI applies a separate, exact-plan approval for fixed text artifact metadata tools and records results in an owner-private SQLite ledger. Conversation and retrieval content stay outside the approval path. See [SORA skill execution](SORA_SKILL_EXECUTION.md).
+Chat skill selection cannot authorize execution. When enabled, an exact `/skill` command can dispatch a fixed text artifact operation after the owner issues a local, expiring approval for the conversation. The executor revalidates the exact plan, and the conversation validates and formats the allowlisted tool output locally. Provider prompts contain neither tool definitions nor local command history. See [SORA skill execution](SORA_SKILL_EXECUTION.md).
 
 ## Verification and remaining work
 

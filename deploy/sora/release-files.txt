@@ -26,6 +26,7 @@ app/conversation/memory.py
 app/conversation/memory_cli.py
 app/conversation/operations.py
 app/conversation/providers.py
+app/conversation/reasoning.py
 app/conversation/retrieval.py
 app/conversation/server.py
 app/conversation/skill_execution.py

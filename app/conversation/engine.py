@@ -8,18 +8,22 @@ import logging
 import sqlite3
 from time import monotonic
 from app.security.redaction import redact_evidence
-from .instructions import skill_references
 from .providers import Control, ProviderFailure
 from .operations import event
+from .reasoning import CLARIFY, classify, is_skill_request, prepare, prompt_budget, skill_answer
+from .skill_execution import Journal
 from .store import Problem
 from .tool_policy import ToolPolicy
-from .context import context_budget, plan_task, select_history
+from .context import context_budget
 
 class Engine:
     def __init__(self,store,router, *, max_workers=8):
         self.store,self.router=store,router
         self.max_workers = max_workers
         self.context_chars = context_budget()
+        self.prompt_bytes = prompt_budget()
+        skill_state_dir = os.getenv("SORA_SKILL_STATE_DIR")
+        self.skill_journal = Journal(skill_state_dir) if skill_state_dir else None
         self.memory = Memory(store.tx)
         self.knowledge = Knowledge(store.tx)
         self.knowledge_limit = int(os.getenv("SORA_KNOWLEDGE_LIMIT", "4"))
@@ -45,10 +49,11 @@ class Engine:
                 raise Problem(503, "draining")
             if self.pending:
                 raise Problem(503, "storage_recovery")
-            if getattr(p, "configuration_error", False):
-                raise Problem(503, "invalid_provider_configuration")
-            if not p.configured:
-                raise Problem(503, "provider_not_configured")
+            if not is_skill_request(text):
+                if getattr(p, "configuration_error", False):
+                    raise Problem(503, "invalid_provider_configuration")
+                if not p.configured:
+                    raise Problem(503, "provider_not_configured")
             if len(self.active) >= self.max_workers:
                 raise Problem(429, "capacity")
             mid, new = self.store.reserve(cid, request, text, p.name, p.model)
@@ -157,16 +162,25 @@ class Engine:
         try:
             length=0
             history = self.store.context(cid,request)
-            control.category = plan_task(history[-1]["text"]).category if history else "conversation"
-            if history and not history[-1]["text"].startswith("/kb") and self.memory_limit and self.memory_budget:
-                control.memory = self.memory.context(history[-1]["text"],history,self.memory_limit,self.memory_budget)
-            query = history[-1]["text"] if history else ""
-            knowledge_turn = query == "/kb" or query.startswith("/kb ")
-            if knowledge_turn:
-                control.memory = ""
-                control.knowledge = self.knowledge.context(query[4:], self.knowledge_limit)
-            selected = select_history(history, self.context_chars)
-            if knowledge_turn:
+            query = history[-1]["text"]
+            plan = classify(query, has_history=len(history) > 1)
+            control.category = plan.category
+            control.check()
+            if plan.kind == "clarify":
+                terminal_text = CLARIFY
+                return
+            if plan.kind == "approved-skill":
+                terminal_text = skill_answer(self.skill_journal, cid, query, control)
+                return
+            prompt = prepare(history, plan, self.memory, self.knowledge,
+                             history_chars=self.context_chars, budget=self.prompt_bytes,
+                             memory_limit=self.memory_limit, memory_budget=self.memory_budget,
+                             knowledge_limit=self.knowledge_limit)
+            control.prompt = prompt
+            control.memory, control.knowledge = prompt.memory, prompt.knowledge
+            control.skill_references = prompt.references
+            selected = list(prompt.history)
+            if plan.kind == "knowledge":
                 control.check()
                 if control.knowledge == "[]":
                     answer = INSUFFICIENT
@@ -184,7 +198,6 @@ class Engine:
                 terminal_text = answer
                 provider_outcome = True if control.knowledge != "[]" else None
                 return
-            control.skill_references = skill_references(selected)
             report_chunks = [] if any(
                 reference.startswith("---\nname: evidence-report\n")
                 for reference in control.skill_references
