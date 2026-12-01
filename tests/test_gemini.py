@@ -16,7 +16,7 @@ def test_selection_and_secret_isolation():
     assert p.config.base == 'https://generativelanguage.googleapis.com/v1beta/openai'
     assert 'synthetic-gemini' not in repr(p.config)
     with patch.dict('os.environ', {}, clear=True):
-        assert isinstance(configured_provider(), GroqFree)
+        assert isinstance(configured_provider(), Gemini)
     with patch.dict('os.environ', {'MY_AGENT_PROVIDER':'typo'}, clear=True):
         assert isinstance(configured_provider(), InvalidProfile)
     with patch.dict('os.environ', {'MY_AGENT_PROVIDER':'Gemini', 'MY_AGENT_MODEL':'openai/gpt-oss-120b'}, clear=True):

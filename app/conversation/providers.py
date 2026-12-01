@@ -437,7 +437,7 @@ class InvalidProfile:
 def configured_provider():
     try:
         timeout = Config.load().timeout
-        selected = os.getenv("MY_AGENT_PROVIDER", "GroqCloud").strip().lower()
+        selected = os.getenv("MY_AGENT_PROVIDER", "Gemini").strip().lower()
         if selected == "gemini":
             return Gemini(timeout)
         if selected in ("groq", "groqcloud"):
