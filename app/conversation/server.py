@@ -1,4 +1,5 @@
 """Single-owner Linux local HTTP API and UI."""
+import base64
 import errno
 import fcntl
 import json
@@ -21,6 +22,7 @@ from .auth import OwnerAuth, auth_path, private_directory, private_file, session
 from app.core.config import unique_object, reject_constant
 from .store import Store, Problem
 from .engine import Engine
+from .documents import MAX_TEXT
 from .providers import configured_provider, ProviderRouter
 from .operations import configure, event
 
@@ -32,6 +34,7 @@ MAX_CONNECTIONS = 48
 MAX_REQUESTS = 24
 MAX_STREAMS = 12
 PAGE_SIZE = 100
+MAX_UPLOAD_BODY = 4 * ((MAX_TEXT + 2) // 3) + 4096
 REQUEST_SECONDS = 10
 STREAM_SECONDS = 195
 STREAM_DB_BUSY_SECONDS = 1
@@ -149,7 +152,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.server.auth.valid(self.token()):
             raise Problem(401, "authentication_required")
 
-    def body(self):
+    def body(self, limit=32768):
         if (len(self.headers.get_all("Content-Type", [])) != 1
                 or self.headers.get_content_type() != "application/json"
                 or "Transfer-Encoding" in self.headers):
@@ -159,7 +162,7 @@ class Handler(BaseHTTPRequestHandler):
             raise Problem(400, "invalid_json")
         # Compare the significant decimal digits before converting to int.
         length = lengths[0].lstrip("0")
-        if not length or len(length) > 5 or int(length) > 32768:
+        if not length or len(length) > len(str(limit)) or int(length) > limit:
             raise Problem(413, "request_size")
         size = int(length)
         try:
@@ -173,6 +176,26 @@ class Handler(BaseHTTPRequestHandler):
             return obj
         except (ValueError, TypeError, RecursionError):
             raise Problem(400, "invalid_json") from None
+
+    def upload_knowledge(self, knowledge):
+        obj = self.body(MAX_UPLOAD_BODY)
+        name, content = obj.get("name"), obj.get("content")
+        share = obj.get("share", False)
+        if (set(obj) - {"name", "content", "approve", "share"}
+                or type(name) is not str or not name.isprintable() or name in {".", ".."}
+                or "/" in name or "\\" in name or len(name.encode("utf-8")) > 255
+                or type(content) is not str or type(share) is not bool):
+            raise Problem(400, "invalid_document")
+        if obj.get("approve") is not True:
+            raise Problem(400, "knowledge_approval_required")
+        try:
+            raw = base64.b64decode(content, validate=True)
+            if len(raw) > MAX_TEXT:
+                raise Problem(413, "document_size")
+            ident = knowledge.ingest_upload(name, raw, approve=True, share=share)
+        except (OSError, ValueError, RecursionError):
+            raise Problem(400, "invalid_document") from None
+        return self.reply(201, {"id": ident})
 
     def route(self):
         started = time.monotonic()
@@ -222,6 +245,11 @@ class Handler(BaseHTTPRequestHandler):
         engine = self.server.engine
         store = engine.store
         if self.command=="GET":
+            if path=="kb":
+                return self.reply(200, [
+                    {key: row[key] for key in ("id", "name", "share", "updated")}
+                    for row in engine.knowledge.list()
+                ])
             if path=="provider":
                 return self.reply(200,engine.router.status())
             if path=="conversations":
@@ -231,7 +259,23 @@ class Handler(BaseHTTPRequestHandler):
             if m:=re.fullmatch("messages/("+ID+")/events",path):
                 return self.stream(m[1])
         else:
+            if path=="kb/upload":
+                return self.upload_knowledge(engine.knowledge)
             obj=self.body()
+            if path=="kb/search":
+                text, limit = obj.get("query"), obj.get("limit", 4)
+                if (set(obj) - {"query", "limit"} or type(text) is not str
+                        or not text.strip() or len(text) > 4000
+                        or type(limit) is not int or not 1 <= limit <= 20):
+                    raise Problem(400, "invalid_knowledge_query")
+                rows = engine.knowledge.search(text, limit)
+                return self.reply(200, [dict(row, citation=f"K{i}") for i, row in enumerate(rows, 1)])
+            if m:=re.fullmatch("kb/("+ID+")/delete",path):
+                if set(obj) != {"approve"} or obj["approve"] is not True:
+                    raise Problem(400, "knowledge_approval_required")
+                if not engine.knowledge.delete(m[1], approve=True):
+                    raise Problem(404, "not_found")
+                return self.reply(200, {"deleted": m[1]})
             if path=="conversations" and not obj:
                 return self.reply(201,store.create())
             if (m:=re.fullmatch("conversations/("+ID+")/delete",path)) and not obj:
