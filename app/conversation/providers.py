@@ -5,7 +5,9 @@ import math
 import os
 import re
 from pathlib import Path
+from queue import Empty, Queue
 import socket
+from select import select
 import threading
 from dataclasses import dataclass, field
 from typing import Protocol, Iterator
@@ -25,35 +27,175 @@ class AIProvider(Protocol):
     demo: bool
     def stream(self, messages: list[dict], control: "Control") -> Iterator[str]: ...
 
+# libc hostname lookup cannot be interrupted safely from Python. Bound the
+# number of outstanding lookups independently of inference workers.
+DNS_SLOTS = threading.BoundedSemaphore(4)
+CONNECT_SECONDS = 5
+HEADER_SECONDS = 15
+FIRST_BYTE_SECONDS = 10
+IDLE_SECONDS = 10
+
+
+def resolve(host, port, control, deadline):
+    if not DNS_SLOTS.acquire(blocking=False):
+        raise ProviderFailure("provider_dns_capacity")
+    result = Queue(maxsize=1)
+
+    def lookup():
+        try:
+            result.put(socket.getaddrinfo(host, port, type=socket.SOCK_STREAM))
+        except OSError as exc:
+            result.put(exc)
+        finally:
+            DNS_SLOTS.release()
+
+    try:
+        threading.Thread(target=lookup, daemon=True, name="sora-dns").start()
+    except RuntimeError:
+        DNS_SLOTS.release()
+        raise
+    while True:
+        control.check()
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        try:
+            addresses = result.get(timeout=min(.05, remaining))
+        except Empty:
+            continue
+        if isinstance(addresses, OSError):
+            raise addresses
+        return addresses
+
+
 class Control:
-    def __init__(self):
+    def __init__(self, timeout=None):
+        self.deadline = monotonic() + timeout if timeout is not None else None
         self.event = threading.Event()
         self.lock = threading.Lock()
-        self.connection = None
+        self.socket = None
+        self.completed = False
         self.attempts = []
         self.category = "conversation"
         self.memory = ""
         self.knowledge = ""
         self.skill_references = None
+        self.prompt = None
         self.on_attempt = None
         self.reason = None
 
+    def remaining(self):
+        return max(0, self.deadline - monotonic())
+
     def stop(self, reason):
         with self.lock:
-            if self.reason:
-                return
+            if self.reason or self.completed:
+                return False
             self.reason = reason
             self.event.set()
-            conn = self.connection
-            if conn and conn.sock:
+            if self.socket is not None:
                 try:
-                    conn.sock.shutdown(socket.SHUT_RDWR)
+                    self.socket.shutdown(socket.SHUT_RDWR)
                 except OSError:
                     pass
+            return True
+
+    def track(self, sock):
+        with self.lock:
+            self.check()
+            self.socket = sock
+
+    def complete(self):
+        with self.lock:
+            if not self.reason and self.remaining() <= 0:
+                self.reason = "provider_timeout"
+            self.completed = True
+            return self.reason
 
     def check(self):
         if self.event.is_set():
             raise ProviderFailure(self.reason)
+        if self.deadline is not None and self.remaining() <= 0:
+            raise ProviderFailure("provider_timeout")
+
+    def connect(self, address, timeout, source_address=None):
+        deadline = monotonic() + min(timeout, self.remaining())
+        addresses = resolve(*address, self, deadline)
+        error = OSError("No provider address")
+        for family, kind, protocol, _, endpoint in addresses:
+            self.check()
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise TimeoutError
+            sock = socket.socket(family, kind, protocol)
+            try:
+                self.track(sock)
+                if source_address:
+                    sock.bind(source_address)
+                # Give cancellation a bounded wait even before connect succeeds.
+                sock.setblocking(False)
+                try:
+                    sock.connect(endpoint)
+                except BlockingIOError:
+                    while True:
+                        self.check()
+                        remaining = deadline - monotonic()
+                        if remaining <= 0:
+                            raise TimeoutError
+                        _, writable, exceptional = select([], [sock], [sock], min(.05, remaining))
+                        if writable or exceptional:
+                            break
+                    if code := sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR):
+                        raise OSError(code, "Provider connect failed")
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    raise TimeoutError
+                sock.settimeout(remaining)  # Also bounds the TLS handshake.
+                return sock
+            except OSError as exc:
+                error = exc
+                sock.close()
+            except BaseException:
+                sock.close()
+                raise
+        raise error
+
+
+class PhaseDeadline:
+    """Interrupt even a response that keeps its socket active with partial lines."""
+    def __init__(self, control):
+        self.control = control
+        self.condition = threading.Condition()
+        self.current = None
+        self.closed = False
+        self.worker = threading.Thread(target=self.watch, daemon=True, name="sora-provider-deadline")
+        self.worker.start()
+
+    def set(self, stage=None, seconds=None):
+        with self.condition:
+            self.current = (stage, monotonic() + min(seconds, self.control.remaining())) if stage else None
+            self.condition.notify()
+
+    def watch(self):
+        with self.condition:
+            while not self.closed:
+                if self.current is None:
+                    self.condition.wait()
+                    continue
+                stage, deadline = self.current
+                remaining = deadline - monotonic()
+                if remaining > 0:
+                    self.condition.wait(remaining)
+                else:
+                    if self.control.stop("provider_timeout"):
+                        self.control.failure_stage = stage
+                    self.current = None
+
+    def close(self):
+        with self.condition:
+            self.closed = True
+            self.condition.notify()
+        self.worker.join()
 
 @dataclass(frozen=True)
 class Config:
@@ -98,21 +240,26 @@ class ChatCompletions:
         u=urlsplit(self.config.base)
         transport=http.client.HTTPSConnection if u.scheme=="https" else http.client.HTTPConnection
         conn=transport(u.hostname,u.port,timeout=self.timeout)
-        with control.lock:
-            control.connection=conn
+        owns_deadline = control.deadline is None
+        if owns_deadline:
+            control.deadline = monotonic() + self.timeout
+        conn._create_connection = control.connect
+        response = None
+        phase = "connect"
+        watchdog = None
         attempt = None
         consumer_seconds = 0.0
         try:
             control.check()
             if monotonic() < getattr(self, "_auth_retry_after", 0):
                 raise ProviderFailure("provider_auth")
-            assembled = wire_messages(
+            assembled = control.prompt.messages if control.prompt is not None else wire_messages(
                 messages, control.memory, control.knowledge, references=control.skill_references
             )
             payload = dict(model=self.model, messages=assembled, stream=True)
             if self.name == "Gemini":
                 payload["stream_options"] = {"include_usage": True}
-            body = json.dumps(payload).encode()
+            body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
             attempt = Attempt(context_messages=len(assembled),
                               context_chars=sum(len(row["content"]) for row in assembled))
             attempt.category = control.category
@@ -120,10 +267,33 @@ class ChatCompletions:
             if control.on_attempt is not None:
                 control.on_attempt(attempt, len(control.attempts) - 1)
             attempt.clock = monotonic()
+            watchdog = PhaseDeadline(control)
+            conn.timeout = min(CONNECT_SECONDS, control.remaining())
+            watchdog.set(phase, CONNECT_SECONDS)
+            if isinstance(conn, http.client.HTTPConnection) and u.scheme == "https":
+                # Track the SSL socket before the handshake so cancellation can
+                # interrupt TLS setup as well as response reads.
+                http.client.HTTPConnection.connect(conn)
+                sock = conn._context.wrap_socket(conn.sock, server_hostname=u.hostname,
+                                                 do_handshake_on_connect=False)
+                conn.sock = sock
+                control.track(sock)
+                sock.do_handshake()
+            else:
+                conn.connect()
+                control.track(conn.sock)
+            control.check()
+
+            if conn.sock is not None:
+                conn.sock.settimeout(min(HEADER_SECONDS, control.remaining()))
+            phase = "headers"
+            watchdog.set(phase, HEADER_SECONDS)
             conn.request("POST",u.path.rstrip("/")+"/chat/completions",
                          body,
                          {"Authorization":"Bearer "+self.config.key,"Content-Type":"application/json","Accept":"text/event-stream"})
-            response=conn.getresponse()
+            response = conn.getresponse()
+            watchdog.set()
+            control.check()
             if hasattr(self,"observe_headers"):
                 self.observe_headers(response)
             if response.status in (401, 403):
@@ -134,9 +304,17 @@ class ChatCompletions:
                 raise ProviderFailure("invalid_stream")
             finished=False
             total=0
+            phase = "first_byte"
             while True:
                 control.check()
-                raw=response.readline(65537)
+                cap = FIRST_BYTE_SECONDS if phase == "first_byte" else IDLE_SECONDS
+                if control.socket is not None:
+                    control.socket.settimeout(min(cap, control.remaining()))
+                watchdog.set(phase, cap)
+                raw = response.readline(65537)
+                watchdog.set()
+                control.check()
+                phase = "stream_idle"
                 total+=len(raw)
                 if not raw or len(raw)>65536 or total>4000000:
                     raise ProviderFailure("incomplete_stream")
@@ -174,9 +352,20 @@ class ChatCompletions:
                         finally:
                             consumer_seconds += monotonic() - paused
         except TimeoutError:
+            control.failure_stage = phase
             raise ProviderFailure("provider_timeout") from None
         finally:
-            conn.close()
+            if watchdog is not None:
+                watchdog.close()
+                if control.reason == "provider_timeout" and not hasattr(control, "failure_stage"):
+                    control.failure_stage = phase
+            try:
+                if response is not None:
+                    response.close()
+            finally:
+                conn.close()
+                if owns_deadline:
+                    control.deadline = None
             if attempt is not None:
                 attempt.provider_ms = (monotonic() - attempt.clock - consumer_seconds) * 1000
                 attempt.finished = utc()
@@ -194,10 +383,15 @@ class GroqFree(ChatCompletions):
     def stream(self,messages,control):
         if not self.confirmed:
             raise ProviderFailure("confirm_free_plan")
-        with self.lock:
+        while not self.lock.acquire(timeout=.05):
+            control.check()
+        try:
+            control.check()
             if self.marker.exists():
                 raise ProviderFailure("groq_quota_stop")
-            yield from super().stream(messages,control)
+            yield from super().stream(messages, control)
+        finally:
+            self.lock.release()
 
     def observe_headers(self,response):
         for name in ("x-ratelimit-remaining-requests","x-ratelimit-remaining-tokens","retry-after"):

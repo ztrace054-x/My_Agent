@@ -1,5 +1,5 @@
 import {findings} from './mock.js';
-import {api,requestId,follow} from './live.js';
+import {api,requestId,follow,ApiError,endSession} from './live.js';
 import type {Conversation,Message,ProviderStatus} from './live.js';
 const $=(selector:string)=>document.querySelector(selector) as HTMLElement;
 const esc=(s:string)=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
@@ -8,6 +8,8 @@ Object.assign(paths,{rename:'M4 20l4-1L20 7l-3-3L5 16z M14 7l3 3',delete:'M3 6h1
 const icon=(n:string)=>'<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[n]+'"/></svg>';
 let current:Conversation={id:'',title:'',messages:[]};
 let recent:Conversation[]=[], provider:ProviderStatus={provider:'',model:'',state:'DISCONNECTED'};
+const PAGE_SIZE=100;
+let moreChats=false,moreMessages=false,chatOffset=0;
 let active='',pending:{cid:string,text:string,key:string}|null=null,loading=false;
 let section='Conversation',file='',draft='',busy=false,error='',partial='',selectedFinding='',enter=true,settingsTab='AI Providers';
 const assistant=()=>provider.state==='DEMO / MOCK'?'SORA · DEMO / MOCK':'SORA';
@@ -41,6 +43,12 @@ function chrome(){
  $('#chat-actions').innerHTML=section==='Conversation'&&current.id?'<button data-rename="'+current.id+'" aria-label="Rename current chat" title="Rename chat">'+icon('rename')+'</button><button data-delete="'+current.id+'" aria-label="Delete current chat" title="Delete chat">'+icon('delete')+'</button>':'';
  $('#nav').innerHTML=tabs.map(t=>'<button data-page="'+t+'" '+(section===t?'aria-current="page"':'')+'>'+icon(t)+t+'</button>').join('');
  $('#recent').innerHTML=recent.map(r=>'<div class="chat-row '+(current.id===r.id?'selected':'')+'"><button '+(busy||loading?'disabled ':'')+'data-id="'+r.id+'" '+(current.id===r.id?'aria-current="true"':'')+'><span class="chat-name">'+esc(r.title)+'</span><small>'+activity(r)+'</small></button><button class="row-action" data-rename="'+r.id+'" aria-label="Rename '+esc(r.title)+'" title="Rename chat">'+icon('rename')+'</button><button class="row-action" data-delete="'+r.id+'" aria-label="Delete '+esc(r.title)+'" title="Delete chat">'+icon('delete')+'</button></div>').join('')||'<div class="history-empty">A little room to think.<small>Your conversations will appear here.</small></div>';
+ if(moreChats){
+   const older=document.createElement('button');
+   older.textContent='More conversations';older.disabled=busy||loading;
+   older.onclick=()=>void loadOlder('chats');
+   $('#recent').append(older);
+ }
  document.querySelectorAll<HTMLButtonElement>('[data-rename],[data-delete]').forEach(b=>b.disabled=busy||loading);
  $('#context').textContent=provider.state;
 }
@@ -49,6 +57,12 @@ function welcome(){return '<div class="welcome"><div class="welcome-mark">S</div
 function bubble(m:Message){return '<article class="msg '+(m.role==='user'?'user':'assistant')+'"><div class="message-heading"><span class="message-avatar">'+(m.role==='user'?'SA':'S')+'</span><b>'+(m.role==='user'?'You':esc(assistant()))+'</b><time>'+new Date(m.time).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+'</time></div><div class="message-body">'+markdown(m.text)+(m.role==='assistant'&&m.state!=='completed'?'<div class="message-state">'+esc(m.state)+(m.error&&m.error!==m.state?' · '+esc(m.error):'')+'</div>':'')+'</div></article>';}
 function chat(){
  $('#main').innerHTML='<div class="chat" aria-busy="'+(loading||busy)+'"><div class="scroll" id="thread">'+(loading?'<div class="loading" role="status">Loading conversation…</div>':'')+(current.messages.length?current.messages.map(bubble).join(''):welcome())+(busy?'<article class="msg assistant" id="live"><div class="message-heading"><span class="message-avatar">S</span><b>'+esc(assistant())+'</b><span class="thinking">Thinking</span></div><div class="message-body" id="stream">'+(partial?markdown(partial):'Waiting for provider…')+'</div></article>':'')+'</div><div class="compose"><label class="sr" for="draft">Message</label><textarea id="draft" maxlength="4000" rows="2" placeholder="Message SORA…"></textarea><div id="fileName"></div><div class="tools"><button id="attach" aria-label="Select an attachment">'+icon('attach')+'</button><input type="file" id="file" hidden><span>'+esc(provider.model||provider.provider||'Local assistant')+'</span>'+(active?'<button id="cancel">Cancel</button>':'')+'<button id="send"  aria-label="Send message">'+icon('send')+'</button></div></div><div class="hint '+(error?'has-error':'')+'" role="status">'+(esc(error)||(busy?'Waiting for response…':'Saved locally · Enter to send · Shift + Enter for a new line'))+'</div></div>';
+ if(moreMessages&&current.messages.length){
+   const older=document.createElement('button');
+   older.textContent='Older messages';older.disabled=busy||loading;
+   older.onclick=()=>void loadOlder('messages');
+   $('#thread').prepend(older);
+ }
  const input=$('#draft') as HTMLTextAreaElement;input.value=draft;input.disabled=busy||loading;
  const send=$('#send') as HTMLButtonElement;send.disabled=busy||loading||!draft.trim();
  input.oninput=()=>{draft=input.value;send.disabled=!draft.trim()||busy;};
@@ -74,8 +88,25 @@ function explain(e:unknown){
 }
 async function refresh(cid:string){
  const [rows,status,chat]=await Promise.all([api('conversations'),api('provider'),cid?api('conversations/'+cid):null]);
- recent=rows;provider=status;
- if(chat)current=chat;
+ recent=rows;chatOffset=rows.length;moreChats=rows.length===PAGE_SIZE;provider=status;
+ if(chat){current=chat;moreMessages=chat.messages.length===PAGE_SIZE;}
+}
+async function loadOlder(kind:'chats'|'messages'){
+ if(busy||loading)return;
+ loading=true;render();
+ try{
+   if(kind==='chats'){
+     const rows:Conversation[]=await api('conversations?offset='+chatOffset);
+     chatOffset+=rows.length;
+     const known=new Set(recent.map(row=>row.id));
+     recent.push(...rows.filter(row=>!known.has(row.id)));
+     moreChats=rows.length===PAGE_SIZE;
+   }else{
+     const chat:Conversation=await api('conversations/'+current.id+'?before='+current.messages[0].seq);
+     current.messages.unshift(...chat.messages);
+     moreMessages=chat.messages.length===PAGE_SIZE;
+   }
+ }catch(e){error=explain(e);}finally{loading=false;render();}
 }
 async function watch(mid:string){
  active=mid;busy=true;partial='';render();
@@ -163,4 +194,51 @@ function manageChat(cid:string, deleting:boolean){
  dialog.showModal();if(deleting)cancel.focus();else{input.focus();input.select();}
 }
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){document.body.classList.remove('open');$('#menu').setAttribute('aria-expanded','false');}});
-void openChat('');
+async function launch(){
+ const dialog=$('#owner-login') as HTMLDialogElement;
+ const form=$('#owner-form') as HTMLFormElement;
+ const password=$('#owner-password') as HTMLInputElement;
+ const submit=$('#owner-submit') as HTMLButtonElement;
+ const status=$('#owner-error');
+ const logout=$('#logout') as HTMLButtonElement;
+ dialog.addEventListener('cancel',event=>event.preventDefault());
+ logout.onclick=async()=>{
+   logout.disabled=true;
+   $('#logout-error').textContent='';
+   try{await api('auth/logout',{});endSession();}
+   catch(error){
+     if(error instanceof ApiError && error.status===401){endSession();return;}
+     logout.disabled=false;
+     $('#logout-error').textContent=error instanceof TypeError
+       ? 'Network error. Sign-out could not be confirmed.'
+       : 'Sign-out could not be confirmed.';
+   }
+ };
+ const openWorkspace=()=>{dialog.close();$('.shell').hidden=false;logout.hidden=false;void openChat('');};
+ form.onsubmit=async event=>{
+   event.preventDefault();
+   if(submit.disabled)return;
+   submit.disabled=true;
+   status.textContent='';
+   try{
+     const value=password.value;
+     password.value='';
+     await api('auth/login',{password:value});
+     openWorkspace();
+   }catch(error){
+     const code=(error as Error).message;
+     status.textContent=code==='owner_not_initialized'?'Initialize the owner from the local SORA command line.':
+       code==='login_rate_limited'?'Too many attempts. Try again in a minute.':
+       code==='invalid_credentials'?'Incorrect password.':'Sign-in failed. Try again.';
+     password.focus();
+   }finally{submit.disabled=false;}
+ };
+ if(location.hash==='#signed-out'){
+   history.replaceState(null,'','/');
+   dialog.showModal();
+   return;
+ }
+ try{await api('auth/session');openWorkspace();}
+ catch{dialog.showModal();}
+}
+void launch();

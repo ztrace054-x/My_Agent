@@ -8,6 +8,8 @@ import unicodedata
 import uuid
 from datetime import datetime, timezone
 
+from .retrieval import CANDIDATES, configured, semantic_scores
+
 CATEGORIES = {"personal", "project", "decision", "task"}
 IDENT = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
 SECRET = re.compile(r"password|passwd|passphrase|api[ _-]?key|access[ _-]?token|secret|private key|bearer\s|authorization:|://[^\s/]+:[^\s/]+@|AIza[\w-]{20}|\b(?:sk-|gh[pousr]_|github_pat_|AKIA|xox[baprs]-)|[A-Za-z0-9_+/=-]{32,}", re.I)
@@ -44,9 +46,14 @@ def validate_text(value):
 
 
 class Memory:
-    def __init__(self, tx, owner="saad"):
+    def __init__(self, tx, owner="saad", *, embedder=..., minimum=None):
         self.tx = tx
         self.owner = owner
+        default, threshold, _ = configured()
+        self.embedder = default if embedder is ... else embedder
+        self.minimum = threshold if minimum is None else minimum
+        if not 0 < self.minimum <= 1:
+            raise ValueError("Invalid relevance threshold")
 
     def list(self):
         with self.tx(False) as db:
@@ -116,26 +123,48 @@ class Memory:
         terms=sorted(words(query))[:64]
         if not terms or not 1<=limit<=30:
             return []
-        marks=",".join("?" for _ in terms)
-        sql=f"""SELECT m.*,count(*) AS relevance FROM memory_terms t JOIN owner_memories m ON m.id=t.memory
-           WHERE t.term IN ({marks}) AND owner=? AND project=? AND (expires IS NULL OR expires>?)"""
-        args=[*terms,self.owner,project,stamp()]
+        marks = ",".join("?" for _ in terms)
+        scope = "owner=? AND project=? AND (expires IS NULL OR expires>?)"
+        args = [self.owner, project, stamp()]
         if shared:
-            sql+=" AND share=1"
+            scope += " AND share=1"
         if category:
-            sql+=" AND category=?";args.append(category)
-        sql+=" GROUP BY m.id ORDER BY relevance DESC, updated DESC, m.id LIMIT ?"
+            scope += " AND category=?"
+            args.append(category)
         with self.tx(False) as db:
-            return [dict(r) for r in db.execute(sql,(*args,limit))]
+            literal = [dict(row) for row in db.execute(
+                f"""SELECT m.*,count(*) AS relevance FROM memory_terms t JOIN owner_memories m ON m.id=t.memory
+                    WHERE t.term IN ({marks}) AND {scope}
+                    GROUP BY m.id ORDER BY relevance DESC, updated DESC, m.id LIMIT ?""",
+                (*terms, *args, limit))]
+            if self.embedder is None or len(literal) == limit:
+                return literal
+            candidates = [dict(row) for row in db.execute(
+                "SELECT * FROM owner_memories WHERE " + scope + " ORDER BY updated DESC,id LIMIT ?",
+                (*args, CANDIDATES))]
+        seen = {row["id"] for row in literal}
+        remaining = [row for row in candidates if row["id"] not in seen]
+        scores = semantic_scores(self.embedder, query, remaining,
+                                 lambda row: row["content"], self.minimum)
+        matched = [row | {"relevance": 0, "similarity": round(scores[row["id"]], 3)}
+                   for row in remaining if row["id"] in scores]
+        matched.sort(key=lambda row: row["similarity"], reverse=True)
+        return (literal + matched)[:limit]
 
     def context(self,query,history,limit,budget):
         start=time.monotonic()
-        scopes=re.findall(r"(?<!\w)@project:([a-z0-9_-]+)",query.casefold())
+        scope_pattern = r"(?<!\w)@project:([a-z0-9_-]+)"
+        scopes=re.findall(scope_pattern,query.casefold())
         if len(set(scopes))>1:
             return ""
         project=scopes[0] if scopes else ("my_agent" if re.search(r"\bmy_agent\b",query,re.I) else "")
-        rows=self.search(query,project,limit,shared=True)
-        seen={r["text"].casefold() for r in history}
+        query = re.sub(scope_pattern, " ", query, flags=re.I)
+        if not scopes and project:
+            query = re.sub(r"\bmy_agent\b", " ", query, flags=re.I)
+        if not 1 <= limit <= 30:
+            return ""
+        rows=self.search(query,project,min(30,2*limit),shared=True)
+        seen={" ".join(r["text"].casefold().split()) for r in history}
         entries=[]
         for row in rows:
             if row["normalized"] in seen:
@@ -144,5 +173,7 @@ class Memory:
             candidate=json.dumps(entries+[entry],ensure_ascii=False)
             if len(candidate)<=budget:
                 entries.append(entry)
+                if len(entries) == limit:
+                    break
         logging.getLogger(__name__).info("Memory lookup rows=%d elapsed_ms=%.3f",len(entries),(time.monotonic()-start)*1000)
         return json.dumps(entries,ensure_ascii=False) if entries else ""

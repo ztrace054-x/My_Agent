@@ -1,0 +1,185 @@
+import http.client
+import json
+import os
+import socket
+import sqlite3
+import threading
+import uuid
+from urllib.parse import urlsplit
+
+import pytest
+
+from app.conversation.auth import OwnerAuth, auth_path, initialize
+from app.conversation.server import make_server
+
+PASSWORD = "synthetic owner password only"
+
+
+class GeminiFixture:
+    name = "Gemini"
+    model = "fixture"
+    configured = True
+    demo = False
+    timeout = 2
+    calls = 0
+
+    def stream(self, messages, control):
+        self.calls += 1
+        yield "synthetic response"
+
+
+class UnixConnection(http.client.HTTPConnection):
+    def __init__(self, path):
+        super().__init__("localhost", timeout=5)
+        self.path = path
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self.path)
+
+
+@pytest.fixture
+def service(tmp_path):
+    servers = []
+
+    def start(origin=None, initialized=True):
+        path = tmp_path / "chat.sqlite3"
+        if initialized:
+            initialize(auth_path(path), PASSWORD)
+        provider = GeminiFixture()
+        server = make_server(path, provider, 0, https_origin=origin)
+        worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .02})
+        worker.start()
+        servers.append((server, worker))
+        origin = origin or f"http://127.0.0.1:{server.server_port}"
+
+        def request(method, route, body=None, cookie=None, headers=None):
+            connection = (UnixConnection(server.server_address) if server.secure
+                          else http.client.HTTPConnection(*server.server_address, timeout=5))
+            fields = {"Host": urlsplit(origin).netloc, "Origin": origin,
+                      "Content-Type": "application/json", "X-MY-Agent": "1"}
+            if cookie:
+                fields["Cookie"] = cookie.split(";", 1)[0]
+            fields.update(headers or {})
+            try:
+                connection.request(method, "/api/v1/" + route,
+                                   None if body is None else json.dumps(body), fields)
+                response = connection.getresponse()
+                data = response.read()
+                return response.status, response.getheader("Set-Cookie"), data
+            finally:
+                connection.close()
+
+        return server, provider, request
+    yield start
+    for server, worker in reversed(servers):
+        server.shutdown()
+        worker.join()
+        server.server_close()
+        server.db_lock.close()
+
+
+def test_central_gate_and_provider(service):
+    server, provider, req = service()
+    assert req("GET", "health")[0] == 200
+    cid = server.engine.store.create()["id"]
+    turn = {"text": "Evidence report", "request_id": str(uuid.uuid4()), "approved_context": True}
+    message = "conversations/" + cid + "/messages"
+    for route in ("provider", "conversations", "conversations/" + cid,
+                  "messages/" + str(uuid.uuid4()) + "/events", "memory", "knowledge", "evidence"):
+        assert req("GET", route)[0] == 401
+    assert req("POST", message, turn)[0] == 401
+    assert req("POST", message, turn, "sora_session=" + "x" * 43)[0] == 401
+    assert req("POST", "auth/login", {"password": "wrong"})[0] == 401
+    assert provider.calls == 0
+    assert server.engine.store.chat(cid)["messages"] == []
+    status, cookie, data = req("POST", "auth/login", {"password": PASSWORD})
+    assert status == 200 and json.loads(data) == {"authenticated": True}
+    with server.auth.connect() as db:
+        assert db.execute("SELECT length(salt), length(verifier) FROM owner").fetchone() == (32, 64)
+        assert db.execute("SELECT length(digest) FROM sessions").fetchone() == (32,)
+    assert PASSWORD.encode() not in server.auth.path.read_bytes()
+    assert cookie.split(";", 1)[0].split("=", 1)[1].encode() not in server.auth.path.read_bytes()
+    assert "HttpOnly" in cookie and "SameSite=Strict" in cookie and "; Secure" not in cookie
+    for route in ("memory", "knowledge", "evidence"):
+        assert req("GET", route, cookie=cookie)[0] == 404  # No dedicated HTTP surface.
+    assert req("GET", "conversations", cookie=cookie)[0] == 200
+    assert req("GET", "provider", cookie=cookie)[0] == 200
+    status, _, data = req("POST", message, turn, cookie)
+    assert status == 202
+    mid = json.loads(data)["id"]
+    assert b"synthetic response" in req("GET", f"messages/{mid}/events", cookie=cookie)[2]
+    assert req("POST", message, turn, cookie)[0] == 202
+    assert provider.calls == 1
+
+
+def test_rotation_logout_revocation_and_expiry(service):
+    server, _, req = service()
+    login = lambda: req("POST", "auth/login", {"password": PASSWORD})[1]
+    first, second = login(), login()
+    assert first != second
+    assert req("GET", "auth/session", cookie=first)[0] == 401
+    assert req("GET", "auth/session", cookie=second)[0] == 200
+    status, clear, _ = req("POST", "auth/logout", {}, second)
+    assert status == 200 and "Max-Age=0" in clear
+    assert req("GET", "auth/session", cookie=second)[0] == 401
+    third = login()
+    OwnerAuth(server.auth.path).revoke()
+    assert req("GET", "auth/session", cookie=third)[0] == 401
+    fourth = login()
+    with server.auth.connect() as db:
+        db.execute("UPDATE sessions SET expires=0")
+    assert req("GET", "auth/session", cookie=fourth)[0] == 401
+
+
+def test_bootstrap_and_rate_limit(service):
+    server, provider, req = service(initialized=False)
+    assert req("POST", "auth/login", {"password": PASSWORD})[0] == 503
+    assert req("GET", "conversations")[0] == 401
+    initialize(server.auth.path, PASSWORD)
+    assert os.stat(server.auth.path).st_mode & 0o777 == 0o600
+    with pytest.raises(FileExistsError):
+        initialize(server.auth.path, PASSWORD)
+    assert req("POST", "auth/login", {})[0] == 401
+    for _ in range(5):
+        assert req("POST", "auth/login", {"password": "wrong"})[0] == 401
+    assert req("POST", "auth/login", {"password": PASSWORD})[0] == 429
+    assert provider.calls == 0
+    with server.auth.connect() as db:
+        db.execute("UPDATE failures SET at=0")
+    assert req("POST", "auth/login", {"password": PASSWORD})[0] == 200
+
+
+def test_host_csrf_and_forwarded_headers(service):
+    _, _, req = service()
+    login = {"password": PASSWORD}
+    assert req("POST", "auth/login", login, headers={"Origin": "https://wrong.invalid"})[0] == 403
+    assert req("POST", "auth/login", login, headers={"X-MY-Agent": ""})[0] == 403
+    assert req("GET", "health", headers={"Host": "wrong.invalid", "X-Forwarded-Host": "localhost"})[0] == 403
+    _, cookie, _ = req("POST", "auth/login", login, headers={"X-Forwarded-Proto": "https"})
+    assert "; Secure" not in cookie
+    assert req("POST", "conversations", {}, cookie, {"Origin": "https://wrong.invalid"})[0] == 403
+
+
+def test_https_socket_and_cookie(service):
+    server, _, req = service("https://sora.test")
+    assert server.socket.family == socket.AF_UNIX
+    assert os.stat(server.server_address).st_mode & 0o777 == 0o600
+    assert req("GET", "health", headers={"Host": "elsewhere.test", "X-Forwarded-Host": "sora.test"})[0] == 403
+    status, cookie, _ = req("POST", "auth/login", {"password": PASSWORD},
+                            headers={"X-Forwarded-Proto": "http", "X-Forwarded-For": "192.0.2.1"})
+    assert status == 200
+    assert cookie.startswith("__Host-sora_session=") and "; Secure" in cookie
+    assert "Domain=" not in cookie and "Path=/" in cookie
+    assert req("GET", "auth/session", cookie=cookie)[0] == 200
+
+
+def test_invalid_origin_and_corrupt_auth_database(tmp_path):
+    path = tmp_path / "chat.sqlite3"
+    with pytest.raises(ValueError):
+        make_server(path, GeminiFixture(), 0, https_origin="http://wrong.test")
+    initialize(auth_path(path), PASSWORD)
+    auth_path(path).write_text("invalid sqlite fixture")
+    with pytest.raises(sqlite3.DatabaseError):
+        make_server(path, GeminiFixture(), 0)

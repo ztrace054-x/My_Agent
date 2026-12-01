@@ -1,9 +1,36 @@
 """Validate extractive answers before publishing them to the chat stream."""
 import json
 import re
+import unicodedata
+from decimal import Decimal
 
 INSUFFICIENT = "The approved knowledge base has insufficient verified evidence to answer this question."
 FORMATTING = str.maketrans({ord(c): None for c in "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"})
+
+
+NUMERIC_FACT = re.compile(
+    r"([A-Za-z][A-Za-z0-9 _-]{0,80} (?:is|are|equals)) (\d+(?:\.\d+)?) ([A-Za-z%]+)\.?$",
+    re.I,
+)
+
+
+def contains_excerpt(body, quote):
+    if not quote:
+        return False
+
+    def word_character(char):
+        return char.isalnum() or char == "_" or unicodedata.category(char).startswith("M")
+
+    start_word = word_character(quote[0])
+    end_word = word_character(quote[-1])
+    start = body.find(quote)
+    while start != -1:
+        end = start + len(quote)
+        if ((not start_word or start == 0 or not word_character(body[start - 1]))
+                and (not end_word or end == len(body) or not word_character(body[end]))):
+            return True
+        start = body.find(quote, start + 1)
+    return False
 
 
 def evidence_answer(raw, knowledge):
@@ -18,12 +45,18 @@ def evidence_answer(raw, knowledge):
         sources = {row["citation"]: row for row in json.loads(knowledge)}
         lines = []
         documents = set()
+        numeric = {}
         for item in passages:
             source = sources[item["citation"]]
             quote = item["quote"].strip()
-            if not quote or quote not in source["body"]:
+            if not contains_excerpt(source["body"], quote):
                 return INSUFFICIENT
             documents.add(source["document"])
+            fact = NUMERIC_FACT.fullmatch(quote)
+            if fact:
+                subject, value, unit = fact.groups()
+                numeric.setdefault((subject.casefold(), unit.casefold()), []).append(
+                    (source["document"], Decimal(value)))
             name = source["name"]
             section = f" · {source['heading']}" if source["heading"] else ""
             version = f" · {source['version']}" if source["version"] else ""
@@ -36,11 +69,15 @@ def evidence_answer(raw, knowledge):
             line = f"> {safe_quote}\n\n[{item['citation']}] {provenance}"
             if line not in lines:
                 lines.append(line)
+        numeric_conflict = any(left != right and a != b for facts in numeric.values()
+                               for left, a in facts for right, b in facts)
         if status == "conflict" and len(documents) < 2:
             return INSUFFICIENT
         header = {"supported": "Relevant excerpts from the approved knowledge base.",
                   "partial": "The sources address part of the question. The remaining details lack verified evidence.",
                   "conflict": "The sources report differing information. Verify which source applies before relying on either. Both excerpts are shown below."}[status]
+        if numeric_conflict and status != "conflict":
+            header += " The sources report differing information for a matching numerical statement. Verify which source applies."
         return "\n\n".join([header, *lines])
     except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
         return INSUFFICIENT

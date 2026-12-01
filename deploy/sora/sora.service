@@ -1,0 +1,55 @@
+[Unit]
+Description=SORA private application origin
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=4
+
+[Service]
+Type=exec
+User=sora
+Group=sora
+WorkingDirectory=/opt/sora/current
+EnvironmentFile=/etc/sora/sora.env
+Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ExecStartPre=/opt/sora/current/.venv/bin/python -m deploy.sora.preflight
+ExecStart=/opt/sora/current/.venv/bin/python -m app.conversation.server
+ExecStartPost=/opt/sora/current/.venv/bin/python -m deploy.sora.ops startup
+StateDirectory=sora sora/data
+StateDirectoryMode=0700
+RuntimeDirectory=sora sora/origin
+RuntimeDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=5s
+RestartSteps=3
+RestartMaxDelaySec=30s
+CPUAccounting=yes
+MemoryAccounting=yes
+TimeoutStartSec=30s
+TimeoutStopSec=12s
+KillSignal=SIGTERM
+StandardOutput=journal
+StandardError=journal
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+InaccessiblePaths=-/etc/sora-proxy -/var/backups/sora
+
+[Install]
+WantedBy=multi-user.target

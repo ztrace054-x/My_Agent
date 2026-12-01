@@ -1,6 +1,6 @@
 # MY_AGENT conversation dashboard
 
-From the release root, run `python3 -m app.conversation.server` or `python3 web/serve.py`. Open http://127.0.0.1:8000. Press Ctrl+C to stop. The shipped assets require no Node installation. The browser calls the local versioned API. The server owns persistence, provider credentials, context selection and inference.
+From the release root, run `python3 -m app.conversation.server` or `python3 web/serve.py`. Open http://127.0.0.1:8001. Press Ctrl+C to stop. The shipped assets require no Node installation. The browser calls the local versioned API. The server owns persistence, provider credentials, context selection and inference.
 
 Configure the provider before sending your first message. See [the Linux setup, API and acceptance guide](../docs/PHASE10B.md). A blank configuration allows the dashboard to open and browse history. Every real submission sends recent completed history to the configured inference endpoint. The two sidebar findings are synthetic examples. File selection only displays a local filename.
 
