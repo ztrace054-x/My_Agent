@@ -12,8 +12,8 @@ Start from the project root: python3 -m app.conversation.server
 Dashboard: http://127.0.0.1:8001
 For an authorized synthetic inference check: python3 scripts/check_live_conversation.py --live
 
-Groq remains the default for existing installations; select MY_AGENT_PROVIDER=GroqCloud
-to return to it. Existing GROQ_API_KEY, free-plan confirmation and quota-stop
+Gemini is the default when `MY_AGENT_PROVIDER` is unset. To use Groq, set `MY_AGENT_PROVIDER=GroqCloud`.
+Existing GROQ_API_KEY, free-plan confirmation and quota-stop
 safeguards remain intact. There is no automatic provider fallback or retry.
 Both providers require approval to send each message and bounded recent history.
 SQLite path and schema are unchanged; provider errors remain sanitized.
