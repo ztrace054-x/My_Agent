@@ -7,7 +7,7 @@ LOGGER = logging.getLogger("sora.operations")
 
 
 def event(name, component, *, level=logging.INFO, request_id=None, turn_id=None,
-          reason=None, duration_ms=None, status=None, stage=None):
+          reason=None, duration_ms=None, status=None, stage=None, from_profile=None, to_profile=None):
     fields = {
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
         "level": logging.getLevelName(level),
@@ -19,6 +19,8 @@ def event(name, component, *, level=logging.INFO, request_id=None, turn_id=None,
         "duration_ms": duration_ms,
         "status": status,
         "stage": stage,
+        "from": from_profile,
+        "to": to_profile,
     }
     LOGGER.log(level, json.dumps({key: value for key, value in fields.items()
                                 if value is not None}, separators=(",", ":")))

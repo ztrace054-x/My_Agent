@@ -41,8 +41,8 @@ class Engine:
 
     def submit(self, cid, request, text, started=None, correlation=None):
         started = monotonic() if started is None else started
-        p = self.router.provider
         with self.lock:
+            p = self.router.provider
             if mid := self.store.lookup(cid, request, text):
                 return mid
             if self.draining:
@@ -67,7 +67,7 @@ class Engine:
 
                 control.on_attempt = observe_attempt
                 worker = threading.Thread(target=self.run,
-                    args=(cid, request, mid, control, started, correlation), daemon=True)
+                    args=(cid, request, mid, p, control, started, correlation), daemon=True)
                 self.active[mid] = (control, worker)
                 try:
                     worker.start()
@@ -150,8 +150,7 @@ class Engine:
         with self.lock:
             return not self.active
 
-    def run(self, cid, request, mid, control, started, correlation=None):
-        p = self.router.provider
+    def run(self, cid, request, mid, p, control, started, correlation=None):
         if control.deadline is None:
             control.deadline = monotonic() + p.timeout
         timer = threading.Timer(control.remaining(), control.stop, args=("provider_timeout",))
@@ -240,7 +239,7 @@ class Engine:
             timer.join()
             try:
                 if provider_outcome is not None:
-                    self.router.record(provider_outcome)
+                    self.router.record(p, provider_outcome)
                 if self.persist(mid, state, code, correlation, terminal_text if state == "completed" else ""):
                     event("turn_finished", "engine", turn_id=mid, request_id=correlation,
                           reason=code or state, duration_ms=round(elapsed_ms, 1),

@@ -8,6 +8,7 @@ Object.assign(paths,{rename:'M4 20l4-1L20 7l-3-3L5 16z M14 7l3 3',delete:'M3 6h1
 const icon=(n       )=>'<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[n]+'"/></svg>';
 let current             ={id:'',title:'',messages:[]};
 let recent               =[], provider               ={provider:'',model:'',state:'DISCONNECTED'};
+let switching=false,providerRevision=0;
 const PAGE_SIZE=100;
 let moreChats=false,moreMessages=false,chatOffset=0;
 let active='',pending                                         =null,loading=false;
@@ -36,10 +37,26 @@ function activity(r             ){
  const date=new Date(r.updated||r.created||'');
  return Number.isNaN(date.getTime())?'Saved locally':date.toLocaleDateString([],{month:'short',day:'numeric'});
 }
+const profileLabel=(profile                                        )=>[profile.provider||'Connecting',profile.model].filter(Boolean).join(' · ');
 function chrome(){
  $('#crumb').textContent=section==='Conversation'?(current.title||'New chat'):section;
  $('#connection').textContent=(provider.state==='CONNECTED'?'● ': '○ ')+(provider.provider||'Connecting');
  $('#connection').title=provider.state+' · '+provider.model;
+ const picker=$('#provider-select')                     ;
+ const options=provider.available??[];
+ picker.hidden=section!=='Conversation';
+ $('#connection').hidden=!picker.hidden;
+ if(!picker.hidden){
+   picker.replaceChildren(...options.map(option=>new Option(profileLabel(option),option.provider)));
+   if(!options.some(option=>option.provider===provider.provider)){
+     const current=new Option(profileLabel(provider),'',true,true);
+     current.disabled=true;
+     current.hidden=true;
+     picker.prepend(current);
+   }else picker.value=provider.provider;
+   picker.disabled=busy||loading||switching||!options.some(option=>option.provider!==provider.provider);
+   picker.title=profileLabel(provider)+' · '+provider.state;
+ }
  $('#chat-actions').innerHTML=section==='Conversation'&&current.id?'<button data-rename="'+current.id+'" aria-label="Rename current chat" title="Rename chat">'+icon('rename')+'</button><button data-delete="'+current.id+'" aria-label="Delete current chat" title="Delete chat">'+icon('delete')+'</button>':'';
  $('#nav').innerHTML=tabs.map(t=>'<button data-page="'+t+'" '+(section===t?'aria-current="page"':'')+'>'+icon(t)+t+'</button>').join('');
  $('#recent').innerHTML=recent.map(r=>'<div class="chat-row '+(current.id===r.id?'selected':'')+'"><button '+(busy||loading?'disabled ':'')+'data-id="'+r.id+'" '+(current.id===r.id?'aria-current="true"':'')+'><span class="chat-name">'+esc(r.title)+'</span><small>'+activity(r)+'</small></button><button class="row-action" data-rename="'+r.id+'" aria-label="Rename '+esc(r.title)+'" title="Rename chat">'+icon('rename')+'</button><button class="row-action" data-delete="'+r.id+'" aria-label="Delete '+esc(r.title)+'" title="Delete chat">'+icon('delete')+'</button></div>').join('')||'<div class="history-empty">A little room to think.<small>Your conversations will appear here.</small></div>';
@@ -64,8 +81,8 @@ function chat(){
    $('#thread').prepend(older);
  }
  const input=$('#draft')                       ;input.value=draft;input.disabled=busy||loading;
- const send=$('#send')                     ;send.disabled=busy||loading||!draft.trim();
- input.oninput=()=>{draft=input.value;send.disabled=!draft.trim()||busy;};
+ const send=$('#send')                     ;send.disabled=busy||loading||switching||!draft.trim();
+ input.oninput=()=>{draft=input.value;send.disabled=!draft.trim()||busy||switching;};
  input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&enter){e.preventDefault();void submit();}};
  send.onclick=()=>void submit();
  if($('#cancel'))$('#cancel').onclick=async()=>{try{await api('messages/'+active+'/cancel',{});}catch{error='Cancellation could not be confirmed.';render();}};
@@ -84,13 +101,35 @@ function explain(e        ){
  if(code==='provider_auth')return 'Provider rejected its credentials. Check server configuration.';
  if(code==='provider_timeout')return 'Provider timed out. Your conversation was saved.';
  if(code==='turn_in_progress')return 'Another turn is active. Reopen this conversation to follow it.';
+ if(code==='provider_changed')return 'The active provider changed. Review the current model and send again.';
  return 'Request interrupted. Check the service and reopen the conversation. ('+code+')';
 }
 async function refresh(cid       ){
+ const revision=providerRevision;
  const [rows,status,chat]=await Promise.all([api('conversations'),api('provider'),cid?api('conversations/'+cid):null]);
- recent=rows;chatOffset=rows.length;moreChats=rows.length===PAGE_SIZE;provider=status;
+ recent=rows;chatOffset=rows.length;moreChats=rows.length===PAGE_SIZE;
+ if(revision===providerRevision)provider=status;
  if(chat){current=chat;moreMessages=chat.messages.length===PAGE_SIZE;}
 }
+async function switchProvider(picker                  ){
+ const selected=picker.value;
+ if(!selected||selected===provider.provider||busy||loading||switching)return;
+ switching=true;picker.disabled=true;
+ const send=$('#send')                     ;
+ if(send)send.disabled=true;
+ try{
+   provider=await api('provider',{provider:selected});
+   providerRevision++;
+   error='';
+ }catch{
+   error='Could not confirm the provider switch.';
+   try{provider=await api('provider');providerRevision++;}catch{}
+ }finally{
+   switching=false;render();
+   if(!picker.hidden&&!picker.disabled&&document.activeElement===document.body)picker.focus();
+ }
+}
+($('#provider-select')                     ).onchange=event=>void switchProvider(event.currentTarget                     );
 async function loadOlder(kind                   ){
  if(busy||loading)return;
  loading=true;render();
@@ -127,14 +166,16 @@ async function openChat(cid       ,newChat=false){
  }catch(e){current=previous;error=explain(e);}finally{loading=false;render();}
 }
 async function submit(){
- if(busy||loading||!draft.trim())return;
- const cloud=["GroqCloud","Gemini"].includes(provider.provider);
- if(cloud&&!window.confirm("Approve sending this message and recent conversation history to "+provider.provider+"? Continue only for data authorized for this provider."))return;
+ if(busy||loading||switching||!draft.trim())return;
+ const selected=provider.provider;
+ const cloud=["GroqCloud","Gemini"].includes(selected);
+ if(cloud&&!window.confirm("Approve sending this message and recent conversation history to "+selected+"? Continue only for data authorized for this provider."))return;
  busy=true;error='';render();
  try{
    if(!current.id)current={...await api('conversations',{}),messages:[]};
    if(!pending||pending.cid!==current.id||pending.text!==draft)pending={cid:current.id,text:draft,key:requestId()};
-   const result=await api('conversations/'+current.id+'/messages',{text:draft,request_id:pending.key,...(cloud?{approved_context:true}:{})});
+   const result=await api('conversations/'+current.id+'/messages',{text:draft,request_id:pending.key,
+     ...(selected?{approved_provider:selected}:{}),...(cloud?{approved_context:true}:{})});
    draft='';file='';pending=null;
    await refresh(current.id);current.messages=current.messages.filter(m=>m.id!==result.id);
    await watch(result.id);
