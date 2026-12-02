@@ -1,0 +1,90 @@
+# SORA handoff
+
+SORA (MY_AGENT) is a personal AI agent for a single owner.
+Its browser workspace streams model replies and stores conversations, owner memory, and knowledge in local SQLite.
+It supports document-grounded answers and locally approved text-artifact tools alongside the original offline review workflows.
+
+## Repository map
+
+- `.github/` — backend CI and release validation.
+- `app/` — Python conversation service, providers, and offline review workflows.
+- `config/` — SORA instructions, skill definitions, and example review inputs.
+- `deploy/` — private VPS deployment, provisioning, and operations.
+- `docs/` — architecture, phase reports, and runbooks.
+- `scripts/` — build, verification, and provider diagnostics.
+- `tests/` — Python regression and acceptance tests.
+- `verification/` — offline release acceptance tooling and evidence.
+- `web/` — browser app source, shipped assets, and frontend QA.
+
+## Run locally
+
+Use Python 3.12 on Linux x86-64 for the locked test environment. In a fresh worktree, set it up from the repo root. Reuse an existing working virtual environment when available.
+
+```sh
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install --require-hashes --only-binary=:all: -r requirements-linux-cp312.lock
+```
+
+For a fresh local instance, choose an unused database path in an owner-private directory and set `MY_AGENT_DB` to it. Initialize the owner once with `python -m app.conversation.auth init` in the same environment. See [owner authentication](SORA_OWNER_AUTH.md) and the [SQLite data model](DATA_MODEL.md).
+
+- Backend and bundled web UI — run `python3 -m app.conversation.server` from the repo root and open <http://127.0.0.1:8001>.
+- Web launcher — `python3 web/serve.py` starts the same server. Use one launcher per instance. The bundled UI needs no Node installation.
+- Quick frontend build after editing UI source — `(cd web && npm run build)` with Node 24.22.3. It regenerates `web/dist/`.
+
+## Tests
+
+From the repo root, run the affected tests in the locked environment. For a conversation engine change:
+
+```sh
+python -m pytest -q tests/test_conversation_engine.py
+```
+
+For a focused frontend check, use `(cd web && npm test)`. For the full backend regression, CI uses `python -m pytest -q -ra tests`. Leave the full suite to CI for routine PRs.
+
+## Provider setup
+
+Gemini is the server default when `MY_AGENT_PROVIDER` is unset. Set `MY_AGENT_PROVIDER=Gemini` to select it explicitly. The owner supplies `GEMINI_API_KEY` privately to the backend process. `MY_AGENT_MODEL` defaults to `gemini-2.5-flash` for Gemini. Restart after changing server configuration. See [Gemini setup](GEMINI.md).
+
+Provider/model switching from the chat UI is intended for the authenticated owner. [PR #18](https://github.com/ztrace054-x/My_Agent/pull/18) is still open. On main, use the server configuration above.
+
+## SORA phases
+
+These entries use SORA's phase numbering. The root README also records the older offline MY_AGENT milestones.
+
+1. UI redesign and persistent chat management ([notes](PHASE1_UI.md)).
+2. Usage telemetry for provider attempts, streaming, and latency ([notes](PHASE2_USAGE.md)).
+3. Context budgeting, task classification, and authentication cooldown ([notes](PHASE3_CONTEXT.md)).
+4. Owner-controlled persistent memory and scoped retrieval ([notes](PHASE4_MEMORY.md)).
+5. Owner-approved local knowledge base and document-grounded retrieval ([notes](PHASE5_KNOWLEDGE.md)).
+6. Evidence verification, excerpt validation, and retrieval readiness ([notes](PHASE6_EVIDENCE.md)).
+7. Advisory skill selection, scope guidance, and redacted evidence reports (`9c9826e`, `1c08196`).
+8. Phase 8 label unverified in the available SORA milestone docs and main history.
+9. Locked backend regression CI before the Phase 10 auth rollout (`72bf7a0`; phase number inferred from sequence).
+10. Single-owner authentication and session cleanup ([notes](SORA_OWNER_AUTH.md)).
+11. Verified quiesced SQLite backup and restore ([runbook](SORA_BACKUP_RESTORE.md)).
+12. Conversation-service operational reliability ([runbook](SORA_OPERATIONS.md)).
+13. Request and CI security hardening ([notes](SORA_SECURITY_HARDENING.md)).
+14. Private VPS deployment readiness ([runbook](SORA_VPS_DEPLOYMENT.md)).
+15. Continuous operation, monitoring, and scheduled backups ([runbook](SORA_24_7_OPERATIONS.md)).
+16. Controlled VPS provisioning, upgrade, and rollback ([runbook](SORA_VPS_PROVISIONING.md)).
+17. Reproducible and verified release candidates ([notes](SORA_RELEASE_ENGINEERING.md)).
+18. Broader document ingestion and offline hybrid retrieval ([notes](PHASE5_KNOWLEDGE.md)).
+19. Owner-approved skill execution ([notes](SORA_SKILL_EXECUTION.md)).
+20. Reasoning orchestration, bounded prompts, and approved conversation tools ([notes](SORA_BACKEND.md)).
+21. Deterministic end-to-end acceptance and citation boundary checks ([report](SORA_FINAL_ACCEPTANCE.md)).
+
+## Workflow
+
+- Fetch the remote that carries `main` and create a branch per task from its current head. Use a separate worktree when the owner's checkout has edits.
+- Keep PRs small. Stage only the files you changed. Never use `git add -A`.
+- Never print keys, tokens, or `.env` values. Leave credential and `.env` changes to the owner.
+- Push the task branch and open the PR against `main` with `gh pr create`. Only the owner merges PRs.
+
+## Pending
+
+- Deep research.
+- Voice.
+- Live Gemini quality, latency, and quota check. The owner runs `python3 scripts/gemini_smoke.py` with private configuration.
+- VPS drills for monitoring, backup/restore, and rollback. The VPS has yet to be purchased.
+- Multilingual QA with representative Bengali and English prompts and documents.
