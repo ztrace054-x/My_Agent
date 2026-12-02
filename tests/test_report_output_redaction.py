@@ -46,8 +46,8 @@ def test_report_output_boundary(tmp_path, query, error, state):
             raise error(secrets[0])
 
     provider = SimpleNamespace(timeout=5, stream=stream)
-    engine = Engine(store, SimpleNamespace(provider=provider, record=lambda _: None))
-    engine.run(cid, "fixture-request", mid, Control(), monotonic())
+    engine = Engine(store, SimpleNamespace(provider=provider, record=lambda _provider, _success: None))
+    engine.run(cid, "fixture-request", mid, provider, Control(), monotonic())
 
     handler = Handler.__new__(Handler)
     handler.check = lambda: None

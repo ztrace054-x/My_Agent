@@ -74,6 +74,17 @@ class Knowledge:
             raise ValueError("Select a supported regular document")
         with path.open("rb") as stream:
             raw = stream.read(MAX_TEXT + 1)
+        return self._index(path.name, str(path), raw, share=share, replace=replace, version=version, url=url)
+
+    def ingest_upload(self, name, raw, *, approve=False, share=False):
+        if approve is not True:
+            raise ValueError("Explicit ingestion approval required")
+        return self._index(name, f"upload:{uuid.uuid4()}", raw, share=share)
+
+    def _index(self, name, source, raw, *, share, replace=False, version=None, url=None):
+        extension = Path(name).suffix.lower()
+        if extension not in FORMATS:
+            raise ValueError("Select a supported document")
         if len(raw) > MAX_TEXT:
             raise ValueError("Document exceeds 512 KB")
         text = extract(raw, extension)
@@ -81,7 +92,7 @@ class Knowledge:
             parts = urlsplit(url)
             if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username or parts.password or parts.query or parts.fragment:
                 raise ValueError("Provide a public HTTP(S) source URL without parameters")
-        metadata = str(path) + (version or "") + (url or "")
+        metadata = source + ("\n" + name if source.startswith("upload:") else "") + (version or "") + (url or "")
         if SECRET.search(text) or SECRET.search(metadata) or any(ord(c)<32 and c not in "\t\n" for c in text):
             raise ValueError("Document or metadata may contain credentials or invalid controls")
         data = list(chunks(text))
@@ -89,7 +100,7 @@ class Knowledge:
             raise ValueError("Document contains no indexable text")
         digest = hashlib.sha256(raw).hexdigest()
         with self.tx() as db:
-            old = db.execute("SELECT id FROM knowledge_documents WHERE source=?", (str(path),)).fetchone()
+            old = db.execute("SELECT id FROM knowledge_documents WHERE source=?", (source,)).fetchone()
             if old and not replace:
                 raise ValueError("Source already registered. Explicit replacement required.")
             ident = old["id"] if old else str(uuid.uuid4())
@@ -99,7 +110,7 @@ class Knowledge:
                 db.execute("PRAGMA secure_delete=ON")
                 db.execute("DELETE FROM knowledge_documents WHERE id=?", (ident,))
             db.execute("INSERT INTO knowledge_documents VALUES(?,?,?,?,?,?,?,?)",
-                       (ident,path.name,str(path),url,version,digest,int(share),stamp()))
+                       (ident,name,source,url,version,digest,int(share),stamp()))
             db.executemany("INSERT INTO knowledge_chunks(document,ordinal,heading,body) VALUES(?,?,?,?)",
                            [(ident,i,heading,body) for i,(heading,body) in enumerate(data,1)])
         return ident

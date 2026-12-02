@@ -265,7 +265,7 @@ def test_private_tls_proxy_backup_and_rollback(tmp_path):
 
     select_release("candidate")
     with child(candidate_app, env=env, cwd=tmp_path) as service:
-        wait_ready(origin_socket.exists, service)
+        wait_ready(lambda: origin_socket.stat().st_mode & 0o777 == 0o600, service)
         assert origin_socket.stat().st_mode & 0o777 == 0o600
         assert origin_socket.parent.stat().st_mode & 0o777 == 0o700
         with child(nginx_args) as proxy:

@@ -182,12 +182,152 @@ async function submit(){
  }catch(e){error=explain(e);try{await refresh(current.id);}catch{provider.state='DISCONNECTED';}}
  finally{busy=false;render();if(section==='Conversation')$('#draft').focus();}
 }
+type KnowledgeDocument = {id:string, name:string, share:number};
+type KnowledgeExcerpt = {citation:string, name:string, heading:string|null, version:string|null,
+ chunk_id:number, body:string};
+
+let knowledgeView:HTMLElement|null=null;
+function knowledgePage(){
+ const main=$('#main');
+ if(knowledgeView){
+   if(knowledgeView.parentElement!==main)main.replaceChildren(knowledgeView);
+   return;
+ }
+ const view=document.createElement('div');
+ knowledgeView=view;
+ view.className='page knowledge';
+ view.innerHTML=`
+   <h1>Knowledge Base</h1>
+   <p id="kb-status" role="status"></p>
+   <section class="panel">
+     <h2>Search documents</h2>
+     <form id="kb-search">
+       <label for="kb-query" class="sr">Search documents</label>
+       <input id="kb-query" type="search" maxlength="4000" placeholder="Enter a search query" required>
+       <button type="submit">Search</button>
+     </form>
+     <div id="kb-results" aria-live="polite"></div>
+   </section>
+   <section class="panel">
+     <h2>Documents</h2>
+     <div id="kb-documents"></div>
+     <button id="kb-refresh" type="button">Refresh list</button>
+   </section>
+   <section class="panel">
+     <h2>Upload a document</h2>
+     <form id="kb-upload">
+       <label for="kb-file">Choose one file up to 512 KB</label>
+       <input id="kb-file" type="file" accept=".txt,.md,.json,.html,.htm,.docx,.pdf" required>
+       <label><input id="kb-approve" type="checkbox" required> Approve indexing this file</label>
+       <label><input id="kb-share" type="checkbox"> Allow excerpts to be shared with the chat model</label>
+       <button type="submit">Upload</button>
+     </form>
+   </section>`;
+ main.replaceChildren(view);
+
+ const list=view.querySelector<HTMLElement>('#kb-documents')!;
+ const results=view.querySelector<HTMLElement>('#kb-results')!;
+ const status=view.querySelector<HTMLElement>('#kb-status')!;
+ const upload=view.querySelector<HTMLFormElement>('#kb-upload')!;
+ const search=view.querySelector<HTMLFormElement>('#kb-search')!;
+ const file=view.querySelector<HTMLInputElement>('#kb-file')!;
+ const approve=view.querySelector<HTMLInputElement>('#kb-approve')!;
+ const share=view.querySelector<HTMLInputElement>('#kb-share')!;
+ const query=view.querySelector<HTMLInputElement>('#kb-query')!;
+ let rows:KnowledgeDocument[]=[];
+ let working=false;
+
+ function showDocuments(){
+   list.innerHTML=rows.length?'<ul>'+rows.map(row=>`
+     <li><span>${esc(row.name)}<small>${row.share?'Available to chat':'Private'}</small></span>
+     <button type="button" data-kb-delete="${esc(row.id)}" aria-label="Delete ${esc(row.name)}" ${working?'disabled':''}>Delete</button></li>`
+   ).join('')+'</ul>':'<p>No indexed documents.</p>';
+ }
+ async function loadDocuments(){
+   rows=await api('kb');
+   showDocuments();
+ }
+ async function run(progress:string, failure:string, action:()=>Promise<void>){
+   if(working)return;
+   const focused=document.activeElement;
+   working=true;
+   status.textContent=progress;
+   view.querySelectorAll<HTMLInputElement|HTMLButtonElement>('input,button').forEach(control=>control.disabled=true);
+   try{await action();}
+   catch(error){
+     const code=error instanceof ApiError?error.message:'';
+     status.textContent=code==='document_size'||code==='request_size'?'Choose a file up to 512 KB.':
+       code==='invalid_document'?'Could not index this file. Check its format, contents, and whether it is already indexed.':failure;
+   }finally{
+     working=false;
+     view.querySelectorAll<HTMLInputElement|HTMLButtonElement>('input,button').forEach(control=>control.disabled=false);
+     if(focused instanceof HTMLElement&&view.contains(focused)&&view.isConnected&&document.activeElement===document.body){
+       focused.focus();
+     }
+   }
+ }
+ async function refreshDocuments(message:string){
+   try{await loadDocuments();status.textContent=message;}
+   catch{status.textContent=message+' Could not refresh the list.';}
+ }
+ const refresh=()=>run('Loading documents…','Could not load documents. Choose Refresh list to try again.',async()=>{
+   await loadDocuments();
+   status.textContent='';
+ });
+ view.querySelector<HTMLButtonElement>('#kb-refresh')!.onclick=()=>void refresh();
+ upload.onsubmit=event=>{
+   event.preventDefault();
+   const chosen=file.files?.[0];
+   if(working||!chosen||!approve.checked)return;
+   if(chosen.size>512000){status.textContent='Choose a file up to 512 KB.';return;}
+   const allowSharing=share.checked;
+   void run('Uploading document…','Could not upload the document.',async()=>{
+     const content=await new Promise<string>((resolve,reject)=>{
+       const reader=new FileReader();
+       reader.onerror=()=>reject(reader.error);
+       reader.onload=()=>resolve((reader.result as string).split(',')[1]);
+       reader.readAsDataURL(chosen);
+     });
+     await api('kb/upload',{name:chosen.name,content,approve:true,share:allowSharing});
+     upload.reset();
+     results.replaceChildren();
+     await refreshDocuments('Document uploaded.');
+   });
+ };
+ list.onclick=event=>{
+   const button=(event.target as HTMLElement).closest<HTMLButtonElement>('[data-kb-delete]');
+   const row=rows.find(document=>document.id===button?.dataset.kbDelete);
+   if(working||!row||!window.confirm('Delete “'+row.name+'” and its indexed excerpts from the knowledge base?'))return;
+   void run('Deleting document…','Could not delete the document.',async()=>{
+     await api('kb/'+row.id+'/delete',{approve:true});
+     rows=rows.filter(document=>document.id!==row.id);
+     showDocuments();
+     results.replaceChildren();
+     await refreshDocuments('Document deleted.');
+   });
+ };
+ search.onsubmit=event=>{
+   event.preventDefault();
+   const text=query.value.trim();
+   if(working||!text)return;
+   results.replaceChildren();
+   void run('Searching…','Could not search documents.',async()=>{
+     const excerpts:KnowledgeExcerpt[]=await api('kb/search',{query:text});
+     results.innerHTML=excerpts.length?'<ol>'+excerpts.map(row=>{
+       const provenance=[row.name,row.heading,row.version,'chunk '+row.chunk_id].filter(Boolean).join(' · ');
+       return '<li><b>['+esc(row.citation)+'] '+esc(provenance)+'</b><blockquote>'+esc(row.body)+'</blockquote></li>';
+     }).join('')+'</ol>':'<p>No matching excerpts.</p>';
+     status.textContent='';
+   });
+ };
+ void refresh();
+}
 function page(){
+ if(section==='Knowledge Base'){knowledgePage();return;}
  let body='';
  if(section==='Projects')body='<div class="panel">'+icon('Projects')+'<h2>MY_AGENT</h2><p>Single-owner local project.</p><button data-page="Conversation">Open workspace →</button></div>';
- if(section==='Knowledge Base')body='<div class="panel">'+icon('Knowledge Base')+'<h2>No indexed documents</h2><p>Knowledge retrieval is not connected. Selected attachments are displayed by name only.</p><button data-setting="RAG configuration">View RAG configuration →</button></div>';
  if(section==='Security Findings')body=findingCards()+(selectedFinding?'<div class="panel"><h2>'+findings.find(f=>f.id===selectedFinding)!.title+'</h2><p>'+findings.find(f=>f.id===selectedFinding)!.detail+'</p></div>':'');
- if(section==='Settings'){const copy=[esc(provider.provider)+' · '+esc(provider.state),esc(provider.model||'No model configured.'),'Retrieval and indexing are not connected.','History is saved in a local SQLite database. Completed history is sent to the configured provider on submission. Files stay local.','Messages support up to 4,000 characters. Usage is billed according to the configured provider.','Choose how the composer sends messages.'];body='<div class="tabset">'+settings.map(t=>'<button aria-pressed="'+(t===settingsTab)+'" data-setting="'+t+'">'+t+'</button>').join('')+'</div><div class="panel"><h2>'+settingsTab+'</h2><p>'+copy[settings.indexOf(settingsTab)]+'</p>'+(settingsTab==='Application settings'?'<label><input type="checkbox" id="enter" '+(enter?'checked':'')+'> Enter to send</label>':'')+'</div>';}
+ if(section==='Settings'){const copy=[esc(provider.provider)+' · '+esc(provider.state),esc(provider.model||'No model configured.'),'Manage and search documents in Knowledge Base. The /kb chat command uses documents approved for model sharing.','History is saved in a local SQLite database. Completed history is sent to the configured provider on submission. Files stay local.','Messages support up to 4,000 characters. Usage is billed according to the configured provider.','Choose how the composer sends messages.'];body='<div class="tabset">'+settings.map(t=>'<button aria-pressed="'+(t===settingsTab)+'" data-setting="'+t+'">'+t+'</button>').join('')+'</div><div class="panel"><h2>'+settingsTab+'</h2><p>'+copy[settings.indexOf(settingsTab)]+'</p>'+(settingsTab==='Application settings'?'<label><input type="checkbox" id="enter" '+(enter?'checked':'')+'> Enter to send</label>':'')+'</div>';}
  $('#main').innerHTML='<div class="page"><div class="eyebrow">LOCAL WORKSPACE</div><h1>'+section+'</h1>'+body+'</div>';
  if($('#enter'))($('#enter') as HTMLInputElement).onchange=e=>{enter=(e.target as HTMLInputElement).checked;};
 }

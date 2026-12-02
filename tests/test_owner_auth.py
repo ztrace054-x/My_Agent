@@ -1,3 +1,4 @@
+import base64
 import http.client
 import json
 import os
@@ -10,6 +11,7 @@ from urllib.parse import urlsplit
 import pytest
 
 from app.conversation.auth import OwnerAuth, auth_path, initialize
+from app.conversation.documents import MAX_TEXT
 from app.conversation.server import make_server
 
 PASSWORD = "synthetic owner password only"
@@ -78,6 +80,53 @@ def service(tmp_path):
         worker.join()
         server.server_close()
         server.db_lock.close()
+
+
+def test_knowledge_http_lifecycle(service):
+    server, provider, req = service()
+    excerpt = "The orchid cache expires after 17 minutes."
+    raw = f"# Recovery\n{excerpt}\n".encode() + b" " * 35000
+    upload = {"name": "orchid.md", "content": base64.b64encode(raw).decode(), "approve": True}
+    search = {"query": "orchid cache"}
+    for method, route, body in (
+        ("GET", "kb", None), ("POST", "kb/upload", upload), ("POST", "kb/search", search),
+        ("POST", f"kb/{uuid.uuid4()}/delete", {"approve": True}),
+    ):
+        assert req(method, route, body)[0] == 401
+
+    status, cookie, _ = req("POST", "auth/login", {"password": PASSWORD})
+    assert status == 200
+    assert req("POST", "kb/upload", upload, cookie, {"X-MY-Agent": "0"})[0] == 403
+    assert req("POST", "kb/upload", dict(upload, approve=1), cookie)[0] == 400
+    assert req("POST", "kb/upload", dict(upload, name="../orchid.md"), cookie)[0] == 400
+    oversized = base64.b64encode(b"x" * (MAX_TEXT + 1)).decode()
+    assert req("POST", "kb/upload", dict(upload, content=oversized), cookie)[0] == 413
+    assert json.loads(req("GET", "kb", cookie=cookie)[2]) == []
+    status, _, data = req("POST", "kb/upload", upload, cookie)
+    assert status == 201
+    ident = json.loads(data)["id"]
+    assert req("POST", "kb/upload", upload, cookie)[0] == 400
+    status, _, data = req("GET", "kb", cookie=cookie)
+    assert status == 200
+    row, = json.loads(data)
+    assert row == {"id": ident, "name": "orchid.md", "share": 0, "updated": row["updated"]}
+
+    assert req("POST", "kb/search", dict(search, limit=21), cookie)[0] == 400
+    status, _, data = req("POST", "kb/search", search, cookie)
+    assert status == 200
+    match, = json.loads(data)
+    assert (match["citation"], match["document"], match["name"], match["heading"], match["body"]) == (
+        "K1", ident, "orchid.md", "Recovery", excerpt)
+    assert server.engine.knowledge.context(search["query"]) == "[]"
+    assert provider.calls == 0
+
+    route = f"kb/{ident}/delete"
+    assert req("POST", route, {}, cookie)[0] == 400
+    status, _, data = req("POST", route, {"approve": True}, cookie)
+    assert status == 200 and json.loads(data) == {"deleted": ident}
+    assert req("POST", route, {"approve": True}, cookie)[0] == 404
+    assert json.loads(req("GET", "kb", cookie=cookie)[2]) == []
+    assert json.loads(req("POST", "kb/search", search, cookie)[2]) == []
 
 
 def test_owner_provider_switch(service, caplog, monkeypatch):

@@ -20,6 +20,7 @@ htmlcov/
 
 # Local logs, temporary files and sensitive evidence
 *.log
+*.log.*
 logs/
 *.tmp
 *.swp
@@ -38,3 +39,13 @@ sensitive_evidence/
 *.sqlite3-*
 *.db-*
 *.sqlite3.lock
+
+# Local backups and backup archives
+backup/
+backups/
+*.bak
+*.backup
+backup*.tar
+backup*.tar.gz
+backup*.tgz
+backup*.zip
