@@ -68,6 +68,59 @@ def test_routes_through_the_existing_engine(service, query, kind):
     assert len(prompt.plan.steps) <= 3
 
 
+@pytest.mark.parametrize(("bangla", "english", "kind"), [
+    ("ব্রাউজার ব্যবহার করো", "Use the browser", "multi-step"),
+    ("সর্বশেষ খবর খুঁজে দেখো", "Look up the latest news", "research"),
+    ("নিরাপত্তা পর্যালোচনা করো", "Review security", "multi-step"),
+    ("ইউনিট টেস্ট লেখো", "Write a unit test", "coding"),
+    ("দুটো তুলনা করো", "Compare both options", "multi-step"),
+    ("এই কোডটা ডিবাগ করো", "Debug this code", "debugging"),
+    ("বিষয়টা নিয়ে গবেষণা করো", "Research the topic", "research"),
+    ("পড়ো, তারপর বলো", "Read, then explain", "multi-step"),
+])
+def test_bengali_turn_plan_matches_english(bangla, english, kind):
+    actual = reasoning.classify(bangla)
+    assert actual == reasoning.classify(english)
+    assert actual.kind == kind and actual.steps == reasoning.STEPS[kind]
+
+
+@pytest.mark.parametrize(("query", "kind", "category"), [
+    ("এই Python codeটা ডিবাগ করো", "debugging", "coding"),
+    ("এই এররটা দেখো, তারপর explain", "debugging", "coding"),
+    ("Debug এই নিরাপত্তা রিপোর্ট", "debugging", "security analysis"),
+    ("নিরাপত্তা দেখে কোড লেখো", "coding", "security analysis"),
+    ("এই দুইটি framework তুলনা করো", "multi-step", "complex reasoning"),
+    ("Please find the সর্বশেষ release", "research", "external research"),
+    ("/research এই কোডটা ডিবাগ করো", "deep-research", "deep research"),
+    ("/kb তুলনা করো", "knowledge", "external research"),
+    ("/skill গবেষণা করো", "approved-skill", "explicit tool"),
+])
+def test_bengali_mixed_language_and_route_priority(query, kind, category):
+    plan = reasoning.classify(query)
+    assert (plan.kind, plan.category) == (kind, category)
+
+
+@pytest.mark.parametrize("query", [
+    "তুমি কেমন আছো?",
+    "আজ আমার রক্তের টেস্ট আছে।",
+    "টুল ব্যবহারে সে দক্ষ।",  # The following vowel sign continues the matched word.
+    "এই তুলনামূলক ছবিটা সুন্দর।",
+    "মৌকোডাক শুনেছি।",
+])
+def test_bengali_ordinary_chat_and_substrings_stay_direct(query):
+    assert reasoning.classify(query) == reasoning.RequestPlan("direct", "conversation")
+
+
+def test_bengali_debug_prompt_uses_existing_workflow(service):
+    engine, provider = service
+    query = "এই কোডটা ডিবাগ করো"
+    assert turn(engine, engine.store.create()["id"], query) == "Synthetic answer"
+    prompt, = provider.prompts
+    assert prompt.plan.kind == "debugging" and prompt.plan.category == "coding"
+    assert prompt.messages[-1] == {"role": "user", "content": query}
+    assert all(step in prompt.messages[0]["content"] for step in reasoning.STEPS["debugging"])
+
+
 def test_ambiguous_first_turn_requests_clarification_without_provider(service):
     engine, provider = service
     cid = engine.store.create()["id"]
@@ -230,3 +283,28 @@ def test_prompt_budget_keeps_whole_citable_passages():
                                 knowledge=json.dumps(passages, ensure_ascii=False), budget=5000)
     assert json.loads(prompt.knowledge) == passages[:1]
     assert "K1" in prompt.messages[1]["content"] and "K2" not in prompt.messages[1]["content"]
+
+
+def test_history_ranks_whole_bengali_words_above_fragments():
+    from app.conversation.context import select_history
+
+    target = {"role": "assistant", "text": "বাংলাদেশ"}
+    fragments = {"role": "assistant", "text": "ব ল দ শ "}
+    history = [
+        {"role": "user", "text": "one"}, target,
+        {"role": "user", "text": "two"}, fragments,
+        {"role": "user", "text": "three"}, {"role": "assistant", "text": "three"},
+        {"role": "user", "text": "four"}, {"role": "assistant", "text": "four"},
+        {"role": "user", "text": "বাংলাদেশ"},
+    ]
+    budget = sum(len(row["text"]) for row in history) - len(fragments["text"])
+    selected = select_history(history, budget)
+    assert target in selected and fragments not in selected
+
+
+def test_skill_triggers_respect_bengali_combining_boundaries():
+    registry = Registry()
+    assert registry.select("একটি নিরাপত্তা প্রতিবেদন লিখো") == "evidence-report"
+    assert registry.select("নিরাপত্তা প্রতিবেদনে তথ্য আছে") is None
+    assert registry.select("an evidence report, please") == "evidence-report"
+    assert registry.select("an evidence_report, please") is None

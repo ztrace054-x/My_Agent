@@ -4,13 +4,14 @@ import os
 from .memory import Memory
 from .knowledge import Knowledge
 from .evidence import INSUFFICIENT, evidence_answer
+from .deep_research import Limits as ResearchLimits, run as deep_research
 import logging
 import sqlite3
 from time import monotonic
 from app.security.redaction import redact_evidence
 from .providers import Control, ProviderFailure
 from .operations import event
-from .reasoning import CLARIFY, classify, is_skill_request, prepare, prompt_budget, skill_answer
+from .reasoning import CLARIFY, classify, is_research_request, is_skill_request, prepare, prompt_budget, skill_answer
 from .skill_execution import Journal
 from .store import Problem
 from .tool_policy import ToolPolicy
@@ -22,6 +23,7 @@ class Engine:
         self.max_workers = max_workers
         self.context_chars = context_budget()
         self.prompt_bytes = prompt_budget()
+        self.research_limits = ResearchLimits.from_env()
         skill_state_dir = os.getenv("SORA_SKILL_STATE_DIR")
         self.skill_journal = Journal(skill_state_dir) if skill_state_dir else None
         self.memory = Memory(store.tx)
@@ -58,7 +60,8 @@ class Engine:
                 raise Problem(429, "capacity")
             mid, new = self.store.reserve(cid, request, text, p.name, p.model)
             if new:
-                control = Control(p.timeout)
+                timeout = min(p.timeout, self.research_limits.seconds) if is_research_request(text) else p.timeout
+                control = Control(timeout)
                 def observe_attempt(attempt, index):
                     try:
                         self.store.begin_attempt(mid, attempt, index)
@@ -158,6 +161,7 @@ class Engine:
         timer.start()
         state, code, provider_outcome = "completed", None, None
         terminal_text = ""
+        research = False
         try:
             length=0
             history = self.store.context(cid,request)
@@ -170,6 +174,20 @@ class Engine:
                 return
             if plan.kind == "approved-skill":
                 terminal_text = skill_answer(self.skill_journal, cid, query, control)
+                return
+            if plan.kind == "deep-research":
+                research = True
+                def progress(stage, message):
+                    control.check()
+                    if not self.store.research_progress(mid, stage, f"- {message}\n\n"):
+                        raise ProviderFailure("provider_error")
+                    event("research_progress", "engine", turn_id=mid,
+                          request_id=correlation, stage=stage)
+                terminal_text = deep_research(
+                    p, control, self.knowledge, plan, query[len("/research"):],
+                    self.research_limits, prompt_budget=self.prompt_bytes,
+                    knowledge_limit=self.knowledge_limit, progress=progress)
+                provider_outcome = True if control.attempts else None
                 return
             prompt = prepare(history, plan, self.memory, self.knowledge,
                              history_chars=self.context_chars, budget=self.prompt_bytes,
@@ -221,7 +239,7 @@ class Engine:
                 terminal_text = answer
             provider_outcome = True
         except Exception as exc:
-            allowed={"confirm_free_plan","groq_quota_stop","provider_timeout","provider_auth","provider_http_error","incomplete_response","invalid_stream","incomplete_stream","empty_response","output_limit","provider_dns_capacity"}
+            allowed={"confirm_free_plan","groq_quota_stop","provider_timeout","provider_auth","provider_http_error","incomplete_response","invalid_stream","incomplete_stream","empty_response","output_limit","provider_dns_capacity","research_quota","research_input_limit","provider_not_configured","invalid_provider_configuration"}
             if isinstance(exc, sqlite3.Error):
                 code = "storage_error"
             else:
@@ -234,13 +252,24 @@ class Engine:
                 code = reason
                 state = {"server_shutdown": "interrupted", "cancelled": "cancelled"}.get(reason, "failed")
                 provider_outcome = False if reason == "provider_timeout" else None
+            if state != "completed":
+                terminal_text = ""
+                if research and state != "cancelled" and code != "server_shutdown":
+                    terminal_text = {
+                        "research_quota": "Research stopped: the provider rate or quota limit was reached. Try again later.",
+                        "provider_timeout": "Research stopped: the time limit was reached.",
+                        "provider_not_configured": "Research stopped: the starting provider is no longer configured.",
+                        "invalid_provider_configuration": "Research stopped: the starting provider configuration is invalid.",
+                        "research_input_limit": "Research stopped: the input budget was reached. Try a shorter question.",
+                        "output_limit": "Research stopped: the provider output exceeded its limit.",
+                    }.get(code, "Research did not finish. No unverified answer was published.")
             elapsed_ms = (monotonic() - started) * 1000
             timer.cancel()
             timer.join()
             try:
                 if provider_outcome is not None:
                     self.router.record(p, provider_outcome)
-                if self.persist(mid, state, code, correlation, terminal_text if state == "completed" else ""):
+                if self.persist(mid, state, code, correlation, terminal_text):
                     event("turn_finished", "engine", turn_id=mid, request_id=correlation,
                           reason=code or state, duration_ms=round(elapsed_ms, 1),
                           stage=getattr(control, "failure_stage", None))

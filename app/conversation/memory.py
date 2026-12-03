@@ -9,6 +9,9 @@ import uuid
 from datetime import datetime, timezone
 
 from .retrieval import CANDIDATES, configured, semantic_scores
+from .tokenizer import word_tokens
+
+MEMORY_TERM_INDEX_VERSION = 2
 
 CATEGORIES = {"personal", "project", "decision", "task"}
 IDENT = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
@@ -23,6 +26,8 @@ SCHEMA = (
     """CREATE TABLE IF NOT EXISTS memory_terms(term TEXT NOT NULL, memory TEXT NOT NULL
     REFERENCES owner_memories(id) ON DELETE CASCADE, PRIMARY KEY(term,memory))""",
     "CREATE INDEX IF NOT EXISTS memory_term_parent ON memory_terms(memory)",
+    """CREATE TABLE IF NOT EXISTS memory_term_index(
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1), version INTEGER NOT NULL)""",
     """CREATE TABLE IF NOT EXISTS memory_audit(id INTEGER PRIMARY KEY,owner TEXT NOT NULL,
     operation TEXT NOT NULL, affected INTEGER NOT NULL, time TEXT NOT NULL)""",
 )
@@ -33,7 +38,32 @@ def stamp():
 
 
 def words(text):
-    return set(re.findall(r"[^\W_]+", text.casefold())) - STOP
+    return set(word_tokens(text.casefold())) - STOP
+
+
+def index_terms(content, topic, project):
+    return words(f"{content} {topic.replace('-', ' ')} {project}")
+
+
+def rebuild_term_index(db):
+    """Reindex inside the caller's write transaction; return the new count, or None."""
+    row = db.execute("SELECT version FROM memory_term_index WHERE singleton=1").fetchone()
+    if row is not None:
+        if row[0] != MEMORY_TERM_INDEX_VERSION:
+            raise ValueError("Unsupported memory term index version")
+        return None
+
+    db.execute("DELETE FROM memory_terms")
+    terms = (
+        (term, ident)
+        for ident, content, topic, project in db.execute(
+            "SELECT id, content, topic, project FROM owner_memories"
+        )
+        for term in index_terms(content, topic, project)
+    )
+    count = db.executemany("INSERT INTO memory_terms(term,memory) VALUES(?,?)", terms).rowcount
+    db.execute("INSERT INTO memory_term_index(singleton,version) VALUES(1,?)", (MEMORY_TERM_INDEX_VERSION,))
+    return count
 
 
 def validate_text(value):
@@ -97,7 +127,7 @@ class Memory:
                         raise ValueError("Missing memory, stale version, or mismatched scope")
                     db.execute("DELETE FROM memory_terms WHERE memory=?",(ident,))
                     op="update"
-                db.executemany("INSERT INTO memory_terms VALUES(?,?)",[(term,ident) for term in words(content+" "+topic.replace("-"," ")+" "+project)])
+                db.executemany("INSERT INTO memory_terms VALUES(?,?)",[(term,ident) for term in index_terms(content, topic, project)])
                 self.audit(db,op,1)
             return ident
         except sqlite3.IntegrityError:

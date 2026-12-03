@@ -139,6 +139,31 @@ class ConversationAPI(unittest.TestCase):
         self.events(self.submit("next")[1]["id"])
         self.assertEqual([r["role"] for r in self.server.engine.router.provider.history],["user","assistant","user"])
 
+    def test_deep_research_progress_and_verified_answer_use_existing_sse(self):
+        excerpt = "The calibration frequency is 45 hertz."
+
+        class ResearchFixture(Fixture):
+            def stream(self, history, control):
+                time.sleep(.20)  # Let SSE send progress before the next phase.
+                if control.max_output_tokens == 256:
+                    yield json.dumps(["calibration frequency"])
+                else:
+                    yield json.dumps({"sections": [{"step": 1, "status": "supported",
+                                      "passages": [{"citation": "K1", "quote": excerpt}]}]})
+
+        self.stop()
+        self.start(ResearchFixture())
+        self.server.engine.knowledge.ingest_upload(
+            "lab.txt", excerpt.encode(), approve=True, share=True,
+        )
+        mid = self.submit("/research What is the calibration frequency?")[1]["id"]
+        frames = self.events(mid)
+        self.assertTrue(any(x["state"] == "streaming" and "Planning" in x["delta"] for x in frames))
+        self.assertTrue(any(x["state"] == "streaming" and "Checking excerpts" in x["delta"] for x in frames))
+        self.assertEqual(frames[-1]["state"], "completed")
+        self.assertIn("[K1] lab.txt", frames[-1]["delta"])
+        self.assertFalse(any(excerpt in x["delta"] for x in frames[:-1]))
+
     def test_restart(self):
         done=self.submit("saved")[1]["id"]
         self.events(done)
@@ -171,7 +196,7 @@ class ConversationAPI(unittest.TestCase):
         self.stop()
         config=Config("Profile B","", "", "")
         self.start(ChatCompletions(config))
-        self.assertEqual(self.req("GET","provider")[1],dict(provider="Profile B",model="",state="NOT CONFIGURED"))
+        self.assertEqual(self.req("GET","provider")[1],dict(provider="Profile B",model="",state="NOT CONFIGURED",available=[]))
         self.assertEqual(self.submit("test")[0],503)
         self.assertEqual(self.req("GET","conversations/"+self.cid)[1]["messages"],[])
 

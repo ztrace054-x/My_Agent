@@ -8,6 +8,7 @@ import sqlite3
 from .context import plan_task, select_history
 from .instructions import skill_references, wire_messages
 from .skill_execution import ExecutionError, execute, operation_id
+from .task_language import bengali_hints
 from .workspace_tools import metadata, valid_output
 
 PROMPT_VERSION = "sora.turn.v1"
@@ -33,8 +34,14 @@ def is_skill_request(query):
     return query == "/skill" or query.startswith("/skill ")
 
 
+def is_research_request(query):
+    return query == "/research" or query.startswith("/research ")
+
+
 def classify(query, has_history=False):
     text = query.casefold().strip()
+    if is_research_request(query):
+        return RequestPlan("deep-research", "deep research")
     if query == "/kb" or query.startswith("/kb "):
         return RequestPlan("knowledge", "external research")
     if is_skill_request(query):
@@ -44,14 +51,15 @@ def classify(query, has_history=False):
     ):
         return RequestPlan("clarify", "conversation")
 
-    category = plan_task(query).category
-    if re.search(r"\b(debug|traceback|stack trace|why (?:does|is) .{1,80}(?:fail|crash))\b", text):
+    hints = bengali_hints(query)
+    category = plan_task(query, hints=hints).category
+    if "debugging" in hints or re.search(r"\b(debug|traceback|stack trace|why (?:does|is) .{1,80}(?:fail|crash))\b", text):
         kind = "debugging"
-    elif category == "coding" or re.search(r"\b(?:implement|write|refactor) .{0,45}\b(?:function|script|code|test|sql)\b", text):
+    elif category == "coding" or "coding action" in hints or re.search(r"\b(?:implement|write|refactor) .{0,45}\b(?:function|script|code|test|sql)\b", text):
         kind = "coding"
-    elif category == "external research" or re.search(r"\b(?:research|literature review)\b", text):
+    elif category == "external research" or "research" in hints or re.search(r"\b(?:research|literature review)\b", text):
         kind = "research"
-    elif category in {"security analysis", "complex reasoning", "explicit tool"} or re.search(r"\b(?:then|afterward)\b", text):
+    elif category in {"security analysis", "complex reasoning", "explicit tool"} or "multi-step" in hints or re.search(r"\b(?:then|afterward)\b", text):
         kind = "multi-step"
     else:
         kind = "direct"

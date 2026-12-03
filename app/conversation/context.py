@@ -3,6 +3,8 @@ import os
 import re
 from dataclasses import dataclass
 
+from .tokenizer import word_tokens
+
 
 @dataclass(frozen=True)
 class TaskPlan:
@@ -10,8 +12,12 @@ class TaskPlan:
     source: str
 
 
-def plan_task(text):
+def plan_task(text, *, hints=None):
     query = text.casefold()
+    if hints is None:
+        from .task_language import bengali_hints
+
+        hints = bengali_hints(text)
     rules = (
         ("explicit tool", "requested source", r"\b(use|call|run) (the )?(tool|browser|search|calculator)\b"),
         ("external research", "external if necessary", r"\b(search the web|look up|latest|current price|verify online)\b"),
@@ -20,7 +26,8 @@ def plan_task(text):
         ("complex reasoning", "conversation first", r"\b(compare|tradeoffs?|trade-offs?|plan|analyze)\b"),
     )
     for category, source, pattern in rules:
-        if re.search(pattern, query):
+        if (category in hints or (category == "coding" and "debugging" in hints)
+                or re.search(pattern, query)):
             return TaskPlan(category, source)
     return TaskPlan("conversation", "conversation first")
 
@@ -48,9 +55,10 @@ def select_history(history, budget):
     remaining = budget - sum(len(history[i]["text"]) for i in required)
     if remaining < 0:
         return history  # Prefer continuity when a smaller window cannot protect required material.
-    terms = set(re.findall(r"\w+", history[-1]["text"].casefold()))
+    terms = set(word_tokens(history[-1]["text"].casefold(), keep_underscore=True))
     def rank(i):
-        words = set(re.findall(r"\w+", (history[i-1]["text"] + " " + history[i]["text"]).casefold()))
+        words = set(word_tokens((history[i-1]["text"] + " " + history[i]["text"]).casefold(),
+                                keep_underscore=True))
         return len(terms & words), i
     for i in sorted(set(range(len(history))) - required, key=rank, reverse=True):
         size = len(history[i]["text"])

@@ -1,0 +1,229 @@
+import json
+import tempfile
+import time
+from pathlib import Path
+from threading import Event
+from unittest import TestCase
+from unittest.mock import patch
+from uuid import uuid4
+
+from app.conversation.deep_research import Limits, questions_from_plan, render_answer
+from app.conversation.engine import Engine
+from app.conversation.evidence import INSUFFICIENT
+from app.conversation.providers import ProviderFailure, ProviderRouter
+from app.conversation.reasoning import classify, message_bytes
+from app.conversation.store import Store
+from app.conversation.usage import Attempt
+
+
+QUERY = "/research What is the calibration frequency?"
+QUOTE = "The factory calibration frequency is 45 hertz."
+PLANNER = '["factory calibration frequency","FACTORY CALIBRATION FREQUENCY","calibration schedule","extra question"]'
+
+
+def section(citation="K1", quote=QUOTE):
+    return {"step": 1, "status": "supported", "passages": [{"citation": citation, "quote": quote}]}
+
+
+def answer(*sections):
+    return json.dumps({"sections": sections})
+
+
+class Fixture:
+    name = model = "fake"
+    configured = True
+    demo = True
+    timeout = 3
+
+    def __init__(self):
+        self.calls = []
+        self.responses = [PLANNER, answer(section())]
+        self.wait_at = None
+        self.waiting = Event()
+        self.fail_at = None
+        self.failure = "research_quota"
+
+    def stream(self, history, control):
+        call = len(self.calls)
+        prepared = control.prompt
+        self.calls.append((prepared, control.max_output_tokens))
+        attempt = Attempt(category=control.category)
+        control.attempts.append(attempt)
+        control.on_attempt(attempt, call)
+        if call == self.wait_at:
+            self.waiting.set()
+            control.event.wait(4)
+            control.check()
+        if call == self.fail_at:
+            raise ProviderFailure(self.failure)
+        yield self.responses[call]
+        attempt.success = True
+
+
+class DeepResearch(TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.store = Store(Path(directory.name) / "chat.sqlite")
+        self.provider = Fixture()
+        self.engine = Engine(self.store, ProviderRouter(self.provider))
+        self.addCleanup(self.engine.shutdown)
+        self.chat = self.store.create()["id"]
+
+    def seed(self):
+        self.engine.knowledge.ingest_upload("calibration.txt", QUOTE.encode(), approve=True, share=True)
+        self.engine.knowledge.ingest_upload(
+            "private.txt", b"Factory calibration frequency is a private placeholder.",
+            approve=True, share=False,
+        )
+
+    def submit(self, text=QUERY):
+        return self.engine.submit(self.chat, str(uuid4()), text)
+
+    def result(self, mid):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            row = self.store.message(mid)
+            with self.engine.lock:
+                active = mid in self.engine.active
+            if not active:
+                self.assertNotEqual(row["state"], "streaming")
+                return self.store.message(mid)
+            time.sleep(.01)
+        self.fail("research turn did not reach a terminal state")
+
+    def test_explicit_mode_and_bounded_plan(self):
+        self.assertEqual(classify(QUERY).kind, "deep-research")
+        self.assertNotEqual(classify("do some research").kind, "deep-research")
+        self.assertEqual(questions_from_plan(PLANNER, "fallback", 2),
+                         ["factory calibration frequency", "calibration schedule"])
+        self.assertEqual(questions_from_plan("invalid", "fallback", 2), ["fallback"])
+        self.assertEqual(questions_from_plan(json.dumps([None, "x" * 241]), "fallback", 2), ["fallback"])
+
+    def test_limits_audit_and_shared_evidence(self):
+        self.seed()
+        self.engine.research_limits = Limits(steps=2)
+        mid = self.submit()
+        row = self.result(mid)
+        self.assertEqual(row["state"], "completed")
+        self.assertIn("Checking the knowledge base (2/2)", row["text"])
+        self.assertNotIn("extra question", row["text"])
+        self.assertIn(QUOTE, row["text"])
+        self.assertIn("[K1] calibration.txt", row["text"])
+        self.assertIn(INSUFFICIENT, row["text"])
+        prompts, caps = zip(*self.provider.calls)
+        self.assertEqual(sum(caps), 1536)
+        self.assertLessEqual(sum(1 + sum(map(message_bytes, p.messages)) for p in prompts), 24000)
+        self.assertNotIn("private placeholder", str(prompts))
+        self.assertEqual(str(prompts[-1].messages).count(QUOTE), 1)
+        with self.store.tx(False) as db:
+            events = [r[0] for r in db.execute("SELECT event FROM events WHERE message=? ORDER BY seq", (mid,))]
+            usage = [r[0] for r in db.execute("SELECT task_category FROM model_usage ORDER BY attempt_index")]
+        self.assertEqual(events[-5:],
+                         ["research_planning", "research_retrieval", "research_retrieval",
+                          "research_synthesis", "completed"])
+        self.assertEqual(usage, ["deep research", "deep research"])
+
+    def test_reject_forged_quote_and_id(self):
+        self.seed()
+        sources = self.engine.knowledge.context("factory calibration frequency")
+        for bad in (section("K99"), section(quote="The factory calibration frequency is 99 hertz."),
+                    section(quote="5 hertz"), dict(section(), step=True)):
+            with self.subTest(bad=bad):
+                self.assertEqual(render_answer(answer(bad), ["frequency"], sources), INSUFFICIENT)
+        self.assertEqual(render_answer(answer(section(), section()), ["frequency"], sources), INSUFFICIENT)
+
+    def test_cancel_during_synthesis_publishes_no_unverified_answer(self):
+        self.seed()
+        self.provider.wait_at = 1
+        mid = self.submit()
+        self.assertTrue(self.provider.waiting.wait(2))
+        self.assertIn("Checking excerpts", self.store.message(mid)["text"])
+        self.assertEqual(self.engine.cancel(mid), "cancelled")
+        self.assertNotIn(QUOTE, self.result(mid)["text"])
+
+    def test_quota_failure_does_not_retry_or_publish_excerpts(self):
+        self.seed()
+        self.provider.fail_at = 1
+        row = self.result(self.submit())
+        self.assertEqual((row["state"], row["error"]), ("failed", "research_quota"))
+        self.assertIn("quota limit was reached", row["text"])
+        self.assertNotIn(QUOTE, row["text"])
+        self.assertEqual(len(self.provider.calls), 2)
+
+    def test_timeout_uses_shared_turn_deadline(self):
+        self.engine.research_limits = Limits(seconds=1)
+        self.provider.wait_at = 0
+        row = self.result(self.submit())
+        self.assertEqual((row["state"], row["error"]), ("failed", "provider_timeout"))
+        self.assertIn("time limit was reached", row["text"])
+        self.assertEqual(len(self.provider.calls), 1)
+
+    def test_no_evidence_skips_second_call(self):
+        row = self.result(self.submit())
+        self.assertEqual(row["state"], "completed")
+        self.assertIn(INSUFFICIENT, row["text"])
+        self.assertEqual(len(self.provider.calls), 1)
+
+    def test_single_step_skips_planner(self):
+        self.seed()
+        self.engine.research_limits = Limits(steps=1)
+        self.provider.responses = [answer(section())]
+        row = self.result(self.submit())
+        self.assertIn(QUOTE, row["text"])
+        self.assertEqual([cap for _, cap in self.provider.calls], [1536])
+
+    def test_configuration_rejects_invalid_limits(self):
+        with patch.dict("os.environ", {"SORA_RESEARCH_MAX_STEPS": "6"}):
+            with self.assertRaisesRegex(ValueError, "MAX_STEPS"):
+                Limits.from_env()
+
+    def test_research_keeps_starting_provider_when_owner_switches(self):
+        self.seed()
+        for deconfigured in (False, True):
+            with self.subTest(deconfigured=deconfigured):
+                starting, next_provider = Fixture(), Fixture()
+                starting.name, starting.model = "starting fixture", "model-a"
+                next_provider.name, next_provider.model = "next fixture", "model-b"
+                starting.demo = next_provider.demo = False
+                self.engine.router = ProviderRouter(starting, (next_provider,))
+                planning, resume = Event(), Event()
+                ordinary_stream = starting.stream
+                deadlines = []
+
+                def pause_after_planning(history, control):
+                    deadlines.append(control.deadline)
+                    yield from ordinary_stream(history, control)
+                    if len(starting.calls) == 1:
+                        planning.set()
+                        if not resume.wait(2):
+                            raise AssertionError("test did not release planner")
+                        control.check()
+
+                starting.stream = pause_after_planning
+                mid = self.submit()
+                try:
+                    self.assertTrue(planning.wait(2))
+                    with self.engine.lock:
+                        previous, selected = self.engine.router.select(next_provider.name)
+                        self.assertIs(previous, starting)
+                        self.assertIs(selected, next_provider)
+                        if deconfigured:
+                            starting.configured = False
+                finally:
+                    resume.set()
+                row = self.result(mid)
+                self.assertEqual((row["provider"], row["model"]), (starting.name, starting.model))
+                self.assertEqual(next_provider.calls, [])
+                self.assertEqual(self.engine.router.status()["state"], "DISCONNECTED")
+                if deconfigured:
+                    self.assertEqual((row["state"], row["error"]), ("failed", "provider_not_configured"))
+                    self.assertIn("starting provider is no longer configured", row["text"])
+                    self.assertNotIn(QUOTE, row["text"])
+                    self.assertEqual(len(starting.calls), 1)
+                else:
+                    self.assertEqual(row["state"], "completed")
+                    self.assertIn(QUOTE, row["text"])
+                    self.assertEqual([cap for _, cap in starting.calls], [256, 1280])
+                    self.assertEqual(len(deadlines), 2)
+                    self.assertEqual(deadlines[0], deadlines[1])
