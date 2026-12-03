@@ -42,11 +42,13 @@ python -m pytest -q tests/test_conversation_engine.py
 
 For a focused frontend check, use `(cd web && npm test)`. For the full backend regression, CI uses `python -m pytest -q -ra tests`. Leave the full suite to CI for routine PRs.
 
+SORA replies in English by default; the owner runs `python3 scripts/gemini_smoke.py` with a privately configured Gemini key.
+
 ## Provider setup
 
 Gemini is the server default when `MY_AGENT_PROVIDER` is unset. Set `MY_AGENT_PROVIDER=Gemini` to select it explicitly. The owner supplies `GEMINI_API_KEY` privately to the backend process. `MY_AGENT_MODEL` defaults to `gemini-2.5-flash` for Gemini. Restart after changing server configuration. See [Gemini setup](GEMINI.md).
 
-Provider/model switching from the chat UI is intended for the authenticated owner. [PR #18](https://github.com/ztrace054-x/My_Agent/pull/18) is still open. On main, use the server configuration above.
+Provider/model switching in the chat UI has not merged: [PR #18](https://github.com/ztrace054-x/My_Agent/pull/18) is open. On `main`, select the provider and model through the server configuration above.
 
 ## SORA phases
 
@@ -74,6 +76,18 @@ These entries use SORA's phase numbering. The root README also records the older
 20. Reasoning orchestration, bounded prompts, and approved conversation tools ([notes](SORA_BACKEND.md)).
 21. Deterministic end-to-end acceptance and citation boundary checks ([report](SORA_FINAL_ACCEPTANCE.md)).
 
+## After Phase 21
+
+- Gemini became the default server provider (#15).
+- The owner can search and manage Knowledge Base documents in the web UI (#17).
+- The deployment test waits for the private proxy socket permissions before probing readiness (#19).
+- A standalone owner-run Gemini smoke check is available (#20).
+- Git ignores local backups and rotated logs (#21).
+- The SQLite data model and session handoff are documented (#22, #23).
+- Deep research runs through `/research` or the composer toggle, with streamed progress and cited excerpts from the approved Knowledge Base (#24, #25).
+- Bengali memory and Knowledge Base searches preserve combining marks; startup reindexes legacy memory terms once (#26).
+- Bengali and mixed-language task requests use the existing classification and workflow routing (#27).
+
 ## Workflow
 
 - Fetch the remote that carries `main` and create a branch per task from its current head. Use a separate worktree when the owner's checkout has edits.
@@ -83,8 +97,9 @@ These entries use SORA's phase numbering. The root README also records the older
 
 ## Pending
 
-- Deep research.
+- In-chat provider/model switching ([PR #18](https://github.com/ztrace054-x/My_Agent/pull/18)).
+- Knowledge Base workflow hints in the web UI ([PR #16](https://github.com/ztrace054-x/My_Agent/pull/16)); document management is already available.
 - Voice.
-- Live Gemini quality, latency, and quota check. The owner runs `python3 scripts/gemini_smoke.py` with private configuration.
-- VPS drills for monitoring, backup/restore, and rollback. The VPS has yet to be purchased.
-- Multilingual QA with representative Bengali and English prompts and documents.
+- Live Gemini quality, latency, and quota checks.
+- VPS drills for monitoring, backup/restore, and rollback.
+- Broader multilingual QA with representative Bengali and English prompts and documents.
