@@ -81,6 +81,7 @@ class Control:
         self.knowledge = ""
         self.skill_references = None
         self.prompt = None
+        self.max_output_tokens = None
         self.on_attempt = None
         self.reason = None
 
@@ -257,6 +258,8 @@ class ChatCompletions:
                 messages, control.memory, control.knowledge, references=control.skill_references
             )
             payload = dict(model=self.model, messages=assembled, stream=True)
+            if control.max_output_tokens is not None:
+                payload["max_tokens"] = control.max_output_tokens
             if self.name == "Gemini":
                 payload["stream_options"] = {"include_usage": True}
             body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
@@ -298,6 +301,8 @@ class ChatCompletions:
                 self.observe_headers(response)
             if response.status in (401, 403):
                 self._auth_retry_after = monotonic() + 30
+            if response.status == 429 and control.max_output_tokens is not None:
+                raise ProviderFailure("research_quota")
             if response.status!=200:
                 raise ProviderFailure("provider_auth" if response.status in (401,403) else "provider_http_error")
             if response.headers.get_content_type()!="text/event-stream":

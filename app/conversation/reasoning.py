@@ -33,8 +33,14 @@ def is_skill_request(query):
     return query == "/skill" or query.startswith("/skill ")
 
 
+def is_research_request(query):
+    return query == "/research" or query.startswith("/research ")
+
+
 def classify(query, has_history=False):
     text = query.casefold().strip()
+    if is_research_request(query):
+        return RequestPlan("deep-research", "deep research")
     if query == "/kb" or query.startswith("/kb "):
         return RequestPlan("knowledge", "external research")
     if is_skill_request(query):

@@ -209,6 +209,17 @@ class Store:
         with self.tx() as db:
             return db.execute("UPDATE messages SET text=text||? WHERE id=? AND state='streaming'",(text,mid)).rowcount
 
+    def research_progress(self, mid, stage, text):
+        with self.tx() as db:
+            changed = db.execute(
+                "UPDATE messages SET text=text||? WHERE id=? AND state='streaming'",
+                (text, mid),
+            ).rowcount
+            if changed:
+                db.execute("INSERT INTO events(message,event,time) VALUES(?,?,?)",
+                           (mid, f"research_{stage}", now()))
+            return changed
+
     def finish(self, mid, state, error=None, *, text=""):
         with self.tx() as db:
             changed = db.execute(
