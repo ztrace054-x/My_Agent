@@ -5,6 +5,8 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Protocol
 
+from .tokenizer import word_tokens
+
 CONCEPTS = {
     "recovery": ("disaster recovery", "recovering", "recovery", "restore", "restoration"),
     "rate_limit": ("rate limit", "rate limits", "throttling", "throttle", "request quota"),
@@ -35,7 +37,7 @@ class LocalConcepts:
         if not concepts:
             return {}
         filler = set("what is are how to the a an do i does can could it with for my please use prefer replies reply explain".split())
-        concepts.update({"word:" + term: 0.8 for term in set(re.findall(r"[^\W_]+", text)) - filler})
+        concepts.update({"word:" + term: 0.8 for term in set(word_tokens(text)) - filler})
         return concepts
 
 

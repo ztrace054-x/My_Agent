@@ -277,3 +277,32 @@ def test_synthetic_recovery_rehearsal(tmp_path):
         worker.join()
         server.server_close()
         server.db_lock.close()
+
+
+def test_restore_legacy_bengali_terms_preserves_source_and_audit(tmp_path, pair):
+    source = pair[0]
+    store = Store(source)
+    memory = Memory(store.tx, embedder=None)
+    ident = memory.save("personal", "", "bangla", "বাংলাদেশ চাঁদ", confirmed=True)
+    with store.tx() as db:
+        before_m = list(db.execute("SELECT * FROM owner_memories"))
+        before_audit = list(db.execute("SELECT * FROM memory_audit"))
+        db.execute("DROP TABLE memory_term_index")
+        db.execute("DELETE FROM memory_terms WHERE memory=?", (ident,))
+        db.executemany("INSERT INTO memory_terms VALUES(?,?)",
+                       ((term, ident) for term in ("ব", "ল", "দ", "শ", "bangla")))
+    archive, restored = (tmp_path / name for name in ("legacy", "restored"))
+    manifest = backup.create(source, archive)
+    assert "memory_term_index" not in manifest["databases"][backup.CHAT]["rows"]
+    before = (archive / backup.CHAT).read_bytes()
+    assert backup.verify(archive) == manifest
+    result = backup.restore(archive, restored)
+    assert result["rows"]["memory_term_index"] == 1
+    assert result["rows"]["memory_terms"] == manifest["databases"][backup.CHAT]["rows"]["memory_terms"] - 2
+    assert (archive / backup.CHAT).read_bytes() == before
+    recovered = Store(Path(result["conversation_database"]))
+    assert recovered.memory_terms_rebuilt is None
+    assert [row["id"] for row in Memory(recovered.tx, embedder=None).search("বাংলাদেশ", "")] == [ident]
+    with recovered.tx(False) as db:
+        assert list(db.execute("SELECT * FROM owner_memories")) == before_m
+        assert list(db.execute("SELECT * FROM memory_audit")) == before_audit

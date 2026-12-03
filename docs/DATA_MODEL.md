@@ -19,6 +19,7 @@ The server and conversation engine write through `app.conversation.store`. Chat 
 
 - `owner_memories` — `id`, `owner`, `project`, `category`, `topic`, `content`, `normalized`, `share`, `source`, created/updated times, `expires`, `version`.
 - `memory_terms` — composite key `term`, `memory`; the memory reference cascades on deletion.
+- `memory_term_index` — singleton tokenizer-version marker; startup or first CLI use rebuilds only `memory_terms` in one transaction if the marker is absent. Legacy backups still verify and rebuild on restore.
 - `memory_audit` — `id`, `owner`, `operation`, `affected`, `time`.
 
 `app.conversation.memory` owns the schema and writes, including audit rows. `app.conversation.memory_cli` invokes those writes and ensures the schema on the existing conversation database. Expired records are excluded from search. Confirmed deletion removes records and their terms. Automatic purging of expired rows or audit records is unclear. Memory is included in the conversation backup.

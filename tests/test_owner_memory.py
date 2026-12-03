@@ -77,3 +77,68 @@ def test_expiry_and_cli_access(fixture):
     path.chmod(0o644)
     with pytest.raises(ValueError):
         local_memory(path)
+
+
+def test_bengali_exact_memory_search(fixture):
+    _, store, m = fixture
+    ident = m.save("personal", "", "bangla", "বাংলাদেশ চাঁদ সংস্কৃতি দৃষ্টান্ত",
+                   confirmed=True)
+    exact = Memory(store.tx, embedder=None)
+    for term in ("বাংলাদেশ", "চাঁদ", "সংস্কৃতি", "দৃষ্টান্ত"):
+        assert [row["id"] for row in exact.search(term, "")] == [ident]
+    assert exact.search("ল", "") == []
+
+
+def test_fresh_memory_index_skips_startup_rebuild(fixture):
+    path, store, _ = fixture
+    assert store.memory_terms_rebuilt == 0
+    with store.tx(False) as db:
+        assert tuple(db.execute("SELECT singleton,version FROM memory_term_index").fetchone()) == (1, 2)
+        assert db.execute("SELECT COUNT(*) FROM memory_terms").fetchone()[0] == 0
+    assert Store(path).memory_terms_rebuilt is None
+
+
+@pytest.mark.parametrize("first", ["startup", "cli"])
+def test_legacy_terms_migrate_once_without_changing_memories_or_audit(fixture, first):
+    path, store, m = fixture
+    ident = m.save("decision", "my_agent", "sora-notes", "বাংলাদেশ চাঁদ",
+                   confirmed=True, share=True)
+    with store.tx() as db:
+        owner_rows = list(db.execute("SELECT * FROM owner_memories"))
+        audit_rows = list(db.execute("SELECT * FROM memory_audit"))
+        db.execute("DROP TABLE memory_term_index")
+        db.execute("DELETE FROM memory_terms")
+        db.executemany("INSERT INTO memory_terms VALUES(?,?)", ((term, ident) for term in ("ব", "ল", "দ", "শ")))
+    if first == "startup":
+        assert Store(path).memory_terms_rebuilt == 5
+    else:
+        assert local_memory(path).search("বাংলাদেশ", "my_agent")[0]["id"] == ident
+    with store.tx() as db:
+        results = {row[0] for row in db.execute("SELECT term FROM memory_terms WHERE memory=?", (ident,))}
+        assert results == {"বাংলাদেশ", "চাঁদ", "sora", "notes", "agent"}
+        assert list(db.execute("SELECT * FROM owner_memories")) == owner_rows
+        assert list(db.execute("SELECT * FROM memory_audit")) == audit_rows
+        db.execute("""CREATE TRIGGER no_rebuild BEFORE DELETE ON memory_terms
+                      BEGIN SELECT RAISE(ABORT, 'migration ran twice'); END""")
+    assert Store(path).memory_terms_rebuilt is None
+    assert local_memory(path).search("বাংলাদেশ", "my_agent")[0]["id"] == ident
+
+
+def test_failed_rebuild_rolls_back_terms_and_marker(fixture):
+    import sqlite3
+
+    path, store, m = fixture
+    ident = m.save("personal", "", "bangla", "বাংলাদেশ", confirmed=True)
+    with store.tx() as db:
+        db.execute("DROP TABLE memory_term_index")
+        db.execute("DELETE FROM memory_terms")
+        db.execute("INSERT INTO memory_terms VALUES (?,?)", ("ব", ident))
+        db.execute("""CREATE TRIGGER block_rebuild BEFORE INSERT ON memory_terms
+                      BEGIN SELECT RAISE(ABORT, 'synthetic index failure'); END""")
+    with pytest.raises(sqlite3.IntegrityError, match="synthetic index failure"):
+        Store(path)
+    with store.tx() as db:
+        assert [row[0] for row in db.execute("SELECT term FROM memory_terms")] == ["ব"]
+        assert db.execute("SELECT 1 FROM sqlite_schema WHERE name='memory_term_index'").fetchone() is None
+        db.execute("DROP TRIGGER block_rebuild")
+    assert Store(path).memory_terms_rebuilt == 2

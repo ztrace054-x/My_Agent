@@ -3,6 +3,8 @@ import os
 import re
 from dataclasses import dataclass
 
+from .tokenizer import word_tokens
+
 
 @dataclass(frozen=True)
 class TaskPlan:
@@ -48,9 +50,10 @@ def select_history(history, budget):
     remaining = budget - sum(len(history[i]["text"]) for i in required)
     if remaining < 0:
         return history  # Prefer continuity when a smaller window cannot protect required material.
-    terms = set(re.findall(r"\w+", history[-1]["text"].casefold()))
+    terms = set(word_tokens(history[-1]["text"].casefold(), keep_underscore=True))
     def rank(i):
-        words = set(re.findall(r"\w+", (history[i-1]["text"] + " " + history[i]["text"]).casefold()))
+        words = set(word_tokens((history[i-1]["text"] + " " + history[i]["text"]).casefold(),
+                                keep_underscore=True))
         return len(terms & words), i
     for i in sorted(set(range(len(history))) - required, key=rank, reverse=True):
         size = len(history[i]["text"])

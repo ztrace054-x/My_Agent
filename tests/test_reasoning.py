@@ -230,3 +230,28 @@ def test_prompt_budget_keeps_whole_citable_passages():
                                 knowledge=json.dumps(passages, ensure_ascii=False), budget=5000)
     assert json.loads(prompt.knowledge) == passages[:1]
     assert "K1" in prompt.messages[1]["content"] and "K2" not in prompt.messages[1]["content"]
+
+
+def test_history_ranks_whole_bengali_words_above_fragments():
+    from app.conversation.context import select_history
+
+    target = {"role": "assistant", "text": "বাংলাদেশ"}
+    fragments = {"role": "assistant", "text": "ব ল দ শ "}
+    history = [
+        {"role": "user", "text": "one"}, target,
+        {"role": "user", "text": "two"}, fragments,
+        {"role": "user", "text": "three"}, {"role": "assistant", "text": "three"},
+        {"role": "user", "text": "four"}, {"role": "assistant", "text": "four"},
+        {"role": "user", "text": "বাংলাদেশ"},
+    ]
+    budget = sum(len(row["text"]) for row in history) - len(fragments["text"])
+    selected = select_history(history, budget)
+    assert target in selected and fragments not in selected
+
+
+def test_skill_triggers_respect_bengali_combining_boundaries():
+    registry = Registry()
+    assert registry.select("একটি নিরাপত্তা প্রতিবেদন লিখো") == "evidence-report"
+    assert registry.select("নিরাপত্তা প্রতিবেদনে তথ্য আছে") is None
+    assert registry.select("an evidence report, please") == "evidence-report"
+    assert registry.select("an evidence_report, please") is None
