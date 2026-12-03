@@ -10,6 +10,11 @@ let current             ={id:'',title:'',messages:[]};
 let recent               =[], provider               ={provider:'',model:'',state:'DISCONNECTED'};
 const PAGE_SIZE=100;
 let moreChats=false,moreMessages=false,chatOffset=0;
+let deepResearch=false,activeResearch=false;
+const RESEARCH_PREFIX='/research ';
+const MESSAGE_LIMIT=4000;
+const researchCommand=(text       )=>text==='/research'||text.startsWith(RESEARCH_PREFIX);
+const outgoingText=(text       ,enabled        )=>enabled&&!researchCommand(text.trim())?RESEARCH_PREFIX+text.trim():text;
 let active='',pending                                         =null,loading=false;
 let section='Conversation',file='',draft='',busy=false,error='',partial='',selectedFinding='',enter=true,settingsTab='AI Providers';
 const assistant=()=>provider.state==='DEMO / MOCK'?'SORA · DEMO / MOCK':'SORA';
@@ -54,9 +59,21 @@ function chrome(){
 }
 function findingCards(){return findings.map(f=>'<button class="finding" data-find="'+f.id+'"><span class="meta">'+f.id+'　·　DEMO</span><b>'+f.title+'</b><span class="severity '+f.severity+'">'+f.severity+'</span></button>').join('');}
 function welcome(){return '<div class="welcome"><div class="welcome-mark">S</div><div class="eyebrow">YOUR PERSONAL AI WORKSPACE</div><h1>What’s on your mind?</h1><p>A clear space to explore ideas, solve problems,<br class="desktop"> and move your work forward with SORA.</p><div class="prompts">'+[['Projects','Make a plan','Help me break a project into clear next steps'],['code','Work through code','Help me understand a piece of code'],['Conversation','Explore an idea','Help me think through a new idea']].map(([i,t,p])=>'<button data-prompt="'+p+'">'+icon(i)+'<b>'+t+'</b><span>↗</span></button>').join('')+'</div></div>';}
-function bubble(m        ){return '<article class="msg '+(m.role==='user'?'user':'assistant')+'"><div class="message-heading"><span class="message-avatar">'+(m.role==='user'?'SA':'S')+'</span><b>'+(m.role==='user'?'You':esc(assistant()))+'</b><time>'+new Date(m.time).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+'</time></div><div class="message-body">'+markdown(m.text)+(m.role==='assistant'&&m.state!=='completed'?'<div class="message-state">'+esc(m.state)+(m.error&&m.error!==m.state?' · '+esc(m.error):'')+'</div>':'')+'</div></article>';}
+function researchTurn(index       ){
+ const request=current.messages[index-1];
+ return request?.role==='user'&&researchCommand(request.text);
+}
+function messageState(m        ,research        ){
+ if(research){
+   if(m.state==='cancelled')return 'Research cancelled.';
+   if(m.error==='research_quota'||m.error==='groq_quota_stop')return 'Research quota reached.';
+   if(m.error==='provider_timeout')return 'Research timed out.';
+ }
+ return m.state+(m.error&&m.error!==m.state?' · '+m.error:'');
+}
+function bubble(m        ,research        ){return '<article class="msg '+(m.role==='user'?'user':'assistant')+'"><div class="message-heading"><span class="message-avatar">'+(m.role==='user'?'SA':'S')+'</span><b>'+(m.role==='user'?'You':esc(assistant()))+'</b><time>'+new Date(m.time).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+'</time></div><div class="message-body">'+markdown(m.text)+(m.role==='assistant'&&m.state!=='completed'?'<div class="message-state">'+esc(messageState(m,research))+'</div>':'')+'</div></article>';}
 function chat(){
- $('#main').innerHTML='<div class="chat" aria-busy="'+(loading||busy)+'"><div class="scroll" id="thread">'+(loading?'<div class="loading" role="status">Loading conversation…</div>':'')+(current.messages.length?current.messages.map(bubble).join(''):welcome())+(busy?'<article class="msg assistant" id="live"><div class="message-heading"><span class="message-avatar">S</span><b>'+esc(assistant())+'</b><span class="thinking">Thinking</span></div><div class="message-body" id="stream">'+(partial?markdown(partial):'Waiting for provider…')+'</div></article>':'')+'</div><div class="compose"><label class="sr" for="draft">Message</label><textarea id="draft" maxlength="4000" rows="2" placeholder="Message SORA…"></textarea><div id="fileName"></div><div class="tools"><button id="attach" aria-label="Select an attachment">'+icon('attach')+'</button><input type="file" id="file" hidden><span>'+esc(provider.model||provider.provider||'Local assistant')+'</span>'+(active?'<button id="cancel">Cancel</button>':'')+'<button id="send"  aria-label="Send message">'+icon('send')+'</button></div></div><div class="hint '+(error?'has-error':'')+'" role="status">'+(esc(error)||(busy?'Waiting for response…':'Saved locally · Enter to send · Shift + Enter for a new line'))+'</div></div>';
+ $('#main').innerHTML='<div class="chat" aria-busy="'+(loading||busy)+'"><div class="scroll" id="thread">'+(loading?'<div class="loading" role="status">Loading conversation…</div>':'')+(current.messages.length?current.messages.map((m,i)=>bubble(m,researchTurn(i))).join(''):welcome())+(busy?'<article class="msg assistant" id="live"><div class="message-heading"><span class="message-avatar">S</span><b>'+esc(assistant())+'</b><span class="thinking">'+(activeResearch?'Researching':'Thinking')+'</span></div><div class="message-body" id="stream"'+(activeResearch?' role="log" aria-live="polite"':'')+'>'+(partial?markdown(partial):activeResearch?'Waiting for research progress…':'Waiting for provider…')+'</div></article>':'')+'</div><div class="compose"><label class="sr" for="draft">Message</label><textarea id="draft" maxlength="4000" rows="2" placeholder="Message SORA…"></textarea><div id="fileName"></div><div class="tools"><button id="attach" aria-label="Select an attachment">'+icon('attach')+'</button><input type="file" id="file" hidden><span>'+esc(provider.model||provider.provider||'Local assistant')+'</span><label for="deep-research"><input type="checkbox" id="deep-research"> Deep research</label>'+(active?'<button id="cancel">Cancel</button>':'')+'<button id="send"  aria-label="Send message">'+icon('send')+'</button></div></div><div class="hint '+(error?'has-error':'')+'" role="status">'+(esc(error)||(busy?'Waiting for response…':'Saved locally · Enter to send · Shift + Enter for a new line'))+'</div></div>';
  if(moreMessages&&current.messages.length){
    const older=document.createElement('button');
    older.textContent='Older messages';older.disabled=busy||loading;
@@ -64,9 +81,19 @@ function chat(){
    $('#thread').prepend(older);
  }
  const input=$('#draft')                       ;input.value=draft;input.disabled=busy||loading;
- const send=$('#send')                     ;send.disabled=busy||loading||!draft.trim();
- input.oninput=()=>{draft=input.value;send.disabled=!draft.trim()||busy;};
- input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&enter){e.preventDefault();void submit();}};
+ const send=$('#send')                     ;
+ const research=$('#deep-research')                    ;research.checked=deepResearch;research.disabled=busy||loading;
+ const composerState=()=>{
+   input.maxLength=deepResearch&&!researchCommand(draft.trim())?MESSAGE_LIMIT-RESEARCH_PREFIX.length:MESSAGE_LIMIT;
+   input.placeholder=deepResearch?'Ask a research question…':'Message SORA…';
+   const tooLong=outgoingText(draft,deepResearch).length>MESSAGE_LIMIT;
+   input.setCustomValidity(tooLong?'Shorten the message to fit the research command.':'');
+   send.disabled=busy||loading||!draft.trim()||tooLong;
+ };
+ research.onchange=()=>{deepResearch=research.checked;composerState();};
+ input.oninput=()=>{draft=input.value;composerState();};
+ composerState();
+ input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&enter){e.preventDefault();if(input.reportValidity())void submit();}};
  send.onclick=()=>void submit();
  if($('#cancel'))$('#cancel').onclick=async()=>{try{await api('messages/'+active+'/cancel',{});}catch{error='Cancellation could not be confirmed.';render();}};
  $('#attach').onclick=()=>$('#file').click();
@@ -75,8 +102,13 @@ function chat(){
  showFile();if(current.messages.length)$('#thread').scrollTop=$('#thread').scrollHeight;
 }
 function showFile(){const box=$('#fileName');box.textContent=file?'Local only (not sent) · '+file+'　':'';if(file&&!busy){const b=document.createElement('button');b.textContent='×';b.setAttribute('aria-label','Remove attachment');b.onclick=()=>{file='';showFile();};box.appendChild(b);}}
-function explain(e        ){
+function explain(e        ,research=false){
  const code=e instanceof Error?e.message:'service_error';
+ if(research){
+   if(code==='research_quota'||code==='groq_quota_stop')return 'Research stopped because the provider quota was reached. Try again later.';
+   if(code==='provider_timeout')return 'Research timed out. Try a narrower question.';
+   if(code==='cancelled')return 'Research cancelled. The conversation was saved.';
+ }
  if(code==='provider_not_configured')return 'Set the selected provider’s API key on the server (GEMINI_API_KEY or GROQ_API_KEY), then restart.';
  if(code==='invalid_provider_configuration')return 'Check the provider URL, name, model and timeout on the server, then restart.';
  if(code==='groq_quota_stop')return 'Groq quota reached. Requests are paused pending owner review.';
@@ -108,38 +140,47 @@ async function loadOlder(kind                   ){
    }
  }catch(e){error=explain(e);}finally{loading=false;render();}
 }
-async function watch(mid       ){
- active=mid;busy=true;partial='';render();
+async function watch(mid       ,research=false){
+ active=mid;activeResearch=research;busy=true;partial='';render();
  try{await follow(mid,text=>{partial=text;const node=document.querySelector('#stream');if(node){node.innerHTML=markdown(text);$('#thread').scrollTop=$('#thread').scrollHeight;}});
- }finally{active='';busy=false;partial='';await refresh(current.id);}
+ }finally{active='';activeResearch=false;busy=false;partial='';await refresh(current.id);}
 }
 async function openChat(cid       ,newChat=false){
  if(busy||loading)return;
  const previous=current;
+ let research=false;
  loading=true;error='';render();
  try{
    if(newChat)cid=(await api('conversations',{})).id;
    await refresh(cid);
    if(!cid && recent.length)await refresh(recent[0].id);
-   draft='';file='';pending=null;
-   const running=current.messages.find(m=>m.state==='streaming');
-   if(running){current.messages=current.messages.filter(m=>m.id!==running.id);await watch(running.id);}
- }catch(e){current=previous;error=explain(e);}finally{loading=false;render();}
+   draft='';file='';pending=null;deepResearch=false;
+   const running=current.messages.findIndex(m=>m.state==='streaming');
+   if(running!==-1){
+     research=researchTurn(running);
+     const mid=current.messages[running].id;
+     current.messages=current.messages.filter(m=>m.id!==mid);
+     await watch(mid,research);
+   }
+ }catch(e){if(!research)current=previous;error=explain(e,research);}finally{loading=false;render();}
 }
 async function submit(){
  if(busy||loading||!draft.trim())return;
+ const text=outgoingText(draft,deepResearch);
+ if(text.length>MESSAGE_LIMIT)return;
+ const research=researchCommand(text.trim());
  const cloud=["GroqCloud","Gemini"].includes(provider.provider);
  if(cloud&&!window.confirm("Approve sending this message and recent conversation history to "+provider.provider+"? Continue only for data authorized for this provider."))return;
- busy=true;error='';render();
+ busy=true;activeResearch=research;error='';render();
  try{
    if(!current.id)current={...await api('conversations',{}),messages:[]};
-   if(!pending||pending.cid!==current.id||pending.text!==draft)pending={cid:current.id,text:draft,key:requestId()};
-   const result=await api('conversations/'+current.id+'/messages',{text:draft,request_id:pending.key,...(cloud?{approved_context:true}:{})});
+   if(!pending||pending.cid!==current.id||pending.text!==text)pending={cid:current.id,text,key:requestId()};
+   const result=await api('conversations/'+current.id+'/messages',{text,request_id:pending.key,...(cloud?{approved_context:true}:{})});
    draft='';file='';pending=null;
    await refresh(current.id);current.messages=current.messages.filter(m=>m.id!==result.id);
-   await watch(result.id);
- }catch(e){error=explain(e);try{await refresh(current.id);}catch{provider.state='DISCONNECTED';}}
- finally{busy=false;render();if(section==='Conversation')$('#draft').focus();}
+   await watch(result.id,research);
+ }catch(e){error=explain(e,research);try{await refresh(current.id);}catch{provider.state='DISCONNECTED';}}
+ finally{busy=false;activeResearch=false;render();if(section==='Conversation')$('#draft').focus();}
 }
 
 
