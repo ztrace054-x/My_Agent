@@ -12,8 +12,12 @@ class TaskPlan:
     source: str
 
 
-def plan_task(text):
+def plan_task(text, *, hints=None):
     query = text.casefold()
+    if hints is None:
+        from .task_language import bengali_hints
+
+        hints = bengali_hints(text)
     rules = (
         ("explicit tool", "requested source", r"\b(use|call|run) (the )?(tool|browser|search|calculator)\b"),
         ("external research", "external if necessary", r"\b(search the web|look up|latest|current price|verify online)\b"),
@@ -22,7 +26,8 @@ def plan_task(text):
         ("complex reasoning", "conversation first", r"\b(compare|tradeoffs?|trade-offs?|plan|analyze)\b"),
     )
     for category, source, pattern in rules:
-        if re.search(pattern, query):
+        if (category in hints or (category == "coding" and "debugging" in hints)
+                or re.search(pattern, query)):
             return TaskPlan(category, source)
     return TaskPlan("conversation", "conversation first")
 

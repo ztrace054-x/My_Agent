@@ -31,3 +31,25 @@ def test_budget_and_distribution(monkeypatch):
     with pytest.raises(ValueError): context_budget()
     assert distribution(range(9))["median"] is None
     assert distribution(range(20))=={"samples":20,"median":9.5,"p95":18}
+
+
+@pytest.mark.parametrize(("bangla", "english", "category"), [
+    ("ব্রাউজার ব্যবহার করো", "Use the browser", "explicit tool"),
+    ("সর্বশেষ খবর খুঁজে দেখো", "Look up the latest news", "external research"),
+    ("দুর্বলতা নিয়ে নিরাপত্তা বিশ্লেষণ করো", "Analyze the security vulnerability", "security analysis"),
+    ("এই কোডটা দেখাও", "Show the code", "coding"),
+    ("দুটো তুলনা করো", "Compare both options", "complex reasoning"),
+    ("এই কোডটা ডিবাগ করো", "Debug this code", "coding"),
+    ("বিষয়টা নিয়ে গবেষণা করো", "Research this topic", "conversation"),
+    ("পড়ো, তারপর বলো", "Read, then explain", "conversation"),
+])
+def test_bengali_task_category_matches_english(bangla, english, category):
+    assert plan_task(bangla) == plan_task(english)
+    assert plan_task(bangla).category == category
+
+
+def test_bengali_priority_whitespace_and_canonical_spellings():
+    assert plan_task("ব্রাউজার  ব্যবহার করে সর্বশেষ খবর খুঁজে দেখো").category == "explicit tool"
+    assert plan_task("ওয়েব সার্চ করো").category == "external research"
+    assert plan_task("ওয়েব সার্চ করো").category == "external research"
+    assert plan_task("নিরাপত্তা নিয়ে কোডটা বিশ্লেষণ করো").category == "security analysis"

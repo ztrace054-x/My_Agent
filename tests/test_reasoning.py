@@ -68,6 +68,59 @@ def test_routes_through_the_existing_engine(service, query, kind):
     assert len(prompt.plan.steps) <= 3
 
 
+@pytest.mark.parametrize(("bangla", "english", "kind"), [
+    ("ব্রাউজার ব্যবহার করো", "Use the browser", "multi-step"),
+    ("সর্বশেষ খবর খুঁজে দেখো", "Look up the latest news", "research"),
+    ("নিরাপত্তা পর্যালোচনা করো", "Review security", "multi-step"),
+    ("ইউনিট টেস্ট লেখো", "Write a unit test", "coding"),
+    ("দুটো তুলনা করো", "Compare both options", "multi-step"),
+    ("এই কোডটা ডিবাগ করো", "Debug this code", "debugging"),
+    ("বিষয়টা নিয়ে গবেষণা করো", "Research the topic", "research"),
+    ("পড়ো, তারপর বলো", "Read, then explain", "multi-step"),
+])
+def test_bengali_turn_plan_matches_english(bangla, english, kind):
+    actual = reasoning.classify(bangla)
+    assert actual == reasoning.classify(english)
+    assert actual.kind == kind and actual.steps == reasoning.STEPS[kind]
+
+
+@pytest.mark.parametrize(("query", "kind", "category"), [
+    ("এই Python codeটা ডিবাগ করো", "debugging", "coding"),
+    ("এই এররটা দেখো, তারপর explain", "debugging", "coding"),
+    ("Debug এই নিরাপত্তা রিপোর্ট", "debugging", "security analysis"),
+    ("নিরাপত্তা দেখে কোড লেখো", "coding", "security analysis"),
+    ("এই দুইটি framework তুলনা করো", "multi-step", "complex reasoning"),
+    ("Please find the সর্বশেষ release", "research", "external research"),
+    ("/research এই কোডটা ডিবাগ করো", "deep-research", "deep research"),
+    ("/kb তুলনা করো", "knowledge", "external research"),
+    ("/skill গবেষণা করো", "approved-skill", "explicit tool"),
+])
+def test_bengali_mixed_language_and_route_priority(query, kind, category):
+    plan = reasoning.classify(query)
+    assert (plan.kind, plan.category) == (kind, category)
+
+
+@pytest.mark.parametrize("query", [
+    "তুমি কেমন আছো?",
+    "আজ আমার রক্তের টেস্ট আছে।",
+    "টুল ব্যবহারে সে দক্ষ।",  # The following vowel sign continues the matched word.
+    "এই তুলনামূলক ছবিটা সুন্দর।",
+    "মৌকোডাক শুনেছি।",
+])
+def test_bengali_ordinary_chat_and_substrings_stay_direct(query):
+    assert reasoning.classify(query) == reasoning.RequestPlan("direct", "conversation")
+
+
+def test_bengali_debug_prompt_uses_existing_workflow(service):
+    engine, provider = service
+    query = "এই কোডটা ডিবাগ করো"
+    assert turn(engine, engine.store.create()["id"], query) == "Synthetic answer"
+    prompt, = provider.prompts
+    assert prompt.plan.kind == "debugging" and prompt.plan.category == "coding"
+    assert prompt.messages[-1] == {"role": "user", "content": query}
+    assert all(step in prompt.messages[0]["content"] for step in reasoning.STEPS["debugging"])
+
+
 def test_ambiguous_first_turn_requests_clarification_without_provider(service):
     engine, provider = service
     cid = engine.store.create()["id"]
