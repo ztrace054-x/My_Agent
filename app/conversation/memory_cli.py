@@ -8,10 +8,10 @@ from pathlib import Path
 import sqlite3
 import stat
 
-from .memory import CATEGORIES, Memory, SCHEMA
+from .memory import CATEGORIES, Memory, SCHEMA, rebuild_term_index
 
 
-def local_db(path, schema):
+def local_db(path, schema, *, after_schema=None):
     path=path.expanduser()
     info=path.lstat()
     if (not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode & 0o077
@@ -36,11 +36,13 @@ def local_db(path, schema):
             raise ValueError("Expected an existing SORA database")
         for statement in schema:
             db.execute(statement)
+        if after_schema is not None:
+            after_schema(db)
     return tx
 
 
 def local_memory(path):
-    return Memory(local_db(path, SCHEMA))
+    return Memory(local_db(path, SCHEMA, after_schema=rebuild_term_index))
 
 
 def main():

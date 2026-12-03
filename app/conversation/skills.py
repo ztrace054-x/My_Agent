@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 from copy import deepcopy
 
+from .tokenizer import contains_phrase
 from .workspace_tools import PATH_SCHEMA, PROFILES, READ_PERMISSION, metadata
 
 ROOT = Path(__file__).resolve().parents[2] / "config" / "skills"
@@ -53,7 +54,7 @@ class Registry:
         folded = query.casefold()
         matches = [(len(trigger), name) for name, entry in self.entries.items()
                    for trigger in entry["triggers"]
-                   if re.search(r"(?<!\w)" + re.escape(trigger.casefold()) + r"(?!\w)", folded)]
+                   if contains_phrase(folded, trigger.casefold())]
         return max(matches)[1] if matches else None
 
     def discover(self, query=None):

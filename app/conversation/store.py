@@ -2,7 +2,7 @@
 import sqlite3
 from pathlib import Path
 from .knowledge import SCHEMA as KNOWLEDGE_SCHEMA
-from .memory import SCHEMA as MEMORY_SCHEMA
+from .memory import SCHEMA as MEMORY_SCHEMA, rebuild_term_index
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -52,6 +52,7 @@ class Store:
                 db.execute("ALTER TABLE model_usage ADD COLUMN task_category TEXT")
             for statement in (*MEMORY_SCHEMA, *KNOWLEDGE_SCHEMA):
                 db.execute(statement)
+            self.memory_terms_rebuilt = rebuild_term_index(db)
             db.execute("INSERT INTO events(message,event,time) SELECT id,'interrupted',? FROM messages WHERE state='streaming'", (now(),))
             db.execute("UPDATE messages SET state='interrupted',error='server_restart' WHERE state='streaming'")
 

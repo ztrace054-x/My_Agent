@@ -18,6 +18,7 @@ import time
 from app.core.config import unique_object
 
 from .auth import OwnerAuth, auth_path, private_file
+from .memory import MEMORY_TERM_INDEX_VERSION
 from .store import Problem, Store
 
 CHAT = "conversations.sqlite3"
@@ -109,6 +110,13 @@ def verify_database(path, kind):
                     raise RecoveryError("Incomplete conversation schema")
             counts = {table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
                       for table in CHAT_TABLES}
+            # Old backups do not contain a marker; their original manifest still verifies.
+            if "memory_term_index" in tables:
+                if db.execute("SELECT singleton, version FROM memory_term_index").fetchall() != [
+                    (1, MEMORY_TERM_INDEX_VERSION)
+                ]:
+                    raise RecoveryError("Invalid memory term index metadata")
+                counts["memory_term_index"] = 1
             counts["streaming"] = db.execute("SELECT count(*) FROM messages WHERE state='streaming'").fetchone()[0]
         else:
             if not {"owner", "sessions", "failures"} <= tables:
@@ -268,12 +276,15 @@ def restore(backup, destination):
             shutil.copyfile(backup / kind, target)
             if verify_database(target, kind) != manifest["databases"][kind]:
                 raise RecoveryError("Staged copy differs from backup")
-        Store(chat)  # Apply the normal startup repair for interrupted streaming turns.
+        store = Store(chat)  # Apply normal startup repairs on the staged copy.
         OwnerAuth(owner).revoke()
         chat_rows = verify_database(chat, CHAT)["rows"]
         expected = dict(manifest["databases"][CHAT]["rows"])
         expected["events"] += expected["streaming"]
         expected["streaming"] = 0
+        if store.memory_terms_rebuilt is not None:
+            expected["memory_terms"] = store.memory_terms_rebuilt
+            expected["memory_term_index"] = 1
         owner_rows = verify_database(owner, AUTH)["rows"]
         if chat_rows != expected or owner_rows["sessions"] != 0:
             raise RecoveryError("Restored data or session state did not verify")

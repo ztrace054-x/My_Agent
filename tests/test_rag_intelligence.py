@@ -157,3 +157,35 @@ def test_embedding_below_threshold_does_not_supply_evidence(tmp_path):
     kb.ingest(path, approve=True, share=True)
     assert kb.context("automobile") == "[]"
     assert kb.search("maintenance", shared=True)
+
+
+def test_bengali_word_concepts_keep_combining_marks():
+    from app.conversation.retrieval import LocalConcepts
+
+    assert LocalConcepts().embed("Recovery বাংলাদেশ চাঁদ সংস্কৃতি দৃষ্টান্ত") == {
+        "concept:recovery": 1.0, "word:বাংলাদেশ": 0.8, "word:চাঁদ": 0.8,
+        "word:সংস্কৃতি": 0.8, "word:দৃষ্টান্ত": 0.8,
+    }
+
+
+def test_english_tokenization_regression():
+    import re
+    from app.conversation.retrieval import LocalConcepts
+    from app.conversation.tokenizer import word_tokens
+
+    sample = "Alpha__beta2026,don't Wi-Fi 42 _under_"
+    assert list(word_tokens(sample.casefold())) == re.findall(r"[^\W_]+", sample.casefold())
+    assert list(word_tokens(sample, keep_underscore=True)) == re.findall(r"\w+", sample)
+    assert LocalConcepts().embed("Please explain recovery for Alpha_beta") == {
+        "concept:recovery": 1.0, "word:alpha": 0.8, "word:beta": 0.8,
+    }
+    assert list(word_tokens("\u0981বাংলা_চাঁদ")) == ["বাংলা", "চাঁদ"]
+
+
+def test_bengali_shared_document_uses_existing_fts_path(tmp_path):
+    kb = Knowledge(Store(tmp_path / "db").tx, embedder=None)
+    passage = "বাংলাদেশের জাতীয় ফুল শাপলা। বাংলাদেশ নদীমাতৃক দেশ।"
+    document = kb.ingest_upload("bangla.txt", passage.encode(), approve=True, share=True)
+    [source] = json.loads(kb.context("বাংলাদেশ শাপলা"))
+    assert (source["document"], source["match"], source["body"]) == (document, "keyword", passage)
+    assert kb.search("অনুপস্থিত", shared=True) == []
