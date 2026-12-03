@@ -31,3 +31,5 @@ The original Gemini server returned SORA_LIVE_OK. The feature checkout sent the 
 Final tests: 298 backend tests and 9 subtests passed. The frontend test command passed, and Chrome regression checks passed on four widths against the final backend. The web directory has no diff from eb5b9e4. No UI rebuild, deployment or push was performed.
 
 The repository inventory records 16 projects. It is a triage record, not comprehensive dependency, license, or malicious-content clearance. One reporting candidate explicitly requests working credentials in report examples; it was rejected in favor of the local redacting template. For further work, complete individual defensive skill and per-file license reviews, then evaluate identity, bilingual responses and injection handling behaviorally with a small consented model-evaluation set. Current prompt tests verify assembly and instruction content, not guaranteed model behavior. Rollout to the owner service remains a separate decision.
+
+For the optional `/research` turn, see [Deep research](SORA_DEEP_RESEARCH.md).
