@@ -23,7 +23,7 @@ from app.core.config import unique_object, reject_constant
 from .store import Store, Problem
 from .engine import Engine
 from .documents import MAX_TEXT
-from .providers import configured_provider, ProviderRouter
+from .providers import configured_provider, configured_provider_options, ProviderRouter
 from .operations import configure, event
 
 ASSETS=Path(__file__).resolve().parents[2]/"web/dist"
@@ -251,7 +251,7 @@ class Handler(BaseHTTPRequestHandler):
                     for row in engine.knowledge.list()
                 ])
             if path=="provider":
-                return self.reply(200,engine.router.status())
+                return self.reply(200,engine.router.status(include_options=True))
             if path=="conversations":
                 return self.reply(200,store.list(limit=PAGE_SIZE, offset=page or 0))
             if m:=re.fullmatch("conversations/("+ID+")",path):
@@ -276,6 +276,20 @@ class Handler(BaseHTTPRequestHandler):
                 if not engine.knowledge.delete(m[1], approve=True):
                     raise Problem(404, "not_found")
                 return self.reply(200, {"deleted": m[1]})
+            if path=="provider":
+                name = obj.get("provider")
+                if set(obj) != {"provider"} or type(name) is not str:
+                    raise Problem(400, "invalid_provider_selection")
+                with engine.lock:
+                    previous, target = engine.router.select(name)
+                    if target is None:
+                        raise Problem(400, "provider_not_available")
+                    if previous is not target:
+                        event("provider_switched", "http", request_id=self.correlation,
+                              from_profile=engine.router.profile(previous),
+                              to_profile=engine.router.profile(target))
+                    status = engine.router.status(include_options=True)
+                return self.reply(200, status)
             if path=="conversations" and not obj:
                 return self.reply(201,store.create())
             if (m:=re.fullmatch("conversations/("+ID+")/delete",path)) and not obj:
@@ -283,19 +297,24 @@ class Handler(BaseHTTPRequestHandler):
             if (m:=re.fullmatch("conversations/("+ID+")/rename",path)) and set(obj)=={"title"}:
                 return self.reply(200,store.rename(m[1],obj["title"], limit=PAGE_SIZE))
             if m:=re.fullmatch("conversations/("+ID+")/messages",path):
-                if engine.router.provider.name in ("GroqCloud", "Gemini") and obj.pop("approved_context",None) is not True:
-                    raise Problem(403,"context_approval_required")
-                text=obj.get("text")
-                request=obj.get("request_id")
-                if set(obj)!={"text","request_id"} or type(text)!=str or not text.strip() or len(text)>4000 or type(request)!=str:
-                    raise Problem(400,"invalid_message")
-                try:
-                    text.encode("utf-8")
-                    if str(uuid.UUID(request))!=request:
-                        raise ValueError
-                except ValueError:
-                    raise Problem(400,"invalid_message") from None
-                return self.reply(202,{"id":engine.submit(m[1],request,text.strip(),started,self.correlation)})
+                with engine.lock:
+                    active = engine.router.provider.name
+                    if "approved_provider" in obj and obj.pop("approved_provider") != active:
+                        raise Problem(409, "provider_changed")
+                    if active in ("GroqCloud", "Gemini") and obj.pop("approved_context", None) is not True:
+                        raise Problem(403,"context_approval_required")
+                    text=obj.get("text")
+                    request=obj.get("request_id")
+                    if set(obj)!={"text","request_id"} or type(text)!=str or not text.strip() or len(text)>4000 or type(request)!=str:
+                        raise Problem(400,"invalid_message")
+                    try:
+                        text.encode("utf-8")
+                        if str(uuid.UUID(request))!=request:
+                            raise ValueError
+                    except ValueError:
+                        raise Problem(400,"invalid_message") from None
+                    mid = engine.submit(m[1], request, text.strip(), started, self.correlation)
+                return self.reply(202, {"id": mid})
             if (m:=re.fullmatch("messages/("+ID+")/cancel",path)) and not obj:
                 return self.reply(200,{"state":engine.cancel(m[1])})
         raise Problem(404,"not_found")
@@ -540,7 +559,7 @@ def exclusive_lock(path):
     return lock
 
 
-def make_server(path, provider, port=8001, *, https_origin=None, proxy_socket=None):
+def make_server(path, provider, port=8001, *, https_origin=None, proxy_socket=None, provider_options=()):
     if proxy_socket is not None and https_origin is None:
         raise ValueError("A proxy socket requires an HTTPS origin")
     path = Path(path).expanduser()
@@ -571,7 +590,7 @@ def make_server(path, provider, port=8001, *, https_origin=None, proxy_socket=No
             server.origins = {host: f"http://{host}" for host in hosts}
         server.auth = auth
         server.secure = https_origin is not None
-        server.engine = Engine(Store(path), ProviderRouter(provider), max_workers=server.limits.workers)
+        server.engine = Engine(Store(path), ProviderRouter(provider, provider_options), max_workers=server.limits.workers)
         server.db_lock = lock
         server.proxy_lock = proxy_lock
         return server
@@ -671,7 +690,8 @@ def main():
         stage = "listener_or_database"
         port = int(os.environ.get("SORA_PORT", "8001"))
         server = make_server(path, provider, port=port, https_origin=os.environ.get("SORA_HTTPS_ORIGIN"),
-                             proxy_socket=os.environ.get("SORA_PROXY_SOCKET"))
+                             proxy_socket=os.environ.get("SORA_PROXY_SOCKET"),
+                             provider_options=configured_provider_options(provider))
     except (ValueError, OSError, RuntimeError, sqlite3.Error, TypeError):
         event("startup_failed", "lifecycle", level=logging.ERROR, reason=stage)
         raise SystemExit(1) from None

@@ -451,21 +451,61 @@ def configured_provider():
     except ValueError:
         return InvalidProfile()
 
-class ProviderRouter:
-    def __init__(self,provider):
-        self.provider=provider
-        self.state="DEMO / MOCK" if provider.demo else ("DISCONNECTED" if provider.configured else "NOT CONFIGURED")
-        if getattr(provider,"configuration_error",False):
-            self.state="ERROR"
-        self.lock=threading.Lock()
 
-    def status(self):
+def configured_provider_options(active):
+    try:
+        timeout = Config.load().timeout if isinstance(active, InvalidProfile) else active.timeout
+    except ValueError:
+        return ()
+    options = []
+    for factory in (Gemini, GroqFree):
+        try:
+            provider = active if isinstance(active, factory) else factory(timeout)
+        except ValueError:
+            continue
+        if provider.configured:
+            options.append(provider)
+    return options
+
+
+class ProviderRouter:
+    def __init__(self, provider, options=()):
+        self.provider = provider
+        self.options = {option.name: option for option in options if option.configured}
+        self.state = self.initial_state(provider)
+        self.lock = threading.Lock()
+
+    @staticmethod
+    def initial_state(provider):
+        if getattr(provider, "configuration_error", False):
+            return "ERROR"
+        if provider.demo:
+            return "DEMO / MOCK"
+        return "DISCONNECTED" if provider.configured else "NOT CONFIGURED"
+
+    @staticmethod
+    def profile(provider):
+        return {"provider": provider.name, "model": provider.model}
+
+    def select(self, name):
         with self.lock:
-            result=dict(provider=self.provider.name,model=self.provider.model,state=self.state)
+            previous = self.provider
+            target = self.options.get(name)
+            if target is not None and target is not previous:
+                self.provider = target
+                self.state = self.initial_state(target)
+            return previous, target
+
+    def status(self, *, include_options=False):
+        with self.lock:
+            result = dict(self.profile(self.provider), state=self.state)
+            if include_options:
+                result["available"] = [self.profile(provider) for provider in self.options.values()]
             if isinstance(self.provider,GroqFree):
                 result.update(usage=self.provider.metrics.copy(),quota_stop=self.provider.marker.exists())
             return result
-    def record(self,success):
+
+    def record(self, provider, success):
         with self.lock:
-            if not self.provider.demo:
+            if self.provider is provider and not provider.demo:
                 self.state="CONNECTED" if success else "ERROR"

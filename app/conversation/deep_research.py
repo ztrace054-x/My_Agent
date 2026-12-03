@@ -117,6 +117,12 @@ def run(provider, control, knowledge, plan, question, limits, *, prompt_budget,
     def read_model(prepared, max_tokens):
         nonlocal remaining
         control.check()
+        # The engine pins the approved provider when it admits the turn.
+        # Never fall back to the newly selected provider between research steps.
+        if getattr(provider, "configuration_error", False):
+            raise ProviderFailure("invalid_provider_configuration")
+        if not provider.configured:
+            raise ProviderFailure("provider_not_configured")
         used = 1 + sum(map(message_bytes, prepared.messages))
         if used > remaining:
             raise ProviderFailure("research_input_limit")

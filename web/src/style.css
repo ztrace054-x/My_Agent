@@ -18,3 +18,6 @@
 #kb-documents small{display:block;color:var(--muted)}
 #kb-results blockquote{margin:6px 0;padding-left:12px;border-left:3px solid var(--line);white-space:pre-wrap}
 #kb-status{color:var(--muted)}
+
+#provider-select{max-width:min(37vw,320px);padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--accent);font:inherit;font-size:12px;text-overflow:ellipsis}
+#provider-select:disabled{opacity:.8}

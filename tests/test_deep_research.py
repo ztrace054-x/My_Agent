@@ -177,3 +177,53 @@ class DeepResearch(TestCase):
         with patch.dict("os.environ", {"SORA_RESEARCH_MAX_STEPS": "6"}):
             with self.assertRaisesRegex(ValueError, "MAX_STEPS"):
                 Limits.from_env()
+
+    def test_research_keeps_starting_provider_when_owner_switches(self):
+        self.seed()
+        for deconfigured in (False, True):
+            with self.subTest(deconfigured=deconfigured):
+                starting, next_provider = Fixture(), Fixture()
+                starting.name, starting.model = "starting fixture", "model-a"
+                next_provider.name, next_provider.model = "next fixture", "model-b"
+                starting.demo = next_provider.demo = False
+                self.engine.router = ProviderRouter(starting, (next_provider,))
+                planning, resume = Event(), Event()
+                ordinary_stream = starting.stream
+                deadlines = []
+
+                def pause_after_planning(history, control):
+                    deadlines.append(control.deadline)
+                    yield from ordinary_stream(history, control)
+                    if len(starting.calls) == 1:
+                        planning.set()
+                        if not resume.wait(2):
+                            raise AssertionError("test did not release planner")
+                        control.check()
+
+                starting.stream = pause_after_planning
+                mid = self.submit()
+                try:
+                    self.assertTrue(planning.wait(2))
+                    with self.engine.lock:
+                        previous, selected = self.engine.router.select(next_provider.name)
+                        self.assertIs(previous, starting)
+                        self.assertIs(selected, next_provider)
+                        if deconfigured:
+                            starting.configured = False
+                finally:
+                    resume.set()
+                row = self.result(mid)
+                self.assertEqual((row["provider"], row["model"]), (starting.name, starting.model))
+                self.assertEqual(next_provider.calls, [])
+                self.assertEqual(self.engine.router.status()["state"], "DISCONNECTED")
+                if deconfigured:
+                    self.assertEqual((row["state"], row["error"]), ("failed", "provider_not_configured"))
+                    self.assertIn("starting provider is no longer configured", row["text"])
+                    self.assertNotIn(QUOTE, row["text"])
+                    self.assertEqual(len(starting.calls), 1)
+                else:
+                    self.assertEqual(row["state"], "completed")
+                    self.assertIn(QUOTE, row["text"])
+                    self.assertEqual([cap for _, cap in starting.calls], [256, 1280])
+                    self.assertEqual(len(deadlines), 2)
+                    self.assertEqual(deadlines[0], deadlines[1])

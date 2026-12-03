@@ -43,8 +43,8 @@ class Engine:
 
     def submit(self, cid, request, text, started=None, correlation=None):
         started = monotonic() if started is None else started
-        p = self.router.provider
         with self.lock:
+            p = self.router.provider
             if mid := self.store.lookup(cid, request, text):
                 return mid
             if self.draining:
@@ -70,7 +70,7 @@ class Engine:
 
                 control.on_attempt = observe_attempt
                 worker = threading.Thread(target=self.run,
-                    args=(cid, request, mid, control, started, correlation), daemon=True)
+                    args=(cid, request, mid, p, control, started, correlation), daemon=True)
                 self.active[mid] = (control, worker)
                 try:
                     worker.start()
@@ -153,8 +153,7 @@ class Engine:
         with self.lock:
             return not self.active
 
-    def run(self, cid, request, mid, control, started, correlation=None):
-        p = self.router.provider
+    def run(self, cid, request, mid, p, control, started, correlation=None):
         if control.deadline is None:
             control.deadline = monotonic() + p.timeout
         timer = threading.Timer(control.remaining(), control.stop, args=("provider_timeout",))
@@ -240,7 +239,7 @@ class Engine:
                 terminal_text = answer
             provider_outcome = True
         except Exception as exc:
-            allowed={"confirm_free_plan","groq_quota_stop","provider_timeout","provider_auth","provider_http_error","incomplete_response","invalid_stream","incomplete_stream","empty_response","output_limit","provider_dns_capacity","research_quota","research_input_limit"}
+            allowed={"confirm_free_plan","groq_quota_stop","provider_timeout","provider_auth","provider_http_error","incomplete_response","invalid_stream","incomplete_stream","empty_response","output_limit","provider_dns_capacity","research_quota","research_input_limit","provider_not_configured","invalid_provider_configuration"}
             if isinstance(exc, sqlite3.Error):
                 code = "storage_error"
             else:
@@ -259,6 +258,8 @@ class Engine:
                     terminal_text = {
                         "research_quota": "Research stopped: the provider rate or quota limit was reached. Try again later.",
                         "provider_timeout": "Research stopped: the time limit was reached.",
+                        "provider_not_configured": "Research stopped: the starting provider is no longer configured.",
+                        "invalid_provider_configuration": "Research stopped: the starting provider configuration is invalid.",
                         "research_input_limit": "Research stopped: the input budget was reached. Try a shorter question.",
                         "output_limit": "Research stopped: the provider output exceeded its limit.",
                     }.get(code, "Research did not finish. No unverified answer was published.")
@@ -267,7 +268,7 @@ class Engine:
             timer.join()
             try:
                 if provider_outcome is not None:
-                    self.router.record(provider_outcome)
+                    self.router.record(p, provider_outcome)
                 if self.persist(mid, state, code, correlation, terminal_text):
                     event("turn_finished", "engine", turn_id=mid, request_id=correlation,
                           reason=code or state, duration_ms=round(elapsed_ms, 1),

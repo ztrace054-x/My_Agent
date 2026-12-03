@@ -45,12 +45,12 @@ class UnixConnection(http.client.HTTPConnection):
 def service(tmp_path):
     servers = []
 
-    def start(origin=None, initialized=True):
+    def start(origin=None, initialized=True, *, provider=None, options=()):
         path = tmp_path / "chat.sqlite3"
         if initialized:
             initialize(auth_path(path), PASSWORD)
-        provider = GeminiFixture()
-        server = make_server(path, provider, 0, https_origin=origin)
+        provider = GeminiFixture() if provider is None else provider
+        server = make_server(path, provider, 0, https_origin=origin, provider_options=options)
         worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .02})
         worker.start()
         servers.append((server, worker))
@@ -127,6 +127,76 @@ def test_knowledge_http_lifecycle(service):
     assert req("POST", route, {"approve": True}, cookie)[0] == 404
     assert json.loads(req("GET", "kb", cookie=cookie)[2]) == []
     assert json.loads(req("POST", "kb/search", search, cookie)[2]) == []
+
+
+def test_owner_provider_switch(service, caplog, monkeypatch):
+    initial = GeminiFixture()
+    initial.name = "Local fixture"
+    groq = GeminiFixture()
+    groq.name, groq.model = "GroqCloud", "openai/gpt-oss-120b"
+    gemini = GeminiFixture()
+    gemini.configured = False
+    server, _, req = service(provider=initial, options=(gemini, groq))
+    engine = server.engine
+    target = {"provider": groq.name}
+    assert req("GET", "provider")[0] == 401
+    assert req("POST", "provider", target)[0] == 401
+    status, cookie, _ = req("POST", "auth/login", {"password": PASSWORD})
+    assert status == 200
+    available = [{"provider": groq.name, "model": groq.model}]
+    status, _, data = req("GET", "provider", cookie=cookie)
+    assert status == 200
+    assert json.loads(data) == {"provider": initial.name, "model": initial.model,
+                                "state": "DISCONNECTED", "available": available}
+    assert req("POST", "provider", target, cookie, {"X-MY-Agent": "0"})[0] == 403
+    assert req("POST", "provider", {"provider": gemini.name}, cookie)[0] == 400
+    assert engine.router.provider is initial
+
+    cid = engine.store.create()["id"]
+    route = f"conversations/{cid}/messages"
+    request_id = str(uuid.uuid4())
+    queued, release = threading.Event(), threading.Event()
+    run = engine.run
+
+    def hold_first(cid, request, *args):
+        if request == request_id:
+            queued.set()
+            release.wait(5)
+        return run(cid, request, *args)
+
+    monkeypatch.setattr(engine, "run", hold_first)
+    caplog.set_level("INFO", logger="sora.operations")
+    try:
+        status, _, data = req("POST", route, {"text": "First question", "request_id": request_id}, cookie)
+        assert status == 202 and queued.wait(2)
+        first = json.loads(data)["id"]
+        status, _, data = req("POST", "provider", target, cookie)
+        assert status == 200
+        assert json.loads(data) == {**available[0], "state": "DISCONNECTED", "available": available}
+    finally:
+        release.set()
+
+    assert b"synthetic response" in req("GET", f"messages/{first}/events", cookie=cookie)[2]
+    assert (initial.calls, groq.calls) == (1, 0)
+    assert engine.store.message(first)["provider"] == initial.name
+    assert engine.router.status()["state"] == "DISCONNECTED"
+
+    turn = {"text": "Second question", "request_id": str(uuid.uuid4())}
+    assert req("POST", route, turn, cookie)[0] == 403
+    status, _, data = req("POST", route, dict(turn, approved_context=True, approved_provider=initial.name), cookie)
+    assert status == 409 and json.loads(data) == {"error": "provider_changed"}
+    status, _, data = req("POST", route, dict(turn, approved_context=True, approved_provider=groq.name), cookie)
+    assert status == 202
+    second = json.loads(data)["id"]
+    assert b"synthetic response" in req("GET", f"messages/{second}/events", cookie=cookie)[2]
+    assert (initial.calls, groq.calls) == (1, 1)
+    assert engine.store.message(second)["model"] == groq.model
+
+    switches = [json.loads(record.message) for record in caplog.records if '"event":"provider_switched"' in record.message]
+    audit, = switches
+    assert audit["timestamp"]
+    assert audit["from"] == {"provider": initial.name, "model": initial.model}
+    assert audit["to"] == available[0]
 
 
 def test_central_gate_and_provider(service):
