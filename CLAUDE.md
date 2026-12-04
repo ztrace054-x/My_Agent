@@ -2,7 +2,7 @@
 
 Single-owner, local-first AI assistant for security-minded engineering and authorized bug bounty work.
 Owner: Saad (works alone, Parrot OS). Repo: github.com/ztrace054-x/My_Agent (private).
-Talk to Saad in Bangla; code, commits, PRs and docs in English. SORA itself replies in English (saves tokens).
+Talk to Saad in English; code, commits, PRs and docs in English. SORA itself replies in English (saves tokens).
 Security help stays defensive, scoped and redacted (identity prompt: `config/sora-core.md`).
 
 ## Read first (in this order, only what the task needs)
