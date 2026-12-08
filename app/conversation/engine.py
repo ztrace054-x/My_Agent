@@ -15,7 +15,7 @@ from time import monotonic
 from app.security.redaction import redact_evidence
 from .providers import Control, ProviderFailure
 from .operations import event
-from .reasoning import CLARIFY, classify, is_research_request, is_skill_request, prepare, prompt_budget, skill_answer
+from .reasoning import CLARIFY, CLARIFY_SKILL, classify, is_research_request, is_skill_request, prepare, prompt_budget, skill_answer
 from .skill_execution import Journal
 from .store import Problem
 from .tool_policy import ToolPolicy
@@ -176,8 +176,8 @@ class Engine:
             plan = classify(query, has_history=len(history) > 1, prior=history[:-1])
             control.category = plan.category
             control.check()
-            if plan.kind == "clarify":
-                terminal_text = CLARIFY
+            if plan.kind in {"clarify", "clarify-skill"}:
+                terminal_text = CLARIFY if plan.kind == "clarify" else CLARIFY_SKILL
                 return
             if plan.kind == "approved-skill":
                 terminal_text = skill_answer(self.skill_journal, cid, query, control)

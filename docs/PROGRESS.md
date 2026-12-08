@@ -63,3 +63,5 @@ Append one entry per merged PR; newest last. Status lives here and in [HANDOFF.m
 - Open for review · Add [adaptive /kb context and sufficiency checks](SORA_AGENT_EVALUATION.md#adaptive-kb-context-and-evidence-sufficiency) with an independently labeled multilingual offline benchmark.
 
 - Open for review · Improve [persistent memory context relevance](SORA_AGENT_EVALUATION.md#persistent-memory-context-relevance) by filtering redundant single-term matches, with multilingual offline checks for provenance, freshness and isolation.
+
+- Open for review · Improve [chat intent and skill routing](SORA_AGENT_EVALUATION.md#deterministic-intent-and-chat-skill-routing) with local clarification, isolated editing routes and Bengali advisory cues; tool authorization is unchanged.
