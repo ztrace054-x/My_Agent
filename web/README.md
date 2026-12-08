@@ -1,11 +1,45 @@
-# MY_AGENT conversation dashboard
+# SORA workspace
 
-From the release root, run `python3 -m app.conversation.server` or `python3 web/serve.py`. Open http://127.0.0.1:8001. Press Ctrl+C to stop. The shipped assets require no Node installation. The browser calls the local versioned API. The server owns persistence, provider credentials, context selection and inference.
+From the release root, start `python3.12 -m app.conversation.server` (or
+`python3.12 web/serve.py`) and open http://127.0.0.1:8001. Pull the lamp cord
+and enter the existing owner password. Sign-out revokes the session on the
+server. The workspace uses same-origin APIs and self-hosted fonts. Shipped
+assets run without Node.
 
-Configure the provider before sending your first message. See [the Linux setup, API and acceptance guide](../docs/PHASE10B.md). A blank configuration allows the dashboard to open and browse history. Every real submission sends recent completed history to the configured inference endpoint. The two sidebar findings are synthetic examples. File selection only displays a local filename.
+- **AI Chat** opens saved conversations, streams replies, and can stop an
+  active turn. Enter submits and Shift+Enter inserts a line break. Reopen an
+  in-flight conversation to reconnect. Use **Help → Chat history** at narrow
+  widths. Cloud providers require explicit context approval before sending.
+- **Models** switches among server-configured providers and models for new
+  turns. Reasoning adds an instruction to the turn. Independent model slots
+  per mode are unavailable.
+- **Knowledge Base** uploads, searches, and deletes approved local documents.
+  Sharing is opt-in. Use `/kb <question>` for cited answers from shared
+  documents and **Deep Research** for bounded, cited research. English
+  Wikipedia search depends on the server's `SORA_RESEARCH_WEB` setting.
+- **Workspaces** supports Penetration Testing and Bug Bounty records,
+  registered targets, written authorization and Rules of Engagement, scope
+  checks, plans, findings, and audit history. Choose a suggested target or
+  paste its ID from Workspace records. Resolve project context here to
+  inspect notes and scoped memory, optionally with shared Knowledge Base
+  matches. Review findings and attach text evidence in **Findings**.
+- Voice, automated finding analysis, and active target testing are unavailable.
+  Workspace context is resolved separately from chat.
 
-Enter submits and Shift+Enter inserts a line break. Cancel preserves the partial reply. Reload or reopen a conversation after losing the connection. An in-flight generation continues until completion, explicit cancellation, timeout or server shutdown.
+See [Deep Research](../docs/SORA_DEEP_RESEARCH.md) and
+[Security Workspaces](../docs/SORA_SECURITY_WORKSPACES.md) for backend behavior.
 
-## Frontend development
+## Development and integration QA
 
-From this directory run `npm ci --offline --ignore-scripts --no-audit --no-fund`, `npm run build`, and `npm test` using Node 24.22.3. The zero-dependency build performs TypeScript annotation stripping. Semantic tsc checking is separate. The original Phase 10A fixture tests remain available. The live dashboard uses src/live.ts and the local API.
+Use Node 24.22.3. Run `npm run build` and `npm test` from `web/`. The build
+strips TypeScript annotations and copies the stylesheet, markup, and font assets.
+Fonts are Manrope and Hind Siliguri, with the applicable SIL Open Font Licenses
+included. The text-only release bundle stores font files in base64. The server
+serves their decoded bytes under the same-origin font content policy.
+
+For the browser integration check, run `python3.12 web/qa/fixture_server.py`
+from the repository root with the Python test environment. Start a separate
+Chromium profile with local remote debugging enabled on port 9222. Run
+`node web/qa/conversation.mjs` from the repository root. Override
+`SORA_QA_PORT` and `SORA_QA_DEBUG_PORT` when using other ports. This runs
+against a temporary database and fixture providers.

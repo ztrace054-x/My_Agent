@@ -28,7 +28,8 @@ from .operations import configure, event
 from .security_workspaces import route as workspace_route
 
 ASSETS=Path(__file__).resolve().parents[2]/"web/dist"
-TYPES={"index.html":"text/html","style.css":"text/css","app.js":"text/javascript","live.js":"text/javascript","mock.js":"text/javascript"}
+TYPES={"index.html":"text/html","style.css":"text/css","app.js":"text/javascript","live.js":"text/javascript","manrope.woff2":"font/woff2","hind-siliguri-400.woff2":"font/woff2",
+       "hind-siliguri-500.woff2":"font/woff2","hind-siliguri-600.woff2":"font/woff2"}
 ROOT="/api/v1/"
 ID=r"[a-f0-9-]{36}"
 MAX_CONNECTIONS = 48
@@ -112,7 +113,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control","no-store")
         self.send_header("X-Content-Type-Options","nosniff")
         self.send_header("Referrer-Policy","no-referrer")
-        self.send_header("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        self.send_header("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
         if size is not None:
             self.send_header("Content-Length",str(size))
         if cookie is not None:
@@ -205,7 +206,11 @@ class Handler(BaseHTTPRequestHandler):
             name=self.path[1:] or "index.html"
             if self.command!="GET" or name not in TYPES:
                 raise Problem(404,"not_found")
-            data=(ASSETS/name).read_bytes()
+            if TYPES[name] == "font/woff2":
+                # Release bundles allow text assets only. Serve the vendored font bytes.
+                data = base64.b64decode((ASSETS / (name + ".b64")).read_bytes())
+            else:
+                data = (ASSETS / name).read_bytes()
             self.headers_for(200,TYPES[name],len(data))
             self.wfile.write(data)
             return

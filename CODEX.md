@@ -63,8 +63,7 @@ redacted.
   Chat commands are `/kb`, `/skill`, and `/research`. Knowledge routes are
   `kb`, `kb/upload`, `kb/search`, and `kb/<id>/delete` under the API prefix.
 - The TypeScript UI uses Node 24.22.3. In `web/src/`, `app.ts` is the UI,
-  `live.ts` is the API client, and `mock.ts` provides demo fixtures.
-  Frontend QA is in `web/qa/`. Deployment files are in `deploy/sora/`.
+  and `live.ts` is the API client. Frontend QA and fixtures are in `web/qa/`. Deployment files are in `deploy/sora/`.
   The legacy LangGraph/Pydantic workflow in `app/security/`,
   `app/workflows/`, `app/review_*.py`, and `verification/` is separate.
 - Run `python3.12 -m app.conversation.auth init` once for owner setup

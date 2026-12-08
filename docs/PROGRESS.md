@@ -24,6 +24,8 @@ Append one entry per merged PR; newest last. Status lives here and in [HANDOFF.m
 
 18. [PR #34](https://github.com/ztrace054-x/My_Agent/pull/34) · Open for review · Add separate Penetration Testing and Bug Bounty backend workspaces with project context, written scope and Rules of Engagement, planning, findings, text evidence, and history. See [Security workspaces](SORA_SECURITY_WORKSPACES.md).
 
+19. Open for review · Integrate the custom dark workspace UI with live owner auth, chat, model selection, cited research, Knowledge Base, and security workspace records. See the [frontend guide](../web/README.md).
+
 ## CI updates
 
 - The existing regression workflow runs on pushes to `main` and includes a frontend job that rebuilds `web/dist/`, checks the committed assets, and tests the rebuilt bundle.
