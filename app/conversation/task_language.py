@@ -4,7 +4,7 @@ from unicodedata import normalize
 from .tokenizer import contains_phrase
 
 
-def _fold(text):
+def fold_intent(text):
     return " ".join(normalize("NFC", text.casefold()).split())
 
 
@@ -38,13 +38,13 @@ BENGALI_HINTS = {
         "কোড লেখো", "টেস্ট লেখো", "স্ক্রিপ্ট লেখো", "ফাংশন লেখো", "কোড রিফ্যাক্টর",
     ),
 }
-FOLDED_HINTS = {name: tuple(map(_fold, phrases)) for name, phrases in BENGALI_HINTS.items()}
+FOLDED_HINTS = {name: tuple(map(fold_intent, phrases)) for name, phrases in BENGALI_HINTS.items()}
 
 
 def bengali_hints(text):
     if not any("\u0980" <= char <= "\u09ff" for char in text):
         return frozenset()
-    folded = _fold(text)
+    folded = fold_intent(text)
     return frozenset(
         name for name, phrases in FOLDED_HINTS.items()
         if any(contains_phrase(folded, phrase) for phrase in phrases)

@@ -243,3 +243,49 @@ the local owner workflow; newness does not settle a conflict. A genuinely
 relevant, differently titled one-word match can still be missed. Evaluate
 that case on a larger owner-approved corpus before making filtering more
 aggressive.
+
+## Deterministic intent and chat skill routing
+
+Run `python3.12 -m scripts.evaluate_chat_routing --samples 40` from the
+repository root. The independent synthetic suite has 37 intent labels
+covering English, Bengali, mixed text, and two Spanish editing requests.
+It tests underspecified requests, competing advisory requests, trigger
+words and identifiers mentioned inside editorial requests, positive
+advisory and report requests, and exact slash-command precedence.
+
+In chat, explicit advisory cues take priority over a broad topic mention.
+If two distinct advisory actions are requested, SORA asks which one to do
+first without preparing a provider prompt. Short Bengali requests without
+an object get the same local clarification as their English counterparts.
+Clear editorial commands that would otherwise trigger advisory routing use
+an isolated direct prompt with redaction but no retrieved evidence, memory,
+or earlier chat. Bengali cues are NFC/whitespace-normalized and advisory
+only. Explicit slash routing, catalog discovery, workspace boundaries and
+local tool approval rules are unchanged.
+
+| Offline metric | PR #46 merge baseline | Revised chat routing |
+| --- | ---: | ---: |
+| Intent routing accuracy | 22/37 (59.5%) | 37/37 (100%) |
+| Skill precision, exact label | 8/19 (42.1%) | 12/12 (100%) |
+| Skill recall, exact label | 8/12 (66.7%) | 12/12 (100%) |
+| Skills activated when none required | 10 | 0 |
+| Mean prepared prompt per request | 4,171 B | 3,228 B (−22.6%) |
+| Classification latency, median / p95 | 0.015 / 0.042 ms | 0.017 / 0.043 ms |
+| Scripted model dispatches across 35 single-turn requests | 25 | 24 |
+| Maximum scripted model dispatches per tested turn | 1 | 1 |
+
+Baseline: `2ff62f7`. Run the same benchmark file in a separate worktree at
+that revision. Timing is the median of run-level percentiles across
+three interleaved runs, 40 classifications per query after two warmups,
+on Linux with Python 3.12.16 and SQLite 3.53.1. Prompt means count local
+clarification and approval-only routes as zero and exclude the separate
+deep-research pipeline. The Fake Provider dispatch sweep also excludes
+deep research and the case with prior history. A prepared prompt need not
+dispatch (e.g. if evidence is empty). No live calls occur. The original
+agent benchmark remained at 340/340 with 100 scripted streams.
+
+This suite measures the selected route and skill, not real answer quality
+or language fluency. Phrase-level rules are intentionally limited:
+negation, uncommon paraphrases, or a request combining text editing with
+substantive analysis can still need clarification. Spanish coverage is
+limited to the evaluated editing commands, not general Spanish routing.

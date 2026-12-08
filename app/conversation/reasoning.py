@@ -5,16 +5,20 @@ import os
 import re
 import sqlite3
 
+from app.security.redaction import redact_evidence
+
 from .context import WORKING_ITEMS, WORKING_LIMIT, plan_task, select_history, working_facts
 from .instructions import SKILLS, wire_messages
 from .defensive_intelligence import prompt_inputs
-from .memory import prompt_scope
+from .memory import PROJECT_SCOPE, prompt_scope
 from .skill_execution import ExecutionError, execute, operation_id
-from .task_language import bengali_hints
+from .task_language import bengali_hints, fold_intent
+from .tokenizer import contains_phrase
 from .workspace_tools import metadata, valid_output
 
 PROMPT_VERSION = "sora.turn.v1"
 CLARIFY = "What should I work on? Please share the goal and the relevant text, options, or error."
+CLARIFY_SKILL = "I see more than one requested analysis. Which one should I do first?"
 APPROVAL_REQUIRED = "This skill operation needs a current local approval for this conversation."
 TOOL_FAILED = "The approved skill did not finish. No tool result was used. Review its local status before approving another operation."
 STEPS = {
@@ -32,6 +36,7 @@ class RequestPlan:
     steps: tuple[str, ...] = ()
     skill: str | None = None
     domain: str | None = None
+    isolated: bool = False
 
 
 def is_skill_request(query):
@@ -42,9 +47,10 @@ def is_research_request(query):
     return query == "/research" or query.startswith("/research ")
 
 
-def grounded_skill(query):
-    selected = SKILLS.select(query)
-    return selected if selected and SKILLS.entries[selected].get("grounded") else None
+def is_grounded_history(query):
+    text = fold_intent(query)
+    selected, ambiguous = chat_selection(query, text, has_bengali(text))
+    return ambiguous or bool(selected and SKILLS.entries[selected].get("grounded"))
 
 
 ENGAGEMENT = (
@@ -84,21 +90,96 @@ def scoped_reference(domain, text):
     return None
 
 
+# These are chat-only language cues. They never change the local executable
+# skill catalog, command parser, scope, or approval workflow.
+EDITORIAL_START = re.compile(
+    r"^(?:(?:please|kindly) |(?:can|could|would) you )?"
+    r"(?:translate|proofread|copyedit|rephrase|rewrite|traduce|corrige la ortografía)(?=\b|:)"
+)
+EDITORIAL_BENGALI = tuple(map(fold_intent, (
+    "অনুবাদ করো", "বাংলায় অনুবাদ করো", "ইংরেজিতে অনুবাদ করো",
+    "বাংলায় অনুবাদ করে দাও", "ইংরেজিতে অনুবাদ করে দাও", "বানান ঠিক করে দাও",
+)))
+EDITORIAL_SOURCE_BENGALI = tuple(fold_intent(phrase) + " " for phrase in (
+    "এই বাক্যটি", "এই বাক্যটা", "এই লেখাটি", "এই লেখাটা", "এই শিরোনামটি",
+))
+VAGUE_BENGALI = frozenset(map(fold_intent, (
+    "এটা ঠিক করো", "এটা ঠিক করে দাও", "ওটা ঠিক করো", "ওটা ঠিক করে দাও",
+    "এটা ডিবাগ করো", "ওটা ডিবাগ করো", "এটা করে দাও", "ওটা করে দাও",
+)))
+BENGALI_ADVISORY = tuple((fold_intent(phrase), skill) for phrase, skill in (
+    ("প্রমাণ যাচাই", "evidence-assessment"),
+    ("প্রমাণ মূল্যায়ন", "evidence-assessment"),
+    ("নিরাপত্তা পরামর্শ বিশ্লেষণ", "advisory-analysis"),
+    ("প্রতিকার নির্দেশনা", "remediation-guidance"),
+    ("দুর্বলতার পরিচয় ব্যাখ্যা", "vulnerability-interpretation"),
+))
+EXPLICIT_ADVISORY_CUES = (
+    "interpret ", "assess ", "review ", "evidence assessment", "advisory analysis",
+    "cve analysis", "cwe analysis", "remediation guidance", "security remediation",
+    "mitigation guidance",
+)
+ADVISORY_ACTION = re.compile(
+    r"\b(?:review|analy[sz]e|interpret|assess) (?:an? |the |this |that )?security advisory\b"
+)
+
+
+def editorial_request(text, bengali):
+    if EDITORIAL_START.match(text):
+        return True
+    if not bengali:
+        return False
+    for prefix in ("", *EDITORIAL_SOURCE_BENGALI):
+        for phrase in EDITORIAL_BENGALI:
+            start = prefix + phrase
+            if text == start or text.startswith((start + " ", start + ":")):
+                return True
+    return False
+
+
+def chat_selection(query, text, bengali):
+    matches = SKILLS.trigger_matches(text)
+    actionable = {
+        name for trigger, name in matches
+        if SKILLS.entries[name].get("grounded") and trigger.startswith(EXPLICIT_ADVISORY_CUES)
+    }
+    if bengali:
+        actionable.update(skill for phrase, skill in BENGALI_ADVISORY
+                          if SKILLS.entries.get(skill, {}).get("grounded") and contains_phrase(text, phrase))
+    if ("security advisory", "advisory-analysis") in matches and ADVISORY_ACTION.search(text):
+        actionable.add("advisory-analysis")
+    if len(actionable) > 1:
+        return None, True
+    if actionable:
+        return next(iter(actionable)), False
+    if matches:
+        return max((len(trigger), name) for trigger, name in matches)[1], False
+    return SKILLS.identifier_skill(query), False
+
+
+def has_bengali(text):
+    return any("\u0980" <= char <= "\u09ff" for char in text)
+
+
 def classify(query, has_history=False, *, prior=()):
-    text = query.casefold().strip()
     if is_research_request(query):
         return RequestPlan("deep-research", "deep research", domain="deep-research")
     if query == "/kb" or query.startswith("/kb "):
         return RequestPlan("knowledge", "external research")
     if is_skill_request(query):
         return RequestPlan("approved-skill", "explicit tool")
-    if not has_history and re.fullmatch(
-        r"(?:please )?(?:fix it|debug this|do it|help with this|compare them)[.!?]?", text
-    ):
+    text = fold_intent(query)
+    bengali = has_bengali(text)
+    if not has_history and (re.fullmatch(
+        r"(?:please )?(?:fix it|fix this|debug this|do it|help with this|compare them)[.!?]?", text
+    ) or (bengali and text.rstrip(".!?।") in VAGUE_BENGALI)):
         return RequestPlan("clarify", "conversation")
-
     domain = engagement_domain(text) or recent_engagement(query, prior)
-    skill = SKILLS.select(query)
+    skill, ambiguous = chat_selection(query, text, bengali)
+    if (skill or ambiguous or domain) and editorial_request(text, bengali):
+        return RequestPlan("direct", "conversation", isolated=True)
+    if ambiguous:
+        return RequestPlan("clarify-skill", "conversation")
     if skill and SKILLS.entries[skill].get("grounded"):
         return RequestPlan("defensive-advisory", "security analysis", skill=skill,
                            domain=domain or "defensive-security")
@@ -216,6 +297,10 @@ def assemble(history, plan, *, memory="", knowledge="", references=(), budget):
 def prepare(history, plan, memory, knowledge, *, history_chars, budget, memory_limit,
             memory_budget, knowledge_limit):
     query = history[-1]["text"]
+    if plan.isolated:
+        # Text transforms must not broaden a misclassified advisory's context.
+        row = {"role": "user", "text": redact_evidence(re.sub(PROJECT_SCOPE, " ", query, flags=re.I))}
+        return assemble([row], plan, budget=budget)
     if plan.kind == "defensive-advisory":
         row, evidence = prompt_inputs(SKILLS, plan.skill, query, knowledge, knowledge_limit)
         return assemble([row], plan, knowledge=evidence, budget=budget)
@@ -231,7 +316,7 @@ def prepare(history, plan, memory, knowledge, *, history_chars, budget, memory_l
             allowed = (scope is not None and prompt_scope(previous) == scope
                        and not is_skill_request(previous) and not is_research_request(previous)
                        and previous != "/kb" and not previous.startswith("/kb ")
-                       and not grounded_skill(previous))
+                       and not is_grounded_history(previous))
         if allowed:
             prior.append(row)
     selected = select_history([*prior, history[-1]], history_chars)

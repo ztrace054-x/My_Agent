@@ -69,15 +69,21 @@ class Registry:
             ordered.extend(self.dependencies(dependency, parents + (name,)))
         return list(dict.fromkeys([*ordered, name]))
 
-    def select(self, query):
+    def trigger_matches(self, query):
         folded = query.casefold()
-        matches = [(len(trigger), name) for name, entry in self.entries.items()
-                   for trigger in entry["triggers"]
-                   if contains_phrase(folded, trigger.casefold())]
-        if matches:
-            return max(matches)[1]
+        return [(trigger, name) for name, entry in self.entries.items()
+                for trigger in entry["triggers"]
+                if contains_phrase(folded, trigger.casefold())]
+
+    def identifier_skill(self, query):
         return next((name for key, name in self.identifiers.items()
                      if IDENTIFIERS[key].search(query)), None)
+
+    def select(self, query):
+        matches = self.trigger_matches(query)
+        if matches:
+            return max((len(trigger), name) for trigger, name in matches)[1]
+        return self.identifier_skill(query)
 
     def discover(self, query=None):
         selected = self.select(query) if query is not None else None
