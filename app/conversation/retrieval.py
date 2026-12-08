@@ -137,6 +137,41 @@ def excerpt(text, query_terms, byte_limit):
     return best
 
 
+PARAGRAPH_BREAK = re.compile(r"\n(?:[ \t]*\n)+")
+
+
+def compact_evidence(row, terms):
+    """Trim remote unmatched paragraphs only around a complete literal anchor."""
+    body = row["body"]
+    if len(terms) < 3 or "\n" not in body:
+        return row
+    breaks = list(PARAGRAPH_BREAK.finditer(body))
+    if len(breaks) < 2:
+        return row
+    spans = tuple(zip([0, *(match.end() for match in breaks)],
+                      [*(match.start() for match in breaks), len(body)]))
+    protected = []
+    anchor = False
+    for index, (start, end) in enumerate(spans):
+        paragraph = body[start:end]
+        matched = terms.intersection(word_tokens(paragraph.casefold()))
+        anchor |= matched == terms
+        if matched or any(char.isdecimal() for char in paragraph):
+            protected.append(index)
+    if not anchor:
+        return row
+    # Keep all query-bearing and numeric paragraphs, plus their immediate
+    # neighbors and everything between. When this gives no saving, keep all.
+    start = spans[max(0, protected[0] - 1)][0]
+    end = spans[min(len(spans) - 1, protected[-1] + 1)][1]
+    if start == 0 and end == len(body):
+        return row
+    offset = row.get("excerpt_start", 0)
+    candidate = row | {"body": body[start:end], "excerpt_start": offset + start,
+                       "excerpt_end": offset + end}
+    return candidate if json_bytes(candidate) < json_bytes(row) else row
+
+
 def pack_evidence(candidates, limit, budget):
     """Select citable rows without changing their body or provenance."""
     rows, seen = [], set()

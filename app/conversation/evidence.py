@@ -5,6 +5,10 @@ import unicodedata
 from decimal import Decimal
 
 INSUFFICIENT = "The approved knowledge base has insufficient verified evidence to answer this question."
+UNRESOLVED_NUMERIC_CONFLICT = (
+    "The approved sources give different values for the same measure. "
+    "I can’t verify a single value without knowing which source applies."
+)
 FORMATTING = str.maketrans({ord(c): None for c in "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"})
 
 
@@ -33,7 +37,37 @@ def contains_excerpt(body, quote):
     return False
 
 
-def evidence_answer(raw, knowledge):
+def standalone_numeric(source):
+    """Read only whole, plain numeric paragraphs in untrimmed local evidence."""
+    if source.get("web") or source.get("public_intel") or "excerpt_start" in source:
+        return
+    for paragraph in source["body"].split("\n\n"):
+        paragraph = paragraph.strip()
+        fact = NUMERIC_FACT.fullmatch(paragraph)
+        if fact and paragraph.endswith("."):
+            subject, value, unit = fact.groups()
+            yield paragraph, (subject.casefold(), unit.casefold()), Decimal(value)
+
+
+def unrepresented_numeric_conflict(sources, quoted):
+    facts = [(source["document"], key, value, (cite, paragraph) in quoted)
+             for cite, source in sources.items()
+             for paragraph, key, value in standalone_numeric(source)]
+    selected = [fact for fact in facts if fact[3]]
+    represented = {(key, value) for _, key, value, _ in selected}
+    return any(
+        (key, value) not in represented
+        and any(other_doc != doc and other_key == key and other_value != value
+                for other_doc, other_key, other_value, _ in selected)
+        for doc, key, value, _ in facts)
+
+
+def knowledge_answer(raw, knowledge):
+    """Validate a local /kb answer and abstain on unaddressed numeric conflicts."""
+    return evidence_answer(raw, knowledge, check_numeric_conflicts=True)
+
+
+def evidence_answer(raw, knowledge, *, check_numeric_conflicts=False):
     try:
         result = json.loads(raw)
         passages = result["passages"]
@@ -47,6 +81,7 @@ def evidence_answer(raw, knowledge):
         documents = set()
         cites_external = False
         numeric = {}
+        quoted = set()
         for item in passages:
             source = sources[item["citation"]]
             quote = item["quote"].strip()
@@ -59,6 +94,7 @@ def evidence_answer(raw, knowledge):
             documents.add(document)
             fact = NUMERIC_FACT.fullmatch(quote)
             if fact:
+                quoted.add((item["citation"], quote))
                 subject, value, unit = fact.groups()
                 numeric.setdefault((subject.casefold(), unit.casefold()), []).append(
                     (document, Decimal(value)))
@@ -87,6 +123,8 @@ def evidence_answer(raw, knowledge):
                                for left, a in facts for right, b in facts)
         if status == "conflict" and len(documents) < 2:
             return INSUFFICIENT
+        if check_numeric_conflicts and quoted and unrepresented_numeric_conflict(sources, quoted):
+            return UNRESOLVED_NUMERIC_CONFLICT
         header = {"supported": "Relevant excerpts from the approved knowledge base.",
                   "partial": "The sources address part of the question. The remaining details lack verified evidence.",
                   "conflict": "The sources report differing information. Verify which source applies before relying on either. Both excerpts are shown below."}[status]

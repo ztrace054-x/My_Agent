@@ -220,7 +220,7 @@ def prepare(history, plan, memory, knowledge, *, history_chars, budget, memory_l
         row, evidence = prompt_inputs(SKILLS, plan.skill, query, knowledge, knowledge_limit)
         return assemble([row], plan, knowledge=evidence, budget=budget)
     if plan.kind == "knowledge":
-        evidence = knowledge.context(query[4:], knowledge_limit)
+        evidence = knowledge.context(query[4:], knowledge_limit, compact=True)
         return assemble(history[-1:], plan, knowledge=evidence, budget=budget)
     scope = prompt_scope(query)
     prior = []
