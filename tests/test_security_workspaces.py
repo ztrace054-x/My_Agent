@@ -129,6 +129,17 @@ def test_owner_api_and_isolated_context(tmp_path):
             "snapshot": report["snapshot"], "approve": True, "outcome": "verified",
             "reason": "Reviewed fixture", "cvss_score": None, "cvss_version": None})
         assert status == 201 and reviewed["status"] == "verified"
+        body = {"finding": finding["id"], "goal": "review_evidence"}
+        assert send("POST", root + "/tasks", body)[0] == 403
+        assert send("POST", root + "/authorization", grant(target["id"], operations=[
+            "assessment_plan", "evidence_review"]))[0] == 201
+        status, task, _ = send("POST", root + "/tasks", body)
+        assert status == 201
+        task_path = root + "/tasks/" + task["id"]
+        assert send("POST", task_path + "/approve", {"approve": True})[0] == 200
+        assert send("POST", task_path + "/cancel", {})[0] == 200
+        assert send("GET", task_path)[1]["state"] == "cancelled"
+
     finally:
         server.shutdown()
         worker.join()

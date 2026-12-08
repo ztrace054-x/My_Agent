@@ -1,6 +1,7 @@
 """Conversation orchestration. The review service has no dependency on this module."""
 import threading
 import os
+from .task_planner import TaskPlanner
 from .memory import Memory
 from .knowledge import Knowledge
 from .evidence import INSUFFICIENT, evidence_answer
@@ -31,6 +32,7 @@ class Engine:
         self.skill_journal = Journal(skill_state_dir) if skill_state_dir else None
         self.memory = Memory(store.tx)
         self.knowledge = Knowledge(store.tx)
+        self.planner = TaskPlanner(store, self.memory, self.knowledge)
         self.knowledge_limit = int(os.getenv("SORA_KNOWLEDGE_LIMIT", "4"))
         if not 1 <= self.knowledge_limit <= 20:
             raise ValueError("Invalid knowledge retrieval limit")
