@@ -65,3 +65,24 @@ Final tests: 298 backend tests and 9 subtests passed. The frontend test command 
 The repository inventory records 16 projects. It is a triage record, not comprehensive dependency, license, or malicious-content clearance. One reporting candidate explicitly requests working credentials in report examples; it was rejected in favor of the local redacting template. For further work, complete individual defensive skill and per-file license reviews, then evaluate identity, bilingual responses and injection handling behaviorally with a small consented model-evaluation set. Current prompt tests verify assembly and instruction content, not guaranteed model behavior. Rollout to the owner service remains a separate decision.
 
 For the optional `/research` turn, see [Deep research](SORA_DEEP_RESEARCH.md).
+
+### Workspace evidence intelligence
+
+Use the Findings **Analyze** action to attach a redacted excerpt and its source, read the report,
+and record an owner decision. The evidence endpoint also accepts legacy submissions without
+`source` and uses their name as provenance. SHA-256 covers the stored UTF-8 text after redaction.
+A matching digest checks stored content consistency. It does not authenticate the original source.
+
+Under `workspaces/<project>/findings/<finding>`, GET `report` checks current target permission
+for evidence review. Observations quote supplied records and cite their IDs. The finding description
+is a hypothesis. The report checks the newest 40 attachments and looks for matching content in
+the newest 10 attachments of each of the newest 20 findings on the same target. Duplicate text
+does not corroborate a claim. POST `review` takes the displayed snapshot, outcome (verified,
+false_positive or inconclusive), rationale (`reason`), explicit boolean approval, and nullable
+`cvss_version` and `cvss_score`. Severity interprets an owner-supplied base score. Verification
+requires complete, intact, nonempty evidence. A new attachment or authorization invalidates
+the current decision. Earlier decisions remain in workspace history.
+
+POST `references` with an empty object to retrieve background excerpts from isolated project memory,
+notes, shared Knowledge Base and cached public advisory records. These sources never confirm a
+finding. Reports and domain guidance are assembled locally without a model or network request.

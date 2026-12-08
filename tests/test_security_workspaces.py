@@ -117,6 +117,18 @@ def test_owner_api_and_isolated_context(tmp_path):
         _, isolated, _ = send("POST", other + "/context/resolve", query | {"include_shared_knowledge": True})
         assert isolated["memory"] == isolated["notes"] == []
         assert [row["body"] for row in isolated["knowledge"]] == ["Shared notes"]
+        endpoint = root + "/findings/" + finding["id"]
+        assert send("GET", endpoint + "/report")[0] == 403
+        assert send("POST", root + "/authorization", grant(target["id"], operations=["evidence_review"]))[0] == 201
+        status, report, _ = send("GET", endpoint + "/report")
+        assert status == 200 and report["observations"][0]["id"] == item["id"]
+        assert send("GET", other + "/findings/" + finding["id"] + "/report")[0] == 404
+        status, refs, _ = send("POST", endpoint + "/references", {})
+        assert status == 200 and set(refs) == {"memory", "knowledge", "notes", "intelligence"}
+        status, reviewed, _ = send("POST", endpoint + "/review", {
+            "snapshot": report["snapshot"], "approve": True, "outcome": "verified",
+            "reason": "Reviewed fixture", "cvss_score": None, "cvss_version": None})
+        assert status == 201 and reviewed["status"] == "verified"
     finally:
         server.shutdown()
         worker.join()
@@ -158,3 +170,44 @@ def test_context_resolves_only_local_evidence_and_public_opt_in(tmp_path, monkey
     assert len(json.dumps(response, ensure_ascii=False).encode()) <= 12000
     with pytest.raises(Problem, match="invalid_workspace_record"):
         ws.context(first, base | {"include_evidence": 1}, memory, knowledge)
+
+
+def test_evidence_snapshot_review_and_integrity(tmp_path):
+    ws = Workspaces(Store(tmp_path / "workspace.sqlite"))
+    project = ws.create({"kind": "pentest", "name": "Fixture"})["id"]
+    target = ws.add(project, "target", {"host": "fixture.example"})["id"]
+    def finding(title):
+        return ws.add(project, "finding", dict(target=target, title=title, description="Possible exposure"))["id"]
+    first, second = finding("First"), finding("Second")
+    def attach(parent):
+        return ws.add(project, "evidence", dict(finding=parent, name="Log", source="fixture",
+                                                text="Observed password=synthetic"))
+    evidence = attach(first)
+    assert "synthetic" not in evidence["data"]["text"]
+    attach(first)
+    match = attach(second)
+    with pytest.raises(Problem, match="authorization_required"):
+        ws.assessment(project, first)
+    ws.add(project, "authorization", grant(target, operations=["evidence_review"]))
+    report = ws.assessment(project, first)
+    assert report["status"] == "unreviewed" and report["complete"]
+    assert report["observations"][1]["duplicate_of"]
+    assert report["related"][0]["evidence"] == match["id"]
+    decision = dict(snapshot=report["snapshot"], outcome="verified", reason="Reviewed supplied log",
+                    approve=True, cvss_version="3.1", cvss_score=7.5)
+    with pytest.raises(Problem, match="invalid_review"):
+        ws.assessment(project, first, decision | {"approve": False})
+    assert ws.assessment(project, first, decision)["review"]["risk"]["severity"] == "high"
+    assert ws.assessment(project, first, decision | {"outcome": "false_positive"})["status"] == "false_positive"
+    attach(first)
+    with pytest.raises(Problem, match="evidence_review_required"):
+        ws.assessment(project, first, decision)
+    with ws.store.tx() as db:
+        db.execute("UPDATE security_records SET data=json_set(data,'$.text','changed') WHERE id=?", (evidence["id"],))
+    result = ws.assessment(project, first)
+    assert result["integrity_failures"] == [evidence["id"]] and result["status"] == "unreviewed"
+    with pytest.raises(Problem, match="evidence_review_required"):
+        ws.assessment(project, first, decision | {"snapshot": result["snapshot"]})
+    ws.add(project, "revocation", dict(target=target, reason="Closed"))
+    with pytest.raises(Problem, match="authorization_required"):
+        ws.assessment(project, first)
