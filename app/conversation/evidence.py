@@ -45,7 +45,7 @@ def evidence_answer(raw, knowledge):
         sources = {row["citation"]: row for row in json.loads(knowledge)}
         lines = []
         documents = set()
-        cites_web = False
+        cites_external = False
         numeric = {}
         for item in passages:
             source = sources[item["citation"]]
@@ -53,7 +53,8 @@ def evidence_answer(raw, knowledge):
             if not contains_excerpt(source["body"], quote):
                 return INSUFFICIENT
             web = source.get("web") is True
-            cites_web |= web
+            external = web or source.get("public_intel") is True
+            cites_external |= external
             document = (web, source["document"])
             documents.add(document)
             fact = NUMERIC_FACT.fullmatch(quote)
@@ -71,7 +72,7 @@ def evidence_answer(raw, knowledge):
                 provenance += f" · {source['url']}"
             # Keep model-selected evidence visibly quoted, including embedded line breaks.
             safe_quote = re.sub(r"\s+", " ", quote.translate(FORMATTING))
-            if web:
+            if external:
                 # Keep untrusted extract text inside the quoted block in the chat renderer.
                 safe_quote = safe_quote.replace("`", "`\u200b")
             provenance = re.sub(r"\s+", " ", provenance.translate(FORMATTING))
@@ -85,7 +86,7 @@ def evidence_answer(raw, knowledge):
         header = {"supported": "Relevant excerpts from the approved knowledge base.",
                   "partial": "The sources address part of the question. The remaining details lack verified evidence.",
                   "conflict": "The sources report differing information. Verify which source applies before relying on either. Both excerpts are shown below."}[status]
-        if cites_web and status == "supported":
+        if cites_external and status == "supported":
             header = "Relevant excerpts from the research sources."
         if numeric_conflict and status != "conflict":
             header += " The sources report differing information for a matching numerical statement. Verify which source applies."

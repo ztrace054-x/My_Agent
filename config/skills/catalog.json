@@ -52,7 +52,9 @@
     "grounded": true,
     "identifiers": [
       "CVE",
-      "CWE"
+      "CWE",
+      "GHSA",
+      "OSV"
     ]
   },
   {

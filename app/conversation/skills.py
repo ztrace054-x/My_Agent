@@ -6,16 +6,12 @@ from pathlib import Path
 from copy import deepcopy
 
 from .tokenizer import contains_phrase
+from .vulnerability_records import IDENTIFIERS
 from .workspace_tools import PATH_SCHEMA, PROFILES, READ_PERMISSION, metadata
 
 MAX_GROUNDED_REFERENCE_BYTES = 2000
 GROUNDED_BUDGET = {"sources": 4, "evidence_bytes": 3200, "model_calls": 1, "output_tokens": 768,
                    "output_bytes": 6144, "max_passages": 4, "max_quote_chars": 300}
-IDENTIFIERS = {
-    "CVE": re.compile(r"(?<![\w-])CVE-[0-9]{4}-[0-9]{4,19}(?![\w-])", re.I),
-    "CWE": re.compile(r"(?<![\w-])CWE-[0-9]{1,10}(?![\w-])", re.I),
-}
-
 ROOT = Path(__file__).resolve().parents[2] / "config" / "skills"
 
 
@@ -99,7 +95,7 @@ class Registry:
                                    "steps": {"type": "array", "maxItems": len(tools)}},
                 })
             if entry.get("grounded"):
-                profile.update(mode="grounded-advisory", evidence="owner-approved shared knowledge",
+                profile.update(mode="grounded-advisory", evidence="shared Knowledge Base and optional public vulnerability cache",
                                budget=GROUNDED_BUDGET)
             results.append(deepcopy(entry | profile))
         return results
