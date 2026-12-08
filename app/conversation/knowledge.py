@@ -11,7 +11,9 @@ from urllib.parse import urlsplit
 
 from .memory import stamp, words
 from .documents import FORMATS, MAX_TEXT, extract
-from .retrieval import CANDIDATES, configured, excerpt, fused_ranks, pack_evidence, semantic_scores
+from .retrieval import (CANDIDATES, compact_span, configured, excerpt, fused_ranks,
+                        pack_evidence, semantic_scores)
+from .tokenizer import word_tokens
 
 ALIASES = {"throttling": ("rate", "limits"), "throttle": ("rate", "limits"),
            "restoration": ("restore", "recovery"), "snapshots": ("snapshot",),
@@ -162,6 +164,20 @@ class Knowledge:
                                  lambda row: row["body"] + " " + (row["heading"] or ""), self.minimum)
 
         literal = sorted(ranked, key=lambda ident: ranked[ident][:2], reverse=True)
+        # Only break ties between complete literal matches to the same query.
+        # Keep candidate eligibility, partial/alias matches and semantic scoring intact.
+        exact_count = len(terms)
+        if exact_count >= 3:
+            full_count = sum(entry[1] == exact_count for entry in ranked.values())
+            if full_count > 1:
+                exact_terms = set(terms)
+
+                def proximity(ident):
+                    row = ranked[ident][2]
+                    return min(compact_span(word_tokens(text.casefold()), exact_terms)
+                               for text in (row["body"], row["heading"] or ""))
+
+                literal[:full_count] = sorted(literal[:full_count], key=proximity)
         ranks = fused_ranks(literal, scores)
         options = [row for row in candidates if row["id"] in ranks]
         options.sort(key=lambda row: ranks[row["id"]], reverse=True)
