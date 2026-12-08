@@ -29,6 +29,10 @@ CHAT_TABLES = (
     "chats", "messages", "events", "model_usage", "owner_memories",
     "memory_terms", "memory_audit", "knowledge_documents", "knowledge_chunks",
 )
+WORKSPACE_COLUMNS = {
+    "security_projects": "id,kind,name,created",
+    "security_records": "seq,project,id,kind,parent,data,created",
+}
 REQUIRED_COLUMNS = {
     "chats": "id,title,created",
     "messages": "seq,id,chat,request,role,text,time,state,error,provider,model",
@@ -110,6 +114,12 @@ def verify_database(path, kind):
                     raise RecoveryError("Incomplete conversation schema")
             counts = {table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
                       for table in CHAT_TABLES}
+            if tables.intersection(WORKSPACE_COLUMNS):
+                for table, columns in WORKSPACE_COLUMNS.items():
+                    observed = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+                    if not set(columns.split(",")) <= observed:
+                        raise RecoveryError("Incomplete workspace schema")
+                    counts[table] = db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
             # Old backups do not contain a marker; their original manifest still verifies.
             if "memory_term_index" in tables:
                 if db.execute("SELECT singleton, version FROM memory_term_index").fetchall() != [
@@ -282,6 +292,8 @@ def restore(backup, destination):
         expected = dict(manifest["databases"][CHAT]["rows"])
         expected["events"] += expected["streaming"]
         expected["streaming"] = 0
+        for table in WORKSPACE_COLUMNS:
+            expected.setdefault(table, 0)
         if store.memory_terms_rebuilt is not None:
             expected["memory_terms"] = store.memory_terms_rebuilt
             expected["memory_term_index"] = 1

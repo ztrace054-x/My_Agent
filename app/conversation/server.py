@@ -25,6 +25,7 @@ from .engine import Engine
 from .documents import MAX_TEXT
 from .providers import configured_provider, configured_provider_options, ProviderRouter
 from .operations import configure, event
+from .security_workspaces import route as workspace_route
 
 ASSETS=Path(__file__).resolve().parents[2]/"web/dist"
 TYPES={"index.html":"text/html","style.css":"text/css","app.js":"text/javascript","live.js":"text/javascript","mock.js":"text/javascript"}
@@ -225,6 +226,8 @@ class Handler(BaseHTTPRequestHandler):
             token = self.server.auth.login(obj["password"])
             return self.reply(200, {"authenticated": True}, session_cookie(token, self.server.secure))
         self.authorize()
+        if path == "workspaces" or path.startswith("workspaces/"):
+            return workspace_route(self, self.server.engine, path, query)
         if query and (self.command != "GET" or not (
             (path == "conversations" and re.fullmatch(r"offset=[0-9]{1,9}", query))
             or (re.fullmatch("conversations/(" + ID + ")", path)

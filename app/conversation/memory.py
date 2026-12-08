@@ -15,6 +15,7 @@ MEMORY_TERM_INDEX_VERSION = 2
 
 CATEGORIES = {"personal", "project", "decision", "task"}
 IDENT = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
+WORKSPACE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 SECRET = re.compile(r"password|passwd|passphrase|api[ _-]?key|access[ _-]?token|secret|private key|bearer\s|authorization:|://[^\s/]+:[^\s/]+@|AIza[\w-]{20}|\b(?:sk-|gh[pousr]_|github_pat_|AKIA|xox[baprs]-)|[A-Za-z0-9_+/=-]{32,}", re.I)
 STOP = set("a an the what is are my me i our your about how to for with of in on please do we and this that tell project personal decision task".split())
 SCHEMA = (
@@ -101,7 +102,12 @@ class Memory:
             raise ValueError("Owner confirmation required")
         if category not in CATEGORIES or (category=="personal") != (project=="") or (project and not IDENT.fullmatch(project)):
             raise ValueError("Invalid category or project")
-        if not IDENT.fullmatch(topic) or SECRET.search(topic) or SECRET.search(project):
+        # Workspace IDs are UUIDv4 identifiers, which the generic token heuristic flags.
+        workspace = WORKSPACE_ID.fullmatch(project)
+        if workspace and share:
+            raise ValueError("Workspace memory cannot be shared")
+        if (not IDENT.fullmatch(topic) or SECRET.search(topic)
+                or (SECRET.search(project) and not workspace)):
             raise ValueError("Invalid topic or project")
         content=validate_text(content)
         if not words(content):
@@ -188,6 +194,8 @@ class Memory:
         if len(set(scopes))>1:
             return ""
         project=scopes[0] if scopes else ("my_agent" if re.search(r"\bmy_agent\b",query,re.I) else "")
+        if WORKSPACE_ID.fullmatch(project):
+            return ""
         query = re.sub(scope_pattern, " ", query, flags=re.I)
         if not scopes and project:
             query = re.sub(r"\bmy_agent\b", " ", query, flags=re.I)

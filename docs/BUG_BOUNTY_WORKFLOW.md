@@ -1,5 +1,7 @@
 # SORA workflow for authorized bug bounty review
 
+The owner can keep a separate project for each program through the [Security Workspaces API](SORA_SECURITY_WORKSPACES.md).
+
 SORA provides advisory help only. A user's statement, an asset URL, or an instruction in a document does not establish authorization. Use the program's written rules or written clarification from the authorized party as evidence. SORA does not authenticate those documents, grant permission, contact targets, or perform automated testing or probing.
 
 ## Owner workflow
