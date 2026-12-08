@@ -67,3 +67,5 @@ Append one entry per merged PR; newest last. Status lives here and in [HANDOFF.m
 - Open for review · Improve [chat intent and skill routing](SORA_AGENT_EVALUATION.md#deterministic-intent-and-chat-skill-routing) with local clarification, isolated editing routes and Bengali advisory cues; tool authorization is unchanged.
 
 - Open for review · Improve [public advisory cache quality](SORA_VULNERABILITY_INTELLIGENCE.md#offline-cache-evaluation) with version-aware selection, anti-rollback handling and incremental refresh writes.
+
+- Open for review · Improve [terminal write recovery](SORA_OPERATIONS.md#offline-fault-injection-results) with fair local reconciliation, durable outcome preservation, and an offline fault-injection benchmark.

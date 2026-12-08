@@ -34,7 +34,7 @@ The reserved health or cancellation handler groups can return 429 with `{"error"
 
 The managed entry point writes JSON lines to stderr. Events include UTC `timestamp`, `level`, `event`, and `component`. Where applicable, they also include `request_id`, `turn_id`, `reason`, `stage`, `status`, or `duration_ms`. Application responses supply a service-generated `X-Request-ID`. Logs use predefined failure reasons and omit request bodies, prompt and response content, cookies, passwords, authorization headers, upstream payloads, and provider keys. Configure the proxy to preserve those privacy boundaries.
 
-For a 503, check readiness and correlate the response ID with logs. `terminal_write_failed` means a terminal result could not be written. SORA rejects new inference while that work is pending and periodically retries the SQLite update, without submitting inference again. `terminal_write_recovered` records verification of a terminal state. The same request UUID and text resolve to the existing turn. If storage remains unavailable, check free space, database permissions, and competing writers. Investigate corruption using the verified recovery procedure, and keep the original data available.
+For a 503, check readiness and correlate the response ID with logs. `terminal_write_failed` means a terminal result could not be written. SORA rejects new inference while that work is pending and periodically attempts one SQLite terminal update, without submitting inference again. A still-blocked write moves behind other queued writes. `terminal_write_recovered` records a successful write or verification of the expected terminal state. `terminal_write_superseded` means the message was removed or already has a different durable terminal outcome; SORA does not recreate or overwrite it. The same request UUID and text resolve to the existing turn. If storage remains unavailable, check free space, database permissions, and competing writers. Investigate corruption using the verified recovery procedure, and keep the original data available.
 
 A timed-out or cancelled ordinary turn can retain committed partial text. Evidence-report text is only published with a successful terminal commit after redaction. Stalled browser streams can reconnect or reopen the saved chat. `provider_timeout` logs can include the failing transport stage. Review upstream reachability and timeouts without logging credentials or payloads.
 
@@ -44,3 +44,38 @@ A timed-out or cancelled ordinary turn can retain committed partial text. Eviden
 2. Run the Phase 11 [backup, verification, and restore procedures](SORA_BACKUP_RESTORE.md). Backup refuses while the service owns its database lock or an independent SQLite writer is active.
 3. Restart with the same private state path, or point the service to a verified fresh restore destination. Startup marks unfinished turns interrupted and preserves committed text. Restore revokes the copied sessions before publication.
 4. Verify liveness, readiness, fresh sign-in, and representative completed and interrupted turns before reopening the proxy. A stale owner-owned Unix socket can be reclaimed only after the shared proxy lock is available and a connect is refused. Investigate a live listener or unexpected file before taking further action.
+
+## Offline fault-injection results
+
+Run `python3.12 -m scripts.evaluate_failure_recovery --samples 20` from
+the repository root. The suite uses disposable SQLite databases and a
+scripted provider. It covers failed commits, ambiguous commit acknowledgments,
+removed or superseded terminal rows, a blocked recovery queue head, restart
+and same-ID replay, cancellation, a timeout signal, partial stream failure,
+output budget exhaustion, insufficient grounded evidence, and an unapproved
+tool request. It does not make network or external action calls.
+
+| Metric | PR #48 merge baseline | Revised recovery |
+| --- | ---: | ---: |
+| Full scenario checks passed | 180/240 | 240/240 |
+| Durable state consistency | 240/240 | 240/240 |
+| Duplicate-prevention invariants | 240/240 | 240/240 |
+| Tail completed within two ticks while head fault persisted | 0/20 | 20/20 |
+| Instrumented terminal write attempts | 280 | 260 |
+| Scripted model dispatches | 180 | 180 |
+| Blocked-head scenario duration, median / p95 | 2.402 / 2.663 ms | 2.508 / 3.057 ms |
+
+Baseline revision: `158b720`. Use the same script in detached baseline and
+candidate worktrees. The measurements use 20 samples per scenario and two
+warmups per scenario on Linux / Python 3.12.16 / SQLite 3.53.1. Latency
+values are the median of sample-run percentiles from three interleaved
+runs. Scenario time includes disposable fixture operations but not startup
+or the wall-clock maintenance interval. The prior agent suite remained
+at 340/340. The changes reduce wasted attempts and unblock later rows,
+not the time of every individual database operation.
+
+Recovery is limited to local terminal-state reconciliation. If storage is
+unavailable or a row is still unresolved, admission remains degraded; a
+restart may mark a streaming turn interrupted, but never resumes inference,
+replays a tool, or claims that an external action completed. This benchmark
+does not replace process-shutdown, real-storage, or backup/restore testing.
