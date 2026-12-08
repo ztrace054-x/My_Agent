@@ -52,3 +52,6 @@ Append one entry per merged PR; newest last. Status lives here and in [HANDOFF.m
 
 - Added local workspace evidence reports, source and digest checks, bounded same-target correlation,
   snapshot-bound owner decisions, CVSS interpretation and optional background references in Analysis.
+
+- Added owner-approved, workspace-scoped plans for local evidence review and remediation
+  research, with bounded steps, cancellation and evidence-grounded synthesis.

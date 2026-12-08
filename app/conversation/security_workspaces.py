@@ -302,6 +302,19 @@ class Workspaces:
                         else "limited" if seen and not failed else "insufficient",
                         review=review, guidance=domain_instructions(profile))
 
+    def references(self, project, report, memory, knowledge):
+        query_text = report["hypothesis"][:1000].strip()
+        if not query_text:
+            raise Problem(400, "empty_reference_query")
+        refs = self.context(project, {"query": query_text, "include_shared_knowledge": True,
+                                   "include_public_intelligence": True}, memory, knowledge)
+        return {
+            category: [dict(source=redact_evidence(str(row.get("citation") or row.get("id", ""))),
+                            excerpt=redact_evidence(str(row.get("body") or row.get("content") or
+                                                    row.get("data", {}).get("text", "")))[:320])
+                       for row in refs[category]]
+            for category in ("memory", "knowledge", "notes", "intelligence")}
+
     def context(self, project, obj, memory, knowledge):
         extras = CONTEXT_FLAGS & obj.keys() if type(obj) is dict else ()
         query = fields(obj, {"query": 1000}, extra=extras)["query"]
@@ -364,22 +377,19 @@ def route(handler, engine, path, query):
             return handler.reply(200, workspaces.project(project))
         if method == "GET" and (item := re.fullmatch(r"records/(" + ID + ")", resource or "")):
             return handler.reply(200, workspaces.get(project, item[1]))
+        if resource == "tasks" and method == "POST":
+            return handler.reply(201, engine.planner.create(project, handler.body()))
+        if task := re.fullmatch(r"tasks/(" + ID + r")(?:/(approve|advance|cancel))?", resource or ""):
+            if method == "GET" and task[2] is None:
+                return handler.reply(200, engine.planner.action(project, task[1], "status", {}))
+            if method == "POST" and task[2]:
+                return handler.reply(200, engine.planner.action(project, task[1], task[2], handler.body()))
         if item := re.fullmatch(r"findings/(" + ID + r")/(report|review|references)", resource or ""):
             if method == "GET" and item[2] == "report":
                 return handler.reply(200, workspaces.assessment(project, item[1]))
             if method == "POST" and item[2] == "references":
                 report = workspaces.assessment(project, item[1])
-                query_text = report["hypothesis"][:1000].strip()
-                if not query_text:
-                    raise Problem(400, "empty_reference_query")
-                refs = workspaces.context(project, {"query": query_text, "include_shared_knowledge": True,
-                                           "include_public_intelligence": True}, engine.memory, engine.knowledge)
-                return handler.reply(200, {
-                    category: [dict(source=redact_evidence(str(row.get("citation") or row.get("id", ""))),
-                                    excerpt=redact_evidence(str(row.get("body") or row.get("content") or
-                                                            row.get("data", {}).get("text", "")))[:320])
-                               for row in refs[category]]
-                    for category in ("memory", "knowledge", "notes", "intelligence")})
+                return handler.reply(200, workspaces.references(project, report, engine.memory, engine.knowledge))
             if method == "POST" and item[2] == "review":
                 body = handler.body()
                 if type(body) is not dict:

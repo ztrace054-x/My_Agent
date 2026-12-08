@@ -86,3 +86,24 @@ the current decision. Earlier decisions remain in workspace history.
 POST `references` with an empty object to retrieve background excerpts from isolated project memory,
 notes, shared Knowledge Base and cached public advisory records. These sources never confirm a
 finding. Reports and domain guidance are assembled locally without a model or network request.
+
+### Local agent plans
+
+In an authenticated workspace, POST `workspaces/<project>/tasks` with a finding ID
+(`finding`) and a `goal` of `review_evidence` or `research_remediation`. The response
+lists the selected skill, ordered capabilities, and prerequisites. Both goals inspect
+the existing finding report. Remediation research additionally retrieves project
+memory, shared Knowledge Base excerpts and cached advisory references. Synthesis
+rechecks the report and returns cited observations, owner review status, and guidance.
+Background material cannot confirm findings.
+
+Use GET `tasks/<id>` under the same workspace to inspect progress. POST
+`tasks/<id>/approve` with `{"approve":true}`, then POST `tasks/<id>/advance`
+with `{"step":"<next capability>"}` for each step. Repeated and out-of-order advances
+return a conflict. Each step requires the original written grant for both assessment
+planning and evidence review. POST `tasks/<id>/cancel` with `{}` to stop the plan.
+An in-flight local read may finish, but its result is discarded after cancellation.
+
+Plans expire ten minutes after creation and are cleared on restart. The process
+admits 32 plans and four simultaneous steps. A plan runs at most three steps with
+a 32 KiB output ceiling per step. Failure is terminal. Start a fresh plan to retry.

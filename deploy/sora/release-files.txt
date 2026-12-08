@@ -32,6 +32,7 @@ app/conversation/reasoning.py
 app/conversation/research_web.py
 app/conversation/retrieval.py
 app/conversation/security_workspaces.py
+app/conversation/task_planner.py
 app/conversation/server.py
 app/conversation/skill_execution.py
 app/conversation/skills.py
