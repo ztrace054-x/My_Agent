@@ -20,6 +20,8 @@ Append one entry per merged PR; newest last. Status lives here and in [HANDOFF.m
 
 16. 2026-12-03 · [PR #18](https://github.com/ztrace054-x/My_Agent/pull/18) · Add provider and model switching to the chat header · The owner can select a configured provider and model during a session. The selection resets on server restart. · merged to `main`.
 
+17. Open for review · Consolidate Codex CLI repository instructions in [CODEX.md](../CODEX.md) and make AGENTS.md its entry point.
+
 ## CI updates
 
 - The existing regression workflow runs on pushes to `main` and includes a frontend job that rebuilds `web/dist/`, checks the committed assets, and tests the rebuilt bundle.
