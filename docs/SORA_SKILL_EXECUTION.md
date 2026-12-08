@@ -45,3 +45,56 @@ Each tool rechecks permission and uses a fixed isolated Python interpreter with 
 The private `skill-execution.sqlite3` in `~/.sora-skills` records operation IDs, fixed event and tool names, timestamps, terminal status and validated result metadata. Execution and audit records omit document text, paths and raw tool errors. The local UID is the trust boundary for the ledger and approvals. An identical operation UUID returns its recorded terminal result or running state. Reuse of the UUID for a different plan fails. Steps are never retried automatically. An abrupt process kill or inability to finish writing the ledger can leave a running reservation. After confirming that the original executor has stopped, start a separately reviewed operation with a fresh UUID if the work is still needed.
 
 The executor supports fixed metadata tools only. It grants no shell, network, external target access, or file changes. Other skills remain advisory. The private ledger also holds the plan for each live conversation grant, including its workspace and artifact path. Those fields are cleared from expired rows when creating a new grant. Audit events omit those fields.
+
+## Grounded defensive skills
+
+The same registry selects read-only defensive skills from an owner's current
+chat request. Use phrases such as `CVE analysis`, `security advisory`,
+`assess evidence`, or `remediation guidance`. Whole CVE and CWE identifiers
+select vulnerability interpretation when there is no more specific named
+trigger. Explicit `/skill`, `/kb`, and `/research` routes retain priority.
+
+The skill uses the reasoning engine and retrieves at most four excerpts from
+the owner-approved shared Knowledge Base. Load relevant vendor advisories or
+redacted evidence into the Knowledge Base and explicitly approve sharing
+when appropriate. The skill strips project memory selectors from retrieval
+and the provider prompt. It leaves private workspace records, private memory,
+and prior chat turns outside this evidence path. Use the workspace context
+resolver for project-private notes and memory. The normal conversation path
+continues to use owner-approved memory.
+
+A grounded turn uses one model call at most, the existing provider deadline
+and prompt limit, up to 3,200 UTF-8 bytes of evidence, and a 768-token output
+request. A separate 6,144-byte response cap applies even if a provider ignores
+the token limit. The validator accepts at most four exact excerpts of up to
+300 characters each and renders their existing document and chunk provenance.
+Missing evidence, malformed output, and unverified quotes produce an
+insufficient-evidence result. Detection-based redaction screens the query and
+excludes retrieved rows with apparent credentials. Review material before
+sharing it with the configured inference provider.
+
+The operational log records the selected skill and version, turn and request
+IDs, and terminal outcome. Tool execution keeps its separate private audit
+ledger. Diagnostic records omit query content, paths, excerpts, and raw model
+or worker output. Grounded skills consult the existing local index and can
+use the configured model. They make no advisory lookups, network tool calls,
+or target requests. Cite the source date when judging whether an advisory
+might have changed.
+
+### Owner-reviewed extensions
+
+Add a reviewed entry under `config/skills/catalog.json` and a UTF-8
+`config/skills/<name>/SKILL.md` under the same trusted installation. For a
+grounded skill use `compatibility: "text-only-v1"`, `grounded: true`, a
+numeric dotted version, distinct triggers, and an empty dependency list.
+Keep the reference within 2,000 bytes. The optional `identifiers` list
+assigns one of the supported identifier families to a single grounded skill.
+Restart the server to load catalog changes. Run
+`python3.12 -m app.conversation.skill_execution discover --intent '<example>'`
+to inspect the selected capability, schemas, and applicable budgets.
+
+Grounded catalog entries cannot add execution steps. Local artifact
+execution still requires a fixed tool contract and an exact approved plan.
+The typed worker validates its arguments again before opening the artifact
+and enforces the existing time and byte limits. Manifests cannot add a
+dynamic handler or bypass the owner approval policy.

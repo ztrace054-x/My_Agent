@@ -26,6 +26,8 @@ Append one entry per merged PR; newest last. Status lives here and in [HANDOFF.m
 
 19. Open for review · Integrate the custom dark workspace UI with live owner auth, chat, model selection, cited research, Knowledge Base, and security workspace records. See the [frontend guide](../web/README.md).
 
+20. Open for review · Add grounded defensive advisory skills, typed local tool contracts, and bounded citation-checked output with audit events. See [Skill execution](SORA_SKILL_EXECUTION.md).
+
 ## CI updates
 
 - The existing regression workflow runs on pushes to `main` and includes a frontend job that rebuilds `web/dist/`, checks the committed assets, and tests the rebuilt bundle.

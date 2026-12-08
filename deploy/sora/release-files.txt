@@ -17,6 +17,7 @@ app/conversation/auth.py
 app/conversation/backup.py
 app/conversation/context.py
 app/conversation/deep_research.py
+app/conversation/defensive_intelligence.py
 app/conversation/documents.py
 app/conversation/engine.py
 app/conversation/evidence.py
@@ -62,10 +63,14 @@ config/phase07.example.json
 config/review.example.json
 config/scope.example.json
 config/scope.versioned.example.json
+config/skills/advisory-analysis/SKILL.md
 config/skills/catalog.json
+config/skills/evidence-assessment/SKILL.md
 config/skills/evidence-report/SKILL.md
+config/skills/remediation-guidance/SKILL.md
 config/skills/scope-roe/LICENSE
 config/skills/scope-roe/SKILL.md
+config/skills/vulnerability-interpretation/SKILL.md
 config/sora-core.md
 deploy/sora/development.env.example
 deploy/sora/journald.conf.example

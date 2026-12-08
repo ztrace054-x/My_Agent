@@ -308,3 +308,121 @@ def test_skill_triggers_respect_bengali_combining_boundaries():
     assert registry.select("নিরাপত্তা প্রতিবেদনে তথ্য আছে") is None
     assert registry.select("an evidence report, please") == "evidence-report"
     assert registry.select("an evidence_report, please") is None
+
+
+@pytest.mark.parametrize(("query", "skill"), [
+    ("Interpret CVE-2099-99999", "vulnerability-interpretation"),
+    ("Explain CWE-79", "vulnerability-interpretation"),
+    ("Security advisory for CVE-2099-99999", "advisory-analysis"),
+    ("Please assess evidence for this issue", "evidence-assessment"),
+    ("Remediation guidance for this component", "remediation-guidance"),
+])
+def test_grounded_skill_selection_and_discovery(query, skill):
+    selected = reasoning.classify(query)
+    entry, = Registry().discover(query)
+    assert (selected.kind, selected.skill) == ("defensive-advisory", skill)
+    assert entry["mode"] == "grounded-advisory" and entry["tools"] == []
+    assert entry["budget"]["model_calls"] == 1
+    assert reasoning.classify("/research " + query).kind == "deep-research"
+
+
+def test_defensive_skill_uses_only_shared_grounding_and_audits_selection(service, monkeypatch):
+    from app.conversation.security_workspaces import Workspaces
+
+    engine, provider = service
+    workspaces = Workspaces(engine.store)
+    project = workspaces.create({"kind": "pentest", "name": "Isolated fixture"})["id"]
+    workspaces.add(project, "context", {"text": "Project-only fixture"})
+    engine.memory.save("project", project, "component", "Private scoped memory marker", confirmed=True)
+    cid = engine.store.create()["id"]
+    turn(engine, cid, "Earlier private turn")
+    query = f"Interpret CVE-2099-99999 @project:{project} password=synthetic-fixture"
+    passage = "CVE-2099-99999 is addressed by the synthetic maintenance release."
+    engine.knowledge.ingest_upload("approved.txt", passage.encode(), approve=True, share=True)
+    engine.knowledge.ingest_upload("private.txt", b"CVE-2099-99999 private KB fixture.", approve=True, share=False)
+    retrieve = engine.knowledge.context
+
+    def legacy_context(query, limit):
+        approved = json.loads(retrieve(query, limit))
+        # Simulate older stored content. Current ingestion already rejects credential-like text.
+        older = dict(approved[0], citation="K2", body='CVE-2099-99999 password="synthetic document".')
+        return json.dumps([*approved, older])
+
+    monkeypatch.setattr(engine.knowledge, "context", legacy_context)
+    events = []
+    monkeypatch.setattr("app.conversation.engine.event", lambda name, _component, **fields: events.append((name, fields)))
+
+    def response(messages, control):
+        assert control.max_output_tokens == 768
+        provider.prompts.append(control.prompt)
+        assert tuple(messages) == control.prompt.history
+        yield json.dumps({"status": "partial", "passages": [{"citation": "K1", "quote": passage}]})
+
+    monkeypatch.setattr(provider, "stream", response)
+    result = turn(engine, cid, query)
+    assert passage in result and "[K1] approved.txt" in result and "document" in result and "chunk" in result
+    prompt = provider.prompts[-1]
+    assert not prompt.memory and len(prompt.history) == 1
+    for private in ("Earlier private turn", "Project-only fixture", "Private scoped memory marker",
+                    "private KB fixture", "synthetic-fixture", "synthetic document", project):
+        assert private not in str(prompt.messages)
+        assert private not in str(events)
+    selected, finished = [fields for name, fields in events if name.startswith("defensive_skill_")]
+    assert selected["stage"] == "vulnerability-interpretation@1.0"
+    assert finished["reason"] == "verified_excerpts" and selected["turn_id"] == finished["turn_id"]
+
+
+def test_defensive_skill_without_evidence_does_not_call_provider(service):
+    engine, provider = service
+    result = turn(engine, engine.store.create()["id"], "Mitigation guidance for an unspecified component")
+    assert result == INSUFFICIENT
+    assert provider.prompts == []
+
+
+@pytest.mark.parametrize("response", [
+    '{"status":"supported","status":"partial","passages":[]}',
+    '{"status":"supported","passages":[{"citation":"K9","quote":"Invented source"}]}',
+    '{"status":"supported","extra":"unverified claim","passages":[]}',
+    '{"status":"supported","passages":[{"citation":"K1","quote":"Invented source"}]}',
+    '{"status":"supported","passages":[' + ','.join(['{"citation":"K1","quote":"Known source"}'] * 5) + ']}',
+])
+def test_defensive_skill_rejects_malformed_or_unverified_output(response):
+    from app.conversation.defensive_intelligence import answer
+    sources = json.dumps([dict(citation="K1", body="Known source", name="fixture", heading=None,
+                               version=None, document="doc", chunk_id=1, url=None)])
+    assert answer(response, sources) == INSUFFICIENT
+
+
+def test_local_catalog_can_add_grounded_skill_without_executable_authority(tmp_path):
+    from shutil import copytree
+    from app.conversation.skills import ROOT
+
+    root = tmp_path / "skills"
+    copytree(ROOT, root)
+    catalog = root / "catalog.json"
+    entries = json.loads(catalog.read_text())
+    new = next(entry for entry in entries if entry["name"] == "remediation-guidance")
+    new = new | {"name": "retirement-review", "triggers": ["review retirement"]}
+    (root / new["name"]).mkdir()
+    (root / new["name"] / "SKILL.md").write_text("Review approved records for retirement dates.")
+    catalog.write_text(json.dumps([*entries, new]))
+    entry, = Registry(root).discover("Please review retirement")
+    assert entry["name"] == new["name"] and entry["tools"] == []
+    catalog.write_text(json.dumps([*entries, new | {"execution": ["text-stats"]}]))
+    with pytest.raises(ValueError):
+        Registry(root)
+
+
+def test_defensive_skill_caps_buffered_bytes_before_publishing(service):
+    engine, provider = service
+    engine.knowledge.ingest_upload("maintenance.txt", b"Mitigation guidance for the fixture.",
+                                   approve=True, share=True)
+    provider.reply = ("é" * 4000,)
+    cid = engine.store.create()["id"]
+    mid = engine.submit(cid, str(uuid.uuid4()), "Mitigation guidance for the fixture")
+    with engine.lock:
+        active = engine.active.get(mid)
+    if active:
+        active[1].join(7)
+    result = engine.store.message(mid)
+    assert (result["state"], result["error"], result["text"]) == ("failed", "output_limit", "")

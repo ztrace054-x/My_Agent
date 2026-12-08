@@ -18,10 +18,12 @@ import uuid
 from .auth import private_directory, private_file
 from .skills import Registry
 from .tool_policy import ToolPolicy
-from .workspace_tools import MAX_OUTPUT, PROFILES, READ_PERMISSION, TOOLS, private_dir, valid_output, valid_path
+from .workspace_tools import (
+    MAX_OUTPUT, PROFILES, READ_PERMISSION, TOOLS, TOOL_SECONDS, private_dir,
+    valid_arguments, valid_output, valid_path,
+)
 
 WORKER = Path(__file__).with_name("workspace_tools.py").resolve()
-TOOL_SECONDS = 2
 GRANT_SECONDS = 900
 POLICY = ToolPolicy(TOOLS)
 
@@ -209,9 +211,12 @@ class Journal:
 def invoke(tool, fd, path, cancelled, *, expected_sha256=None, timeout=TOOL_SECONDS):
     if cancelled():
         raise ExecutionError("cancelled")
-    deadline = time.monotonic() + timeout
+    args = {"path": path, "expected_sha256": expected_sha256}
+    if not valid_arguments(tool, args):
+        raise ExecutionError("invalid_tool_input")
+    deadline = time.monotonic() + min(timeout, TOOL_SECONDS)
     with tempfile.TemporaryFile() as arguments, tempfile.TemporaryFile() as output:
-        arguments.write(json.dumps({"path": path, "expected_sha256": expected_sha256}).encode())
+        arguments.write(json.dumps(args).encode())
         arguments.seek(0)
         process = subprocess.Popen([sys.executable, "-I", "-B", str(WORKER), tool, str(fd)],
                                    stdin=arguments, stdout=output, stderr=subprocess.DEVNULL,
@@ -296,7 +301,7 @@ def execute(plan, approval, journal, *, dispatch=invoke, stop_requested=None):
         # Even an adapter error is kept out of the audit and result unless allowlisted.
         code = str(error)
         allowed = {"cancelled", "tool_timeout", "tool_failed", "tool_output_limit",
-                   "invalid_tool_output", "workspace_changed", "permission_or_approval_required"}
+                   "invalid_tool_input", "invalid_tool_output", "workspace_changed", "permission_or_approval_required"}
         result.update(status="cancelled" if code == "cancelled" else "failed",
                       reason=code if code in allowed else "tool_failed")
     except Exception:

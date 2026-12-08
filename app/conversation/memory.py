@@ -14,6 +14,7 @@ from .tokenizer import word_tokens
 MEMORY_TERM_INDEX_VERSION = 2
 
 CATEGORIES = {"personal", "project", "decision", "task"}
+PROJECT_SCOPE = r"(?<!\w)@project:([a-z0-9_-]+)"
 IDENT = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
 WORKSPACE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 SECRET = re.compile(r"password|passwd|passphrase|api[ _-]?key|access[ _-]?token|secret|private key|bearer\s|authorization:|://[^\s/]+:[^\s/]+@|AIza[\w-]{20}|\b(?:sk-|gh[pousr]_|github_pat_|AKIA|xox[baprs]-)|[A-Za-z0-9_+/=-]{32,}", re.I)
@@ -189,14 +190,13 @@ class Memory:
 
     def context(self,query,history,limit,budget):
         start=time.monotonic()
-        scope_pattern = r"(?<!\w)@project:([a-z0-9_-]+)"
-        scopes=re.findall(scope_pattern,query.casefold())
+        scopes=re.findall(PROJECT_SCOPE,query.casefold())
         if len(set(scopes))>1:
             return ""
         project=scopes[0] if scopes else ("my_agent" if re.search(r"\bmy_agent\b",query,re.I) else "")
         if WORKSPACE_ID.fullmatch(project):
             return ""
-        query = re.sub(scope_pattern, " ", query, flags=re.I)
+        query = re.sub(PROJECT_SCOPE, " ", query, flags=re.I)
         if not scopes and project:
             query = re.sub(r"\bmy_agent\b", " ", query, flags=re.I)
         if not 1 <= limit <= 30:

@@ -8,6 +8,14 @@ from copy import deepcopy
 from .tokenizer import contains_phrase
 from .workspace_tools import PATH_SCHEMA, PROFILES, READ_PERMISSION, metadata
 
+MAX_GROUNDED_REFERENCE_BYTES = 2000
+GROUNDED_BUDGET = {"sources": 4, "evidence_bytes": 3200, "model_calls": 1, "output_tokens": 768,
+                   "output_bytes": 6144, "max_passages": 4, "max_quote_chars": 300}
+IDENTIFIERS = {
+    "CVE": re.compile(r"(?<![\w-])CVE-[0-9]{4}-[0-9]{4,19}(?![\w-])", re.I),
+    "CWE": re.compile(r"(?<![\w-])CWE-[0-9]{1,10}(?![\w-])", re.I),
+}
+
 ROOT = Path(__file__).resolve().parents[2] / "config" / "skills"
 
 
@@ -16,6 +24,7 @@ class Registry:
         self.root = root.resolve()
         self.entries = {}
         triggers = set()
+        self.identifiers = {}
         for entry in json.loads((self.root / "catalog.json").read_text()):
             name = entry["name"]
             if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name) or len(name) > 64 or name in self.entries:
@@ -38,6 +47,20 @@ class Registry:
             if "execution" in entry and (not isinstance(entry["execution"], list)
                                          or tuple(entry["execution"]) != PROFILES.get(name)):
                 raise ValueError("invalid skill execution profile")
+            grounded = entry.get("grounded", False)
+            identifiers = entry.get("identifiers", [])
+            if (type(grounded) is not bool or type(identifiers) is not list
+                    or any(type(key) is not str or key not in IDENTIFIERS for key in identifiers)
+                    or len(set(identifiers)) != len(identifiers)
+                    or any(key in self.identifiers for key in identifiers)
+                    or (identifiers and not grounded)
+                    or (grounded and ("execution" in entry or entry["dependencies"]
+                                      or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,3}", entry["version"])
+                                      or len(entry["version"]) > 20))):
+                raise ValueError("invalid grounded skill manifest")
+            if grounded and path.stat().st_size > MAX_GROUNDED_REFERENCE_BYTES:
+                raise ValueError("grounded skill reference exceeds budget")
+            self.identifiers.update(dict.fromkeys(identifiers, name))
             self.entries[name] = entry
         for name in self.entries:
             self.dependencies(name)
@@ -55,7 +78,10 @@ class Registry:
         matches = [(len(trigger), name) for name, entry in self.entries.items()
                    for trigger in entry["triggers"]
                    if contains_phrase(folded, trigger.casefold())]
-        return max(matches)[1] if matches else None
+        if matches:
+            return max(matches)[1]
+        return next((name for key, name in self.identifiers.items()
+                     if IDENTIFIERS[key].search(query)), None)
 
     def discover(self, query=None):
         selected = self.select(query) if query is not None else None
@@ -72,8 +98,21 @@ class Registry:
                                    "status": {"enum": ["completed", "failed", "cancelled"]},
                                    "steps": {"type": "array", "maxItems": len(tools)}},
                 })
+            if entry.get("grounded"):
+                profile.update(mode="grounded-advisory", evidence="owner-approved shared knowledge",
+                               budget=GROUNDED_BUDGET)
             results.append(deepcopy(entry | profile))
         return results
+
+    def resource(self, name, limit=24000):
+        path = (self.root / name / "SKILL.md").resolve()
+        if not path.is_relative_to(self.root) or not path.is_file():
+            raise ValueError("invalid skill resource")
+        with path.open("rb") as stream:
+            content = stream.read(limit + 1)
+        if len(content) > limit:
+            raise ValueError("invalid skill resource")
+        return content.decode("utf-8")
 
     def references(self, query):
         selected = self.select(query)
@@ -81,9 +120,8 @@ class Registry:
             return []
         references = []
         for name in self.dependencies(selected):
-            path = (self.root / name / "SKILL.md").resolve()
-            if not path.is_relative_to(self.root) or path.stat().st_size > 24000:
-                raise ValueError("invalid skill resource")
-            references.append(path.read_text(encoding="utf-8"))
+            if self.entries[name].get("grounded"):
+                continue
+            references.append(self.resource(name))
             logging.getLogger(__name__).info("Loaded reference %s version %s", name, self.entries[name]["version"])
         return references
