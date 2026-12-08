@@ -66,6 +66,10 @@ def evidence_answer(raw, knowledge):
             section = f" · {source['heading']}" if source["heading"] else ""
             version = f" · {source['version']}" if source["version"] else ""
             provenance = f"{name}{section}{version} · document {source['document']} · chunk {source['chunk_id']}"
+            if source.get("updated"):
+                provenance += f" · indexed {source['updated']}"
+            if "excerpt_start" in source:
+                provenance += f" · characters {source['excerpt_start']}–{source['excerpt_end']}"
             if web:
                 provenance = name
             if source["url"]:

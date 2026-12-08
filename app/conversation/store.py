@@ -184,7 +184,7 @@ class Store:
 
     def context(self,cid,request):
         with self.tx(False) as db:
-            rows = db.execute("""SELECT m.role,m.text FROM messages m WHERE m.chat=? AND m.state='completed'
+            rows = db.execute("""SELECT m.id,m.time,m.role,m.text FROM messages m WHERE m.chat=? AND m.state='completed'
                 AND (m.request=? OR EXISTS (SELECT 1 FROM messages a WHERE a.chat=m.chat AND
                 a.request=m.request AND a.role='assistant' AND a.state='completed'))
                 ORDER BY seq DESC LIMIT 31""",(cid,request))

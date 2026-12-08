@@ -142,3 +142,52 @@ def test_failed_rebuild_rolls_back_terms_and_marker(fixture):
         assert db.execute("SELECT 1 FROM sqlite_schema WHERE name='memory_term_index'").fetchone() is None
         db.execute("DROP TRIGGER block_rebuild")
     assert Store(path).memory_terms_rebuilt == 2
+
+
+def test_feedback_requires_local_confirmation_and_keeps_provenance(fixture, monkeypatch, capsys):
+    from app.conversation.memory_cli import main
+
+    path, store, memory = fixture
+    args = ["memory", "--db", str(path), "feedback", "personal", "format"]
+    monkeypatch.setattr("sys.argv", args)
+    monkeypatch.setattr("getpass.getpass", lambda _prompt: "Prefer release notes in bullets.")
+    with pytest.raises(SystemExit):
+        main()
+    assert memory.list() == []
+    monkeypatch.setattr("sys.argv", [*args, "--confirm"])
+    main()
+    ident = json.loads(capsys.readouterr().out)
+    assert memory.view(ident)["source"] == "owner-feedback"
+    assert memory.search("release notes", "", shared=True) == []
+
+    monkeypatch.setattr("sys.argv", [
+        "memory", "--db", str(path), "feedback-update", ident,
+        "--version", "1", "--confirm", "--share-with-model",
+    ])
+    main()
+    row, = json.loads(memory.context("release notes", [], 1, 1000))
+    assert (row["id"], row["version"], row["source"]) == (ident, 2, "owner-feedback")
+    with store.tx(write=False) as db:
+        assert [row[0] for row in db.execute("SELECT operation FROM memory_audit ORDER BY id")] == [
+            "feedback_create", "feedback_update"
+        ]
+    with pytest.raises(ValueError, match="stale version"):
+        main()
+
+
+def test_workspace_memory_requires_existing_scope_and_forbids_legacy_shared_flags(fixture):
+    from uuid import uuid4
+    from app.conversation.security_workspaces import Workspaces
+
+    _, store, memory = fixture
+    with pytest.raises(ValueError, match="Unknown workspace"):
+        memory.save("project", str(uuid4()), "topic", "Private project record", confirmed=True)
+    project = Workspaces(store).create({"kind": "pentest", "name": "Local"})["id"]
+    ident = memory.save("project", project, "topic", "Private project record", confirmed=True, feedback=True)
+    with store.tx() as db:
+        db.execute("UPDATE owner_memories SET share=1 WHERE id=?", (ident,))
+    assert memory.search("private record", project, shared=True) == []
+    assert memory.search("private record", project)[0]["id"] == ident
+    assert memory.context(f"@project:{project} private record", [], 1, 1000) == ""
+    with pytest.raises(ValueError, match="explicit boolean"):
+        memory.save("personal", "", "topic", "A feedback note.", confirmed=True, share=1)

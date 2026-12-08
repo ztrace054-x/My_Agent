@@ -23,7 +23,7 @@ lookups return 200. Lists return up to 50 items.
 | GET | `/{project}/records/{id}` | Read one record in the project. |
 | GET | `/{project}/history` | Append-only history with record ID, kind, parent, sequence and UTC timestamp. The project metadata supplies its creation timestamp. |
 | POST | `/{project}/scope` | Look up `target` ID and `operation`. Returns `allowed`, `reason` and the applicable authorization ID when allowed. |
-| POST | `/{project}/context/resolve` | Look up a `query` with the explicit boolean `include_shared_knowledge`. Returns notes, project memory, and optionally shared Knowledge Base excerpts. |
+| POST | `/{project}/context/resolve` | Look up a `query` with the explicit boolean `include_shared_knowledge`. Returns notes and project memory. Set `include_evidence` or `include_public_intelligence` to opt into those sections. |
 
 Record lists and history accept `?after=<seq>`. Use the last returned sequence
 to continue. Sequence values can have gaps. Records return `id`, `project`,
@@ -74,3 +74,13 @@ Context resolution runs locally without invoking a model.
 
 Project data is stored in the conversation SQLite database and covered by the
 paired backup. Existing databases acquire the workspace tables on startup.
+
+
+The context resolver ranks recent notes and optional evidence by relevant
+terms within the authenticated project. Compressed results carry original
+record IDs and character offsets. Evidence also retains its finding ID and
+original SHA-256 digest. Full records remain available through the record
+endpoint. Optional public intelligence comes from exact-ID cache matches.
+All sections have separate UTF-8 context caps. Context resolution stays local,
+and the HTTP route cannot write owner memory or send project context to a
+provider.

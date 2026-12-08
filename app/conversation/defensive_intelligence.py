@@ -6,6 +6,7 @@ from app.core.config import unique_object, reject_constant
 from app.security.redaction import redact_evidence
 from .evidence import INSUFFICIENT, evidence_answer
 from .memory import PROJECT_SCOPE
+from .retrieval import pack_evidence
 from .skills import GROUNDED_BUDGET, MAX_GROUNDED_REFERENCE_BYTES
 from .vulnerability_intelligence import cached_evidence
 
@@ -26,13 +27,7 @@ def prompt_inputs(registry, name, query, knowledge, limit):
         candidates = first_local + public[:1] + evidence[1:2] + public[1:] + evidence[2:]
     else:
         candidates = evidence
-    chosen = []
-    for row in candidates:
-        if len(chosen) >= budget["sources"]:
-            break
-        candidate = chosen + [row | {"citation": f"K{len(chosen) + 1}"}]
-        if len(json.dumps(candidate, ensure_ascii=False).encode()) <= budget["evidence_bytes"]:
-            chosen = candidate
+    chosen = pack_evidence(candidates, budget["sources"], budget["evidence_bytes"])
     payload = json.dumps(chosen, ensure_ascii=False)
     request = {
         "capability": name,

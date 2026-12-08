@@ -56,14 +56,21 @@ def main():
     search.add_argument("--project",default="")
     search.add_argument("--category",choices=sorted(CATEGORIES))
     search.add_argument("--limit",type=int,default=10,choices=range(1,31))
-    create=sub.add_parser("create")
-    create.add_argument("category",choices=sorted(CATEGORIES))
-    create.add_argument("topic")
-    create.add_argument("--project",default="")
-    update=sub.add_parser("update")
-    update.add_argument("id")
-    update.add_argument("--version",type=int,required=True)
-    for cmd in (create,update):
+    def new_record(action):
+        command = sub.add_parser(action)
+        command.add_argument("category", choices=sorted(CATEGORIES))
+        command.add_argument("topic")
+        command.add_argument("--project", default="")
+        return command
+
+    def revision(action):
+        command = sub.add_parser(action)
+        command.add_argument("id")
+        command.add_argument("--version", type=int, required=True)
+        return command
+
+    for cmd in (new_record("create"), revision("update"),
+                new_record("feedback"), revision("feedback-update")):
         cmd.add_argument("--confirm",action="store_true",required=True)
         cmd.add_argument("--share-with-model",action="store_true",help="Permit relevant content to reach the configured model")
         cmd.add_argument("--expires",help="ISO timestamp including timezone")
@@ -83,10 +90,11 @@ def main():
     elif a.action=="delete":
         result=memory.delete(confirmed=a.confirm,ident=a.id,category=a.category,project=a.project)
     else:
-        fields=memory.view(a.id) if a.action=="update" else vars(a)
+        fields=memory.view(a.id) if a.action in {"update", "feedback-update"} else vars(a)
         result=memory.save(fields["category"],fields["project"],fields["topic"],
             getpass.getpass("Confirmed memory content (hidden): "),confirmed=a.confirm,
-            share=a.share_with_model,expires=a.expires,ident=getattr(a,"id",None),version=getattr(a,"version",None))
+            share=a.share_with_model,expires=a.expires,ident=getattr(a,"id",None),version=getattr(a,"version",None),
+            feedback=a.action in {"feedback", "feedback-update"})
     print(json.dumps(result,ensure_ascii=False,indent=2))
 
 

@@ -66,3 +66,47 @@ def select_history(history, budget):
             required.add(i)
             remaining -= size
     return [row for i, row in enumerate(history) if i in required]
+
+
+WORKING_LIMIT = 1200
+WORKING_ITEMS = 4
+OWNER_CONSTRAINT = re.compile(r"\b(?:must|never|require\w*|prefer\w*|constraint\w*)\b|অবশ্যই", re.I)
+OWNER_DECISION = re.compile(r"\b(?:decid\w*|agreed|chosen)\b|সিদ্ধান্ত", re.I)
+
+
+@dataclass(frozen=True)
+class WorkingFact:
+    kind: str
+    text: str
+    source: str | int
+    timestamp: str | None
+
+
+def working_facts(query, omitted):
+    """Extract complete sentences from omitted owner turns only."""
+    from app.security.redaction import redact_evidence
+    from .memory import words
+
+    terms = words(query)
+    ranked = []
+    for index, row in omitted:
+        if row["role"] != "user":
+            continue
+        for sentence in re.split(r"(?<=[.!?।])\s+|\n+", row["text"]):
+            sentence = sentence.strip()
+            if not 12 <= len(sentence) <= 280 or redact_evidence(sentence) != sentence:
+                continue
+            overlap = len(words(sentence) & terms)
+            if not overlap:
+                continue
+            kind = ("constraint" if OWNER_CONSTRAINT.search(sentence) else
+                    "decision" if OWNER_DECISION.search(sentence) else "detail")
+            fact = WorkingFact(kind, sentence, row.get("id", index + 1), row.get("time"))
+            ranked.append((kind != "detail", overlap, index, fact))
+    ranked.sort(key=lambda item: item[:3], reverse=True)
+    seen = set()
+    for _, _, _, fact in ranked:
+        key = " ".join(fact.text.casefold().split())
+        if key not in seen:
+            seen.add(key)
+            yield fact

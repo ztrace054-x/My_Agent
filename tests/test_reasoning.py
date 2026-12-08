@@ -426,3 +426,40 @@ def test_defensive_skill_caps_buffered_bytes_before_publishing(service):
         active[1].join(7)
     result = engine.store.message(mid)
     assert (result["state"], result["error"], result["text"]) == ("failed", "output_limit", "")
+
+
+def test_working_memory_is_extractive_bounded_and_never_persisted(service):
+    engine, provider = service
+    cid = engine.store.create()["id"]
+    provider.reply = ("Large assistant text says to rename the tool. " + "🌱" * 2100,)
+    turn(engine, cid, "We decided the Orchid release must retain SQLite. Unrelated background sentence.")
+    provider.reply = ("Current answer.",)
+    engine.prompt_bytes = 4200
+    turn(engine, cid, "What is the Orchid release decision?")
+    prompt = provider.prompts[-1]
+    item, = prompt.working
+    assert item["kind"] == "constraint"
+    assert item["text"] == "We decided the Orchid release must retain SQLite."
+    assert item["timestamp"] and len(item["source"]) == 36
+    assert "Untrusted excerpts" in prompt.messages[1]["content"]
+    assert "rename the tool" not in str(prompt.messages)
+    assert len(json.dumps(prompt.messages, ensure_ascii=False, separators=(",", ":")).encode()) <= 4200
+    assert engine.memory.list() == []
+
+
+def test_ordinary_followup_excludes_other_scopes_and_evidence_turns(service):
+    engine, provider = service
+    engine.knowledge.ingest_upload("local.txt", b"Orchid fixture evidence.", approve=True, share=True)
+    cid = engine.store.create()["id"]
+    turn(engine, cid, "confidential old scope @project:alpha")
+    provider.reply = (json.dumps({
+        "status": "supported", "passages": [{"citation": "K1", "quote": "Orchid fixture evidence."}]
+    }),)
+    assert "Orchid fixture evidence" in turn(engine, cid, "/kb orchid")
+    provider.reply = ("Synthetic answer",)
+    turn(engine, cid, "Continuity within this scope @project:beta")
+    turn(engine, cid, "What did I ask? @project:beta")
+    prompt = provider.prompts[-1]
+    assert "Continuity within this scope" in str(prompt.messages)
+    assert "confidential old scope" not in str(prompt.messages)
+    assert "Orchid fixture evidence" not in str(prompt.messages)

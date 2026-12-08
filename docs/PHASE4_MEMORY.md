@@ -1,6 +1,8 @@
 # SORA owner memory
 
-Conversation history remains in chats and messages. It is selected through the existing Phase 3 window. Durable memories are separate. Personal entries belong to Saad and have an empty project scope. Project entries describe a named project. Decision and task entries require a project and can capture rationale, blockers or next steps. No transcript is promoted automatically.
+Conversation history remains in chats and messages. The engine builds a bounded working context for each turn. Durable memories are separate. Personal entries belong to Saad and have an empty project scope. Project entries describe a named project. Use the UUID of an existing
+security workspace to attach private project memory. Workspace UUID records
+stay local even when a legacy share flag is present. Decision and task entries require a project and can capture rationale, blockers or next steps. No transcript is promoted automatically.
 
 ## Owner interface
 
@@ -12,11 +14,16 @@ From the checkout, use the local Python module. The CLI defaults to the same MY_
     python -m app.conversation.memory_cli search SQLite --project my_agent --category decision --limit 5
     python -m app.conversation.memory_cli view ID
     python -m app.conversation.memory_cli update ID --version 1 --confirm --share-with-model
+    python -m app.conversation.memory_cli feedback personal release-format --confirm
+    python -m app.conversation.memory_cli feedback-update ID --version 1 --confirm
     python -m app.conversation.memory_cli delete --id ID --confirm
     python -m app.conversation.memory_cli delete --category personal --confirm
     python -m app.conversation.memory_cli delete --project my_agent --confirm
 
-Create and update prompt privately for content. Use a short stable topic slug per fact or decision. Conflicting topics and equivalent normalized content are rejected within scope. To correct a fact, inspect its current version then update it explicitly. Omit --share-with-model to keep a record local, including on update. A future ISO timestamp with timezone can be supplied via --expires. Updating without --expires clears expiration. Owner listing and viewing include expired entries so they can be inspected or deleted. Search and model retrieval exclude expired entries. No other tools receive memories.
+Create, update, and feedback prompt privately for owner-written content.
+Use feedback to record a reviewed correction or preference. Use
+feedback-update to revise an existing version. Both require confirmation
+and record `owner-feedback` provenance and a distinct audit operation. Use a short stable topic slug per fact or decision. Conflicting topics and equivalent normalized content are rejected within scope. To correct a fact, inspect its current version then update it explicitly. Omit --share-with-model to keep a record local, including on update. A future ISO timestamp with timezone can be supplied via --expires. Updating without --expires clears expiration. Owner listing and viewing include expired entries so they can be inspected or deleted. Search and model retrieval exclude expired entries. No other tools receive memories.
 
 ## SQLite and privacy
 
@@ -28,11 +35,39 @@ To delete, first list or search the relevant scope, confirm the exact ID or cate
 
 ## Request assembly and limits
 
-The engine looks up terms from the latest user message, separately from Phase 3 history selection. MY_AGENT names the my_agent scope; use @project:slug to select another project. Multiple different explicit project selectors suppress retrieval. With no project selection, only the personal scope is eligible. Scope, active expiry and sharing consent are mandatory filters. Rank eligible records by count of matching terms, then update time. A repeated exact history entry is suppressed. The default limit is three records and 1,200 Unicode characters of serialized memory data. Configure SORA_MEMORY_LIMIT (0–30) and SORA_MEMORY_CHARS (0–8,000); zero disables injection. The label and request envelope are additional overhead. Memory appears as labeled JSON in a user-role message, beneath the canonical system instruction. It cannot add privileged roles. Memory lookup makes no network call.
+The engine looks up terms from the latest user message. `MY_AGENT` selects the
+`my_agent` scope and `@project:slug` selects a named scope. A request with
+multiple different explicit selectors suppresses memory retrieval. Without
+a scope selector, only personal memory is eligible. Owner, scope, unexpired
+status, and explicit sharing apply before retrieval and local concept scoring.
+The engine combines exact-term and local concept ranks, favoring lexical
+matches. There are no external embedding requests.
 
-Exact-word matching is not semantic inference. A common matching word can produce a weak result; synonyms or non-English text can be missed. Topic uniqueness resolves labeled conflicts, not differently worded contradictory facts. OS ownership is the current authorization boundary; a multi-user service would require authenticated principals. Content detection, role separation and instructions mitigate exposure and prompt injection without guaranteeing model obedience.
+By default, memory supplies up to three whole records within 1,200 UTF-8
+bytes of serialized memory data. The historical environment names are
+`SORA_MEMORY_LIMIT` (0–30) and `SORA_MEMORY_CHARS` (0–8,000, now measured in
+bytes). Zero disables injection. A record repeated in selected history is
+suppressed. Each included record carries its ID, version, source, update time,
+and expiry. It reaches the provider as labeled untrusted user-role data.
+The existing provider-context approval still applies to cloud requests.
 
-## Performance and next step
+For ordinary chat, the prompt also keeps recent complete turns that fit the
+overall byte budget. When older turns are omitted, spare space can hold up to
+four relevant complete sentences from earlier owner messages, capped at
+1,200 serialized bytes. These working records carry a source message ID and
+timestamp and prioritize decisions and constraints. The engine keeps them
+ephemeral and skips sentences that would be altered by credential redaction.
+Earlier turns from a different or ambiguous scope and prior skill or evidence
+turns are excluded from ordinary prompt history. The current request remains
+intact.
+
+These controls keep models, tools, retrieved material, and ordinary chat
+requests outside the persistent write path. Explicit owner feedback is the
+only new learning input. Topic uniqueness, version checks, and expiry keep
+reviewed records manageable. Treat memory and excerpts as context, never as
+authorization.
+
+## Historical Phase 4 performance
 
 An isolated synthetic database with 500 shareable project records was queried 200 times with the three-record, 1,200-character defaults. Local retrieval and serialization measured 3.707 ms median and 5.216 ms p95; the final block was 546 characters. This is a local microbenchmark, not a Gemini latency or cost result. Recommended Phase 5 evaluation: measure relevance, false matches, consent and deletion behavior on an owner-reviewed example set before broadening retrieval. No new provider, embedding API or production rollout is required for this test.
 

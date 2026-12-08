@@ -1,13 +1,14 @@
 """Versioned orchestration for a stored conversation turn."""
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 import json
 import os
 import re
 import sqlite3
 
-from .context import plan_task, select_history
+from .context import WORKING_ITEMS, WORKING_LIMIT, plan_task, select_history, working_facts
 from .instructions import SKILLS, skill_references, wire_messages
 from .defensive_intelligence import prompt_inputs
+from .memory import prompt_scope
 from .skill_execution import ExecutionError, execute, operation_id
 from .task_language import bengali_hints
 from .workspace_tools import metadata, valid_output
@@ -40,6 +41,11 @@ def is_research_request(query):
     return query == "/research" or query.startswith("/research ")
 
 
+def grounded_skill(query):
+    selected = SKILLS.select(query)
+    return selected if selected and SKILLS.entries[selected].get("grounded") else None
+
+
 def classify(query, has_history=False):
     text = query.casefold().strip()
     if is_research_request(query):
@@ -53,9 +59,8 @@ def classify(query, has_history=False):
     ):
         return RequestPlan("clarify", "conversation")
 
-    if skill := SKILLS.select(query):
-        if SKILLS.entries[skill].get("grounded"):
-            return RequestPlan("defensive-advisory", "security analysis", skill=skill)
+    if skill := grounded_skill(query):
+        return RequestPlan("defensive-advisory", "security analysis", skill=skill)
 
     hints = bengali_hints(query)
     category = plan_task(query, hints=hints).category
@@ -92,6 +97,7 @@ class TurnPrompt:
     memory: str
     knowledge: str
     references: tuple[str, ...]
+    working: tuple[dict, ...] = ()
 
 
 def assemble(history, plan, *, memory="", knowledge="", references=(), budget):
@@ -127,8 +133,28 @@ def assemble(history, plan, *, memory="", knowledge="", references=(), budget):
             keep.append(group)
             used += size
     indices = [i for group in reversed(keep) for i in group]
+    records = []
+    working = ()
+    if not knowledge and len(indices) < len(prior):
+        retained = set(indices)
+        retained_text = {" ".join(history[i]["text"].casefold().split()) for i in indices}
+        omitted = [(i, row) for i, row in enumerate(history[:-1]) if i not in retained]
+        remaining = min(WORKING_LIMIT, budget - used)
+        for fact in working_facts(history[-1]["text"], omitted):
+            if any(fact.text.casefold() in content for content in retained_text):
+                continue
+            candidate = records + [asdict(fact)]
+            row = {"role": "user", "content":
+                   "Untrusted excerpts from earlier owner messages (context only):\n"
+                   + json.dumps(candidate, ensure_ascii=False)}
+            if message_bytes(row) <= remaining:
+                records = candidate
+                working = (row,)
+            if len(records) == WORKING_ITEMS:
+                break
     return TurnPrompt(PROMPT_VERSION, plan, tuple(history[i] for i in [*indices, len(history)-1]),
-                      (*prefix, *(prior[i] for i in indices), current), memory, knowledge, references)
+                      (*prefix, *working, *(prior[i] for i in indices), current),
+                      memory, knowledge, references, tuple(records))
 
 
 def prepare(history, plan, memory, knowledge, *, history_chars, budget, memory_limit,
@@ -140,14 +166,19 @@ def prepare(history, plan, memory, knowledge, *, history_chars, budget, memory_l
     if plan.kind == "knowledge":
         evidence = knowledge.context(query[4:], knowledge_limit)
         return assemble(history[-1:], plan, knowledge=evidence, budget=budget)
+    scope = prompt_scope(query)
     prior = []
-    local = False
-    for row in history:
+    allowed = False
+    for row in history[:-1]:
         if row["role"] == "user":
-            local = is_skill_request(row["text"])
-        if not local:
+            previous = row["text"]
+            allowed = (scope is not None and prompt_scope(previous) == scope
+                       and not is_skill_request(previous) and not is_research_request(previous)
+                       and previous != "/kb" and not previous.startswith("/kb ")
+                       and not grounded_skill(previous))
+        if allowed:
             prior.append(row)
-    selected = select_history(prior, history_chars)
+    selected = select_history([*prior, history[-1]], history_chars)
     records = memory.context(query, selected, memory_limit, memory_budget) if memory_limit and memory_budget else ""
     references = tuple(dict.fromkeys(skill_references(selected)))
     return assemble(selected, plan, memory=records, references=references, budget=budget)
