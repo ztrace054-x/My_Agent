@@ -54,8 +54,9 @@ chat request. Use phrases such as `CVE analysis`, `security advisory`,
 select vulnerability interpretation when there is no more specific named
 trigger. Explicit `/skill`, `/kb`, and `/research` routes retain priority.
 
-The skill uses the reasoning engine and retrieves at most four excerpts from
-the owner-approved shared Knowledge Base. Load relevant vendor advisories or
+The skill uses the reasoning engine and retrieves at most four evidence excerpts
+from the owner-approved shared Knowledge Base and, when configured, the
+[public vulnerability cache](SORA_VULNERABILITY_INTELLIGENCE.md). Load relevant vendor advisories or
 redacted evidence into the Knowledge Base and explicitly approve sharing
 when appropriate. The skill strips project memory selectors from retrieval
 and the provider prompt. It leaves private workspace records, private memory,

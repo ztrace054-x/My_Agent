@@ -40,6 +40,9 @@ app/conversation/task_language.py
 app/conversation/tokenizer.py
 app/conversation/tool_policy.py
 app/conversation/usage.py
+app/conversation/vulnerability_intelligence.py
+app/conversation/vulnerability_records.py
+app/conversation/vulnerability_sources.py
 app/conversation/workspace_schema.py
 app/conversation/workspace_tools.py
 app/core/config.py
@@ -112,6 +115,7 @@ docs/SORA_SKILL_EXECUTION.md
 docs/SORA_VPS_DEPLOYMENT.md
 docs/SORA_VPS_PROVISIONING.md
 docs/SORA_VPS_PURCHASE_GUIDE.md
+docs/SORA_VULNERABILITY_INTELLIGENCE.md
 requirements-linux-cp312.lock
 requirements.txt
 scripts/check_committed_secrets.py

@@ -28,6 +28,8 @@ Append one entry per merged PR; newest last. Status lives here and in [HANDOFF.m
 
 20. Open for review · Add grounded defensive advisory skills, typed local tool contracts, and bounded citation-checked output with audit events. See [Skill execution](SORA_SKILL_EXECUTION.md).
 
+21. Open for review · Add cached public vulnerability intelligence from NVD, MITRE CWE, CISA KEV, GitHub, and OSV to grounded defensive skills. See [Public vulnerability intelligence](SORA_VULNERABILITY_INTELLIGENCE.md).
+
 ## CI updates
 
 - The existing regression workflow runs on pushes to `main` and includes a frontend job that rebuilds `web/dist/`, checks the committed assets, and tests the rebuilt bundle.
