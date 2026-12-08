@@ -16,17 +16,22 @@ from app.conversation.auth import OwnerAuth, auth_path, initialize
 from app.conversation.knowledge import Knowledge
 from app.conversation.memory import Memory
 from app.conversation.server import make_server
+from app.conversation.security_workspaces import Workspaces
 from app.conversation.store import Store
 from app.conversation.usage import Attempt
 
 PASSWORD = "synthetic recovery fixture only"
 
 
-def seed(root, count=1):
+def seed(root, count=1, *, workspace=False):
     root.mkdir(mode=0o700)
     path = root / backup.CHAT
     store = Store(path)
     path.chmod(0o600)
+    if workspace:
+        workspaces = Workspaces(store)
+        project = workspaces.create({"kind": "pentest", "name": "Restore fixture"})["id"]
+        workspaces.add(project, "target", {"host": "example.org"})
     for i in range(count):
         cid = store.create()["id"]
         mid, _ = store.reserve(cid, f"fixture-{i}", f"Synthetic question {i}", "fixture", "mock")
@@ -59,10 +64,15 @@ def archive(tmp_path, pair):
     return dest
 
 
-def test_backup_restore_preserves_data_and_requires_fresh_login(tmp_path, pair):
-    source, completed, active, token = pair
+@pytest.mark.parametrize("legacy_workspaces", [False, True])
+def test_backup_restore_preserves_data_and_requires_fresh_login(tmp_path, legacy_workspaces):
+    source, completed, active, token = seed(tmp_path / "source", workspace=not legacy_workspaces)
     with sqlite3.connect(auth_path(source)) as db:
         db.execute("INSERT INTO sessions VALUES (?,0)", (bytes(32),))
+    if legacy_workspaces:
+        with closing(sqlite3.connect(source)) as db, db:
+            db.execute("DROP TABLE security_records")
+            db.execute("DROP TABLE security_projects")
     original = {item: item.read_bytes() for item in (source, auth_path(source))}
     archive, restored = (tmp_path / name for name in ("archive", "restored"))
     metadata = backup.create(source, archive)
@@ -74,6 +84,13 @@ def test_backup_restore_preserves_data_and_requires_fresh_login(tmp_path, pair):
     assert result["revoked_sessions"] == 2
     path = Path(result["conversation_database"])
     store = Store(path)
+    workspaces = Workspaces(store)
+    if legacy_workspaces:
+        assert workspaces.projects() == []
+    else:
+        project, = workspaces.projects()
+        target, = workspaces.history(project["id"], kind="target")
+        assert (project["name"], target["data"]["host"]) == ("Restore fixture", "example.org")
     assert store.chat(completed)["messages"][-1]["text"] == "Synthetic completed answer"
     assert store.chat(completed)["messages"][-1]["state"] == "completed"
     interrupted = store.chat(active)["messages"][-1]

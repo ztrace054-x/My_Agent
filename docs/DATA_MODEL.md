@@ -61,6 +61,12 @@ The review CLI defaults to `.my_agent/approval-audit-v1.sqlite3`. The review ser
 
 `app.security.audit` and `app.security.checkpoint` write the ledger. The checkpointed implementation can make a verified SQLite snapshot. Automatic retention is unclear. The paired conversation backup covers the conversation and auth files.
 
+## Security workspaces
+
+- `security_projects` stores the workspace type, name, ID, and creation timestamp.
+- `security_records` stores append-only project records and sequence-ordered history. Its composite parent foreign key keeps linked records in the same project. Record data includes written authorization, Rules of Engagement, plans, findings, and text evidence.
+- Startup creates both tables transactionally. The paired backup verifies table shape and row counts when present. Older backups without workspace tables restore with empty workspace tables.
+
 ## Backup and restore
 
 `app.conversation.backup` snapshots the quiesced conversation and auth databases and writes a manifest with schema versions, checksums, sizes, and row counts. It verifies schemas, SQLite integrity, and foreign keys. Restore stages a fresh copy, applies normal conversation startup repair, and revokes sessions. `deploy/sora/ops.py` flags archives older than the configured retention threshold for review.

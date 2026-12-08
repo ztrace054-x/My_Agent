@@ -1,0 +1,123 @@
+from contextlib import closing
+from datetime import datetime, timezone
+import hashlib
+import http.client
+import json
+from threading import Thread
+from unittest.mock import patch
+
+import pytest
+
+from app.conversation.auth import auth_path, initialize
+from app.conversation.security_workspaces import Workspaces
+from app.conversation.server import make_server
+from app.conversation.store import Problem, Store
+
+FUTURE = "2099-01-01T00:00:00Z"
+
+
+def grant(target, **overrides):
+    return dict({"target": target, "written_permission": "Written permission from asset owner",
+                 "rules_of_engagement": "Read-only review of owner-supplied material",
+                 "expires": FUTURE, "operations": ["assessment_plan"], "approve": True}, **overrides)
+
+
+def test_scope_is_project_target_operation_and_time_bound(tmp_path):
+    ws = Workspaces(Store(tmp_path / "chat.sqlite"))
+    first = ws.create({"kind": "pentest", "name": "First"})["id"]
+    second = ws.create({"kind": "bug_bounty", "name": "Second"})["id"]
+    target = ws.add(first, "target", {"host": "EXAMPLE.ORG."})["id"]
+    assert ws.get(first, target)["data"]["host"] == "example.org"
+    request = {"target": target, "operation": "assessment_plan"}
+    assert ws.scope(first, request)["reason"] == "authorization_required"
+    plan = {"target": target, "title": "Manual review", "notes": "Review the supplied report."}
+    with pytest.raises(Problem, match="authorization_required"):
+        ws.add(first, "plan", plan)
+    with pytest.raises(Problem, match="not_found"):
+        ws.scope(second, request)
+    with pytest.raises(Problem, match="not_found"):
+        ws.add(second, "authorization", grant(target))
+    with pytest.raises(Problem, match="invalid_workspace_authorization"):
+        ws.add(first, "authorization", grant(target, approve=False))
+    with pytest.raises(Problem, match="invalid_workspace_authorization"):
+        ws.add(first, "authorization", grant(target, operations=["scan"]))
+    authorization = ws.add(first, "authorization", grant(target))
+    assert ws.add(first, "plan", plan)["data"]["authorization"] == authorization["id"]
+    assert ws.scope(first, request | {"operation": "scan"})["reason"] == "operation_out_of_scope"
+    with patch("app.conversation.security_workspaces.datetime", wraps=datetime) as clock:
+        clock.now.return_value = datetime(2099, 1, 1, tzinfo=timezone.utc)
+        assert ws.scope(first, request)["reason"] == "authorization_expired"
+    ws.add(first, "revocation", {"target": target, "reason": "Permission withdrawn"})
+    with pytest.raises(Problem, match="authorization_required"):
+        ws.add(first, "plan", plan)
+    assert [row["kind"] for row in ws.history(first)] == ["target", "authorization", "plan", "revocation"]
+    assert ws.history(second) == []
+
+
+def test_owner_api_and_isolated_context(tmp_path):
+    class Provider:
+        name = model = "fixture"
+        demo = configured = True
+        timeout = 2
+
+    path = tmp_path / "chat.sqlite"
+    password = "synthetic workspace fixture only"
+    initialize(auth_path(path), password)
+    server = make_server(path, Provider(), port=0)
+    worker = Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    port = server.server_port
+    headers = {"Origin": f"http://127.0.0.1:{port}", "X-MY-Agent": "1",
+               "Content-Type": "application/json"}
+
+    def send(method, resource, body=None):
+        with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=4)) as conn:
+            conn.request(method, "/api/v1/" + resource, json.dumps(body) if body is not None else None, headers)
+            response = conn.getresponse()
+            return response.status, json.loads(response.read()), response.headers
+
+    try:
+        assert send("GET", "workspaces")[0] == 401
+        status, _, login = send("POST", "auth/login", {"password": password})
+        assert status == 200
+        headers["Cookie"] = login["Set-Cookie"].split(";", 1)[0]
+        status, project, _ = send("POST", "workspaces", {"name": "Fixture", "kind": "bug_bounty"})
+        assert status == 201
+        root = "workspaces/" + project["id"]
+        _, second, _ = send("POST", "workspaces", {"name": "Separate", "kind": "pentest"})
+        other = "workspaces/" + second["id"]
+        assert send("POST", root + "/target", {"host": "*.example.org"})[0] == 400
+        _, target, _ = send("POST", root + "/target", {"host": "example.org"})
+        assert send("POST", root + "/target", {"host": "EXAMPLE.ORG"})[0] == 409
+        _, finding, _ = send("POST", root + "/finding", {
+            "target": target["id"], "title": "Fixture", "description": "Observed in supplied report",
+        })
+        evidence = {"finding": finding["id"], "name": "Fixture", "text": "Example text"}
+        assert send("POST", other + "/evidence", evidence)[0] == 404
+        status, item, _ = send("POST", root + "/evidence", evidence)
+        assert status == 201
+        assert item["data"]["sha256"] == hashlib.sha256(b"Example text").hexdigest()
+        assert send("GET", other + "/records/" + item["id"])[0] == 404
+        assert send("GET", root + "/history?after=" + str(finding["seq"]))[1][0]["id"] == item["id"]
+        assert send("POST", root + "/context", {"text": "Project-only notes"})[0] == 201
+        engine = server.engine
+        engine.memory.save("project", project["id"], "notes", "Private notes",
+                           confirmed=True)
+        with pytest.raises(ValueError, match="cannot be shared"):
+            engine.memory.save("project", project["id"], "notes", "Private notes",
+                               confirmed=True, share=True)
+        assert not engine.memory.context(f"@project:{project['id']} notes", [], 3, 1200)
+        engine.knowledge.ingest_upload("private.txt", b"Private notes", approve=True, share=False)
+        engine.knowledge.ingest_upload("shared.txt", b"Shared notes", approve=True, share=True)
+        query = {"query": "notes", "include_shared_knowledge": False}
+        _, result, _ = send("POST", root + "/context/resolve", query)
+        assert result["notes"][0]["data"]["text"] == "Project-only notes"
+        assert result["memory"][0]["content"] == "Private notes"
+        assert result["knowledge"] == []
+        _, isolated, _ = send("POST", other + "/context/resolve", query | {"include_shared_knowledge": True})
+        assert isolated["memory"] == isolated["notes"] == []
+        assert [row["body"] for row in isolated["knowledge"]] == ["Shared notes"]
+    finally:
+        server.shutdown()
+        worker.join()
+        server.server_close()

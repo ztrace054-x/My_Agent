@@ -22,6 +22,8 @@ Append one entry per merged PR; newest last. Status lives here and in [HANDOFF.m
 
 17. Open for review · Consolidate Codex CLI repository instructions in [CODEX.md](../CODEX.md) and make AGENTS.md its entry point.
 
+18. [PR #34](https://github.com/ztrace054-x/My_Agent/pull/34) · Open for review · Add separate Penetration Testing and Bug Bounty backend workspaces with project context, written scope and Rules of Engagement, planning, findings, text evidence, and history. See [Security workspaces](SORA_SECURITY_WORKSPACES.md).
+
 ## CI updates
 
 - The existing regression workflow runs on pushes to `main` and includes a frontend job that rebuilds `web/dist/`, checks the committed assets, and tests the rebuilt bundle.
@@ -33,6 +35,6 @@ Append one entry per merged PR; newest last. Status lives here and in [HANDOFF.m
 
 ## Not built yet
 
-- No first-class per-program bounty workspace or isolation, automated duplicate-finding check, or finding lifecycle tracking in the documented workflow. Whether other local notes use a dedicated tracker is **unclear**; keep your own record.
+- Automated duplicate-finding checks and finding lifecycle transitions remain pending.
 - Knowledge Base workflow hints are still open in [PR #16](https://github.com/ztrace054-x/My_Agent/pull/16); the document-management UI is already on `main`.
 - Voice is pending. VPS monitoring, backup/restore, and rollback drills remain pending; production validation is not implied by the provisioning code.
