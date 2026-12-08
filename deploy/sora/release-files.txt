@@ -63,6 +63,11 @@ app/security/scope_policy.py
 app/workflows/durable_review.py
 app/workflows/review.py
 config/phase07.example.json
+config/prompt_profiles/bug-bounty.md
+config/prompt_profiles/deep-research.md
+config/prompt_profiles/defensive-security.md
+config/prompt_profiles/penetration-testing.md
+config/prompt_profiles/software-engineering.md
 config/review.example.json
 config/scope.example.json
 config/scope.versioned.example.json
