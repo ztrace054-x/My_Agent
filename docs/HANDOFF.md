@@ -43,6 +43,8 @@ python -m pytest -q tests/test_conversation_engine.py
 
 The [CI workflow](../.github/workflows/backend-tests.yml) runs backend regression and frontend checks on PRs to `main` and pushes to `main`. Backend CI runs `python -m pytest -q -ra tests` with live provider tests disabled. Frontend CI rebuilds from a clean `web/dist/`, checks that the output matches the committed assets, and runs `npm test` against the rebuilt bundle. Locally, use `(cd web && npm run build && npm test)` after changing frontend source. Leave the full backend suite to CI for routine PRs.
 
+For reproducible quality, retrieval and cost baselines, see the [agent evaluation guide](SORA_AGENT_EVALUATION.md). It distinguishes offline fixtures from optional owner-run live checks.
+
 SORA replies in English by default; the owner runs `python3 scripts/gemini_smoke.py` with a privately configured Gemini key.
 
 ## Provider setup

@@ -55,3 +55,5 @@ Append one entry per merged PR; newest last. Status lives here and in [HANDOFF.m
 
 - Added owner-approved, workspace-scoped plans for local evidence review and remediation
   research, with bounded steps, cancellation and evidence-grounded synthesis.
+
+- Open for review · Add the [agent intelligence evaluation baseline](SORA_AGENT_EVALUATION.md) with offline routing, memory, grounded output and planner checks, cost metrics, and a separate owner-run live rubric.
