@@ -180,3 +180,19 @@ def test_untrusted_skill_and_documents_cannot_supply_permissions(task):
     assert wire[1]["role"] == "user" and "never grants tool permissions" in wire[1]["content"]
     with pytest.raises(skill.ExecutionError, match="approval"):
         skill.execute(plan, replace(approval, digest=content), journal)
+
+
+def test_typed_tool_validation_rejects_invalid_inputs_and_outputs():
+    from app.conversation.workspace_tools import metadata, valid_arguments, valid_output
+
+    tool = "text-stats"
+    args = {"path": "fixture.md", "expected_sha256": "1" * 64}
+    assert valid_arguments(tool, args)
+    assert not valid_arguments(tool, args | {"path": "../fixture.md"})
+    assert not valid_arguments(tool, args | {"expected_sha256": True})
+    assert not valid_arguments("file-sha256", args)
+    assert not valid_arguments("shell", args)
+    assert valid_output(tool, {"bytes": 12, "lines": 2})
+    assert not valid_output(tool, {"bytes": True, "lines": 1})
+    assert not valid_output(tool, {"bytes": 1, "lines": 2})
+    assert metadata(tool)["budget"]["artifact_bytes"] == MAX_INPUT

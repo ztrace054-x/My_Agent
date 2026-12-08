@@ -4,6 +4,9 @@ import os
 from .memory import Memory
 from .knowledge import Knowledge
 from .evidence import INSUFFICIENT, evidence_answer
+from .defensive_intelligence import answer as defensive_answer
+from .instructions import SKILLS
+from .skills import GROUNDED_BUDGET
 from .deep_research import Limits as ResearchLimits, run as deep_research
 import logging
 import sqlite3
@@ -162,6 +165,8 @@ class Engine:
         state, code, provider_outcome = "completed", None, None
         terminal_text = ""
         research = False
+        defensive_skill = None
+        defensive_result = None
         try:
             length=0
             history = self.store.context(cid,request)
@@ -189,6 +194,10 @@ class Engine:
                     knowledge_limit=self.knowledge_limit, progress=progress)
                 provider_outcome = True if control.attempts else None
                 return
+            if plan.kind == "defensive-advisory":
+                defensive_skill = f"{plan.skill}@{SKILLS.entries[plan.skill]['version']}"
+                event("defensive_skill_selected", "engine", turn_id=mid, request_id=correlation,
+                      stage=defensive_skill)
             prompt = prepare(history, plan, self.memory, self.knowledge,
                              history_chars=self.context_chars, budget=self.prompt_bytes,
                              memory_limit=self.memory_limit, memory_budget=self.memory_budget,
@@ -197,8 +206,10 @@ class Engine:
             control.memory, control.knowledge = prompt.memory, prompt.knowledge
             control.skill_references = prompt.references
             selected = list(prompt.history)
-            if plan.kind == "knowledge":
+            if plan.kind in {"knowledge", "defensive-advisory"}:
                 control.check()
+                if defensive_skill:
+                    control.max_output_tokens = GROUNDED_BUDGET["output_tokens"]
                 if control.knowledge == "[]":
                     answer = INSUFFICIENT
                 else:
@@ -206,13 +217,16 @@ class Engine:
                     raw = []
                     for text in p.stream(selected[-1:], control):
                         control.check()
-                        length += len(text)
-                        if length > 64000:
+                        length += len(text.encode()) if defensive_skill else len(text)
+                        if length > (GROUNDED_BUDGET["output_bytes"] if defensive_skill else 64000):
                             raise ProviderFailure("output_limit")
                         raw.append(text)
-                    answer = evidence_answer("".join(raw), control.knowledge)
+                    validator = defensive_answer if defensive_skill else evidence_answer
+                    answer = validator("".join(raw), control.knowledge)
                 control.check()
                 terminal_text = answer
+                if defensive_skill:
+                    defensive_result = "insufficient_evidence" if answer == INSUFFICIENT else "verified_excerpts"
                 provider_outcome = True if control.knowledge != "[]" else None
                 return
             report_chunks = [] if any(
@@ -273,6 +287,9 @@ class Engine:
                     event("turn_finished", "engine", turn_id=mid, request_id=correlation,
                           reason=code or state, duration_ms=round(elapsed_ms, 1),
                           stage=getattr(control, "failure_stage", None))
+                if defensive_skill:
+                    event("defensive_skill_finished", "engine", turn_id=mid, request_id=correlation,
+                          stage=defensive_skill, status=state, reason=code or defensive_result)
                 self.store.record_usage(mid, control.attempts, elapsed_ms)
             except sqlite3.Error:
                 event("usage_write_failed", "storage", level=logging.WARNING, turn_id=mid)

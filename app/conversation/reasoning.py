@@ -6,7 +6,8 @@ import re
 import sqlite3
 
 from .context import plan_task, select_history
-from .instructions import skill_references, wire_messages
+from .instructions import SKILLS, skill_references, wire_messages
+from .defensive_intelligence import prompt_inputs
 from .skill_execution import ExecutionError, execute, operation_id
 from .task_language import bengali_hints
 from .workspace_tools import metadata, valid_output
@@ -28,6 +29,7 @@ class RequestPlan:
     kind: str
     category: str
     steps: tuple[str, ...] = ()
+    skill: str | None = None
 
 
 def is_skill_request(query):
@@ -50,6 +52,10 @@ def classify(query, has_history=False):
         r"(?:please )?(?:fix it|debug this|do it|help with this|compare them)[.!?]?", text
     ):
         return RequestPlan("clarify", "conversation")
+
+    if skill := SKILLS.select(query):
+        if SKILLS.entries[skill].get("grounded"):
+            return RequestPlan("defensive-advisory", "security analysis", skill=skill)
 
     hints = bengali_hints(query)
     category = plan_task(query, hints=hints).category
@@ -128,6 +134,9 @@ def assemble(history, plan, *, memory="", knowledge="", references=(), budget):
 def prepare(history, plan, memory, knowledge, *, history_chars, budget, memory_limit,
             memory_budget, knowledge_limit):
     query = history[-1]["text"]
+    if plan.kind == "defensive-advisory":
+        row, evidence = prompt_inputs(SKILLS, plan.skill, query, knowledge, knowledge_limit)
+        return assemble([row], plan, knowledge=evidence, budget=budget)
     if plan.kind == "knowledge":
         evidence = knowledge.context(query[4:], knowledge_limit)
         return assemble(history[-1:], plan, knowledge=evidence, budget=budget)

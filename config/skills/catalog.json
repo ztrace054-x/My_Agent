@@ -34,5 +34,73 @@
     "version": "1.0",
     "execution": ["text-stats"],
     "compatibility": "text-only-v1"
+  },
+  {
+    "name": "vulnerability-interpretation",
+    "description": "Interpret CVE and CWE references from approved sources.",
+    "triggers": [
+      "interpret cve",
+      "interpret cwe",
+      "cve analysis",
+      "cwe analysis"
+    ],
+    "dependencies": [],
+    "source": "SORA project, independently authored",
+    "license": "Local project use; no upstream material",
+    "version": "1.0",
+    "compatibility": "text-only-v1",
+    "grounded": true,
+    "identifiers": [
+      "CVE",
+      "CWE"
+    ]
+  },
+  {
+    "name": "advisory-analysis",
+    "description": "Extract applicability, impact, dates, and mitigations from security advisories.",
+    "triggers": [
+      "security advisory",
+      "advisory analysis",
+      "interpret advisory"
+    ],
+    "dependencies": [],
+    "source": "SORA project, independently authored",
+    "license": "Local project use; no upstream material",
+    "version": "1.0",
+    "compatibility": "text-only-v1",
+    "grounded": true,
+    "identifiers": []
+  },
+  {
+    "name": "evidence-assessment",
+    "description": "Assess what approved evidence supports and where it is incomplete.",
+    "triggers": [
+      "evidence assessment",
+      "assess evidence",
+      "review evidence"
+    ],
+    "dependencies": [],
+    "source": "SORA project, independently authored",
+    "license": "Local project use; no upstream material",
+    "version": "1.0",
+    "compatibility": "text-only-v1",
+    "grounded": true,
+    "identifiers": []
+  },
+  {
+    "name": "remediation-guidance",
+    "description": "Extract documented fixes, mitigations, and defensive verification guidance.",
+    "triggers": [
+      "remediation guidance",
+      "security remediation",
+      "mitigation guidance"
+    ],
+    "dependencies": [],
+    "source": "SORA project, independently authored",
+    "license": "Local project use; no upstream material",
+    "version": "1.0",
+    "compatibility": "text-only-v1",
+    "grounded": true,
+    "identifiers": []
   }
 ]
