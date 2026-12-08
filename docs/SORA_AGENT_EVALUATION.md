@@ -194,3 +194,52 @@ missed; long inputs already clipped by the existing byte budget and
 semantic-only queries warrant separate coverage. A larger approved
 offline corpus is needed before broadening compaction or generalizing
 the conflict check.
+
+## Persistent memory context relevance
+
+Run `python3.12 -m scripts.evaluate_memory_context --samples 40` from the
+repository root. The benchmark uses an independently labeled offline corpus
+of 47 synthetic records and 27 English, Bengali, Spanish and mixed-language
+queries. It measures memory inserted into the actual conversation prompt,
+not the owner-facing memory search results. Fixtures cover near matches,
+semantic and single-term fallback, distinct terms, history deduplication,
+expiry, approved versioned corrections, active same-topic disagreements,
+and private, cross-owner, cross-project and workspace boundaries. It
+checks that prompt preparation does not change memory or its audit trail.
+
+The prompt selector skips a body-only literal singleton only if a stronger
+already-packed memory covers that term. Singleton queries, unique terms,
+topic matches, accepted semantic matches, owner-feedback records and
+same-topic alternatives remain eligible. The selector does not change
+search ranking, configured byte or item limits, provenance, expiry rules,
+workspace isolation or storage. Write approval and scope/version checks
+still run through the existing local owner workflow. Content from chat,
+retrieval or external sources is not trusted to write memory.
+
+| Offline metric | PR #45 merge baseline | With singleton filtering |
+| --- | ---: | ---: |
+| Context precision, relevant / returned | 25/42 (59.5%) | 25/30 (83.3%) |
+| Context recall | 25/25 (100%) | 25/25 (100%) |
+| Expired or superseded values excluded | 6/6 | 6/6 |
+| Mean memory payload | 447 B | 308 B (−31.3%) |
+| Mean serialized prompt size | 3,496 B | 3,342 B (−4.4%) |
+| Prompt preparation, median / p95 | 0.648 / 0.932 ms | 0.662 / 0.927 ms |
+| Model calls | 0 | 0 |
+
+Baseline: `8e16558`. Copy the same benchmark into a detached worktree
+for that revision to reproduce the comparison. Timing is the median of
+run-level percentiles across three interleaved runs, 40 repetitions per
+query and two warmups each, on Linux x86-64 / Python 3.12.16 / SQLite 3.53.1.
+The original agent suite stayed at 340/340 and its scripted model call
+count stayed at 100. Byte counts refer to serialized UTF-8 messages, not
+provider tokens. This is a synthetic quality baseline, not evidence of a
+production speedup or real-world recall.
+
+Expiry and approved replacement already rejected all known stale values
+before the change. Untagged outdated facts cannot be identified from age
+alone, and separate active records are not silently reconciled. If two
+records disagree, review them and correct or expire the older record via
+the local owner workflow; newness does not settle a conflict. A genuinely
+relevant, differently titled one-word match can still be missed. Evaluate
+that case on a larger owner-approved corpus before making filtering more
+aggressive.

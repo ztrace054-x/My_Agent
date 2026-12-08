@@ -6,6 +6,7 @@ import sqlite3
 import time
 import unicodedata
 import uuid
+from collections import Counter
 from datetime import datetime, timezone
 
 from .retrieval import CANDIDATES, configured, fused_ranks, json_bytes, semantic_scores
@@ -221,13 +222,27 @@ class Memory:
             return ""
         rows=self.search(query,project,min(30,2*limit),shared=True)
         seen={" ".join(r["text"].casefold().split()) for r in history}
+        query_terms = words(query)
+        topics = Counter(row["topic"] for row in rows)
+        covered = set()
         entries=[]
         for row in rows:
             if row["normalized"] in seen:
                 continue
+            topic_terms = words(row["topic"].replace("-", " "))
+            matches = query_terms & (words(row["content"]) | topic_terms)
+            # Drop a body-only singleton only after stronger packed evidence
+            # covers its sole term. Keep novel terms, topic-level matches,
+            # semantic matches, owner corrections and same-topic disagreements.
+            if (len(matches) == 1 and matches <= covered and matches.isdisjoint(topic_terms)
+                    and "similarity" not in row and row["source"] != "owner-feedback"
+                    and topics[row["topic"]] == 1):
+                continue
             entry = memory_excerpt(row)
             if json_bytes(entries + [entry]) <= budget:
                 entries.append(entry)
+                if len(matches) >= 2:
+                    covered.update(matches)
                 if len(entries) == limit:
                     break
         logging.getLogger(__name__).info("Memory lookup rows=%d elapsed_ms=%.3f",len(entries),(time.monotonic()-start)*1000)
