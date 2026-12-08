@@ -91,6 +91,23 @@ def fused_ranks(lexical, semantic):
     return fused
 
 
+
+def compact_span(tokens, terms):
+    """Width of the shortest unordered window covering all distinct terms."""
+    last = {}
+    best = math.inf
+    needed = len(terms)
+    for index, term in enumerate(tokens):
+        if term not in terms:
+            continue
+        last[term] = index
+        if len(last) == needed:
+            best = min(best, index - min(last.values()) + 1)
+            if best == needed:
+                break
+    return best
+
+
 def json_bytes(value):
     return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
 

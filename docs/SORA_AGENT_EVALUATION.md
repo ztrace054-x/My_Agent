@@ -86,3 +86,53 @@ call. For a small run, aggregates intentionally suppress sparse quantiles:
 record wall time manually and use the per-attempt `model_usage` rows locally
 for token counts. Unreported provider usage remains unavailable, not zero.
 Do not publish a database, raw prompts, credentials, or logs.
+
+## Held-out retrieval relevance
+
+Run `python3.12 -m scripts.evaluate_retrieval_relevance --samples 100` from
+the repository root. This benchmark is separate from the agent baseline:
+eight fixed queries cover near distractors, underspecified and implicit
+multi-intent queries, Bengali and mixed-language text, no-match behavior,
+and citation validation. Each fixture document is one chunk. It uses a
+disposable database, default local hybrid retrieval, and no models or network.
+
+The change uses term proximity as a tiebreaker only when multiple chunks
+match every literal query term and the query contains at least three
+distinct retained terms. The shortest unordered span is computed separately
+for body and heading, using the existing Unicode-aware tokenizer. Equal
+spans keep the existing lexical ordering. The idea is informed by [Metzler
+and Croft's term-dependence work](https://sigmod.org/publications/discs/2006/out/p_amarkovrandomfidow1253.htm);
+this is a bounded heuristic, not their probabilistic model. The existing
+FTS/BM25 candidate selection, alias and semantic eligibility, source
+diversity, byte budget, workspace scoping, and citation validator are
+unchanged. No results are removed based on proximity.
+
+| Held-out metric | PR #43 merge baseline | With proximity tiebreak |
+| --- | ---: | ---: |
+| Precision@1, answerable queries | 5/7 (71.4%) | 7/7 (100%) |
+| Precision@3, fixed three slots/query | 37.5% | 37.5% |
+| Precision among returned documents | 9/18 (50%) | 9/18 (50%) |
+| Recall@3 and packed recall | 9/9 (100%) | 9/9 (100%) |
+| nDCG@3 / MRR@3, answerable queries | 0.876 / 0.833 | 1.000 / 1.000 |
+| Mean packed context, UTF-8 bytes | 897.75 | 897.75 |
+| Search latency, median / p95 | 0.596 / 1.179 ms | 0.638 / 1.134 ms |
+| Evidence context latency, median / p95 | 0.648 / 1.240 ms | 0.685 / 1.197 ms |
+
+Baseline: `b0a0b3c`. Run the same benchmark file in separate worktrees
+at that revision and the candidate. Measurements cover 100 repeated
+samples per query, after two warmups, on Linux x86-64 / Python 3.12.16 /
+SQLite 3.53.1. Repetition measures host timing, not independent relevance
+judgments. The two English near-match cases improved at rank one; both
+ambiguous queries and the Bengali and mixed-language cases retained their
+relevant results. The unauthorized fixture document never appeared;
+the validated citation retained its excerpt, and an unknown citation was
+rejected. The original agent suite remained at 340/340, 66.7% precision
+among returned documents, and 100% recall.
+
+The improvement is in ordering, not in eliminating distractors or reducing
+context. Median search took about 0.04 ms longer on this run; p95 differences
+are not evidence of a speedup. These small synthetic corpora cannot rule
+out regressions on real corpora, including cases where the same words
+appear close together in a wrong answer. Before adding a filter or changing
+context size, test against a larger owner-approved offline corpus with
+graded and multi-source relevance labels.
