@@ -49,3 +49,6 @@ Append one entry per merged PR; newest last. Status lives here and in [HANDOFF.m
 - Automated duplicate-finding checks and finding lifecycle transitions remain pending.
 - Knowledge Base workflow hints are still open in [PR #16](https://github.com/ztrace054-x/My_Agent/pull/16); the document-management UI is already on `main`.
 - Voice is pending. VPS monitoring, backup/restore, and rollback drills remain pending; production validation is not implied by the provisioning code.
+
+- Added local workspace evidence reports, source and digest checks, bounded same-target correlation,
+  snapshot-bound owner decisions, CVSS interpretation and optional background references in Analysis.

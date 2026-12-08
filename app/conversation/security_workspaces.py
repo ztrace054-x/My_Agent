@@ -1,4 +1,8 @@
 """Owner-managed assessment records and deterministic, planning-only scope decisions."""
+from dataclasses import asdict
+from app.security.redaction import redact_evidence
+from .instructions import domain_instructions
+from .vulnerability_records import cvss
 from datetime import datetime, timezone
 from hashlib import sha256
 import ipaddress
@@ -199,7 +203,10 @@ class Workspaces:
 
     def add(self, project, kind, obj):
         extra = ("operations", "approve") if kind == "authorization" else ()
-        data = fields(obj, TEXT_FIELDS[kind], extra=extra)
+        limits = TEXT_FIELDS[kind]
+        if kind == "evidence" and isinstance(obj, dict) and "source" in obj:
+            limits = limits | {"source": 200}
+        data = fields(obj, limits, extra=extra)
         with self.store.tx() as db:
             self._project(db, project)
             parent = data.get("target") or data.get("finding")
@@ -226,12 +233,74 @@ class Workspaces:
                     raise Problem(403, scope["reason"])
                 data["authorization"] = scope["authorization"]
             elif kind == "evidence":
-                data["text"] = obj["text"]
+                data["name"] = redact_evidence(data["name"])
+                data["source"] = redact_evidence(data.get("source", data["name"]))
+                data["text"] = redact_evidence(obj["text"])
                 data["sha256"] = sha256(data["text"].encode()).hexdigest()
             ident = uid()
             db.execute("""INSERT INTO security_records(project,id,kind,parent,data,created)
                           VALUES(?,?,?,?,?,?)""", (project, ident, kind, parent, json.dumps(data), now()))
             return self._record(db, project, ident)
+
+    def assessment(self, project, ident, decision=None):
+        with self.store.tx(write=decision is not None) as db:
+            finding = self._record(db, project, ident, "finding")
+            scope = self._scope(db, project, finding["parent"], "evidence_review")
+            if not scope["allowed"]:
+                raise Problem(403, scope["reason"])
+            def attached(parent, kind, limit):
+                return [record(row) for row in db.execute(
+                    """SELECT * FROM security_records WHERE project=? AND kind=? AND parent=?
+                       ORDER BY seq DESC LIMIT ?""", (project, kind, parent, limit))]
+            rows = attached(ident, "evidence", 41)
+            facts, failed, seen = [], [], {}
+            for row in rows[:40]:
+                data = row["data"]
+                digest = sha256(data["text"].encode()).hexdigest()
+                if digest != data["sha256"]:
+                    failed.append(row["id"])
+                    continue
+                facts.append(dict(id=row["id"], source=redact_evidence(data.get("source", data["name"])),
+                                  created=row["created"], sha256=digest, duplicate_of=seen.get(digest),
+                                  excerpt=redact_evidence(data["text"])[:320]))
+                seen.setdefault(digest, row["id"])
+            snapshot = sha256(json.dumps([facts, failed, scope["authorization"]]).encode()).hexdigest()
+            complete = len(rows) <= 40
+            reviews = attached(ident, "review", 1)
+            review = reviews[0]["data"] if reviews and reviews[0]["data"]["snapshot"] == snapshot else None
+            if decision is not None:
+                data = fields(decision, {"snapshot": 64, "outcome": 20, "reason": 1000},
+                              extra=("approve", "cvss_score", "cvss_version"))
+                if decision["approve"] is not True or data["outcome"] not in ("verified", "false_positive", "inconclusive"):
+                    raise Problem(400, "invalid_review")
+                if data["snapshot"] != snapshot or (data["outcome"] == "verified" and
+                                                     (not complete or failed or not seen)):
+                    raise Problem(409, "evidence_review_required")
+                score = decision["cvss_score"]
+                version = decision["cvss_version"]
+                risk = cvss("", score, version, "owner review") if score is not None else None
+                if (score is not None and risk is None) or (score is None and version is not None):
+                    raise Problem(400, "invalid_cvss")
+                review = data | {"reason": redact_evidence(data["reason"]), "authorization": scope["authorization"],
+                                 "risk": asdict(risk) if risk else None}
+                db.execute("""INSERT INTO security_records(project,id,kind,parent,data,created)
+                              VALUES(?,?,?,?,?,?)""", (project, uid(), "review", ident, json.dumps(review), now()))
+            related = []
+            for other in attached(finding["parent"], "finding", 20):
+                if other["id"] == ident:
+                    continue
+                for item in attached(other["id"], "evidence", 10):
+                    data = item["data"]
+                    if data["sha256"] in seen and sha256(data["text"].encode()).hexdigest() == data["sha256"]:
+                        related.append(dict(finding=other["id"], evidence=item["id"], matches=seen[data["sha256"]]))
+                        break
+            profile = "bug-bounty" if self._project(db, project)["kind"] == "bug_bounty" else "penetration-testing"
+            return dict(finding=ident, hypothesis=redact_evidence(finding["data"]["description"]),
+                        observations=facts, integrity_failures=failed, complete=complete, related=related,
+                        snapshot=snapshot, status=review["outcome"] if review else "unreviewed",
+                        confidence="owner_verified" if review and review["outcome"] == "verified"
+                        else "limited" if seen and not failed else "insufficient",
+                        review=review, guidance=domain_instructions(profile))
 
     def context(self, project, obj, memory, knowledge):
         extras = CONTEXT_FLAGS & obj.keys() if type(obj) is dict else ()
@@ -295,6 +364,27 @@ def route(handler, engine, path, query):
             return handler.reply(200, workspaces.project(project))
         if method == "GET" and (item := re.fullmatch(r"records/(" + ID + ")", resource or "")):
             return handler.reply(200, workspaces.get(project, item[1]))
+        if item := re.fullmatch(r"findings/(" + ID + r")/(report|review|references)", resource or ""):
+            if method == "GET" and item[2] == "report":
+                return handler.reply(200, workspaces.assessment(project, item[1]))
+            if method == "POST" and item[2] == "references":
+                report = workspaces.assessment(project, item[1])
+                query_text = report["hypothesis"][:1000].strip()
+                if not query_text:
+                    raise Problem(400, "empty_reference_query")
+                refs = workspaces.context(project, {"query": query_text, "include_shared_knowledge": True,
+                                           "include_public_intelligence": True}, engine.memory, engine.knowledge)
+                return handler.reply(200, {
+                    category: [dict(source=redact_evidence(str(row.get("citation") or row.get("id", ""))),
+                                    excerpt=redact_evidence(str(row.get("body") or row.get("content") or
+                                                            row.get("data", {}).get("text", "")))[:320])
+                               for row in refs[category]]
+                    for category in ("memory", "knowledge", "notes", "intelligence")})
+            if method == "POST" and item[2] == "review":
+                body = handler.body()
+                if type(body) is not dict:
+                    raise Problem(400, "invalid_review")
+                return handler.reply(201, workspaces.assessment(project, item[1], body))
         if method == "POST" and resource == "scope":
             return handler.reply(200, workspaces.scope(project, handler.body()))
         if method == "POST" and resource == "context/resolve":

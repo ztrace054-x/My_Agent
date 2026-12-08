@@ -1184,14 +1184,53 @@ async function showFinding(project       ,id       ) {
       showPages             (page,path+'/evidence',record=>
         record.parent === id ? recordCard(record) : null,'No evidence attached.');
     };
-    const form = makeForm('Add text evidence',[field('name','Name'),long('text','Redacted evidence')],'Add evidence',async (data,form)=>{
+    const form = makeForm('Add text evidence',[field('name','Name'),field('source','Source or collection reference'),long('text','Redacted evidence')],'Add evidence',async (data,form)=>{
       await api(path+'/evidence',{...Object.fromEntries(data),finding:id});
       form.reset();
-      if (version === analysisVersion) loadEvidence();
+      if (version === analysisVersion) await showFinding(project,id);
     });
-    host.replaceChildren(summary,node('p','Review recorded findings and evidence. Automated finding analysis and target testing are unavailable.','empty'),
-      form,node('h3','Evidence'),evidence);
+    const analysis = card('Evidence analysis');
+    host.replaceChildren(summary,analysis,form,node('h3','Evidence'),evidence);
     loadEvidence();
+    const endpoint = path+'/findings/'+id;
+    const report = await api(endpoint+'/report').catch(error=>{
+      analysis.append(node('p',describe(error),'empty'));
+      return null;
+    });
+    if (!report || version !== analysisVersion) return;
+    analysis.append(node('p','Hypothesis: '+report.hypothesis),
+      node('p','Review: '+report.status+' · Confidence: '+report.confidence),
+      node('p',report.guidance),node('h3','Observed excerpts'));
+    for (const obs of report.observations) analysis.append(node('p',obs.excerpt+' — '+obs.source+
+      ' · '+obs.id+(obs.duplicate_of ? ' · Duplicate of '+obs.duplicate_of : '')));
+    if (!report.complete) analysis.append(node('p','Partial report: latest 40 evidence records.'));
+    for (const id of report.integrity_failures) analysis.append(node('p','Integrity check failed: '+id));
+    for (const link of report.related) analysis.append(node('p','Matching evidence '+link.evidence+' in finding '+link.finding));
+    if (report.review) analysis.append(node('p',report.review.reason));
+    if (report.review?.risk) analysis.append(node('p','Owner-reported CVSS '+report.review.risk.version+
+      ': '+report.review.risk.score+' ('+report.review.risk.severity+')'));
+    analysis.append(makeForm('Owner review',[
+      selection('outcome','Decision',[['inconclusive','Inconclusive'],['false_positive','False positive'],['verified','Verify finding']]),
+      long('reason','Review rationale',1000),{...field('score','Optional CVSS 3.1 base score'),required:false},
+      check('approve','I reviewed this evidence and approve this decision',true)
+    ],'Record decision',async data=>{
+      const score = String(data.get('score')).trim();
+      if (score && !/^(?:10(?:\.0)?|[0-9](?:\.[0-9])?)$/.test(score)) throw new Error('Enter a score from 0 to 10.');
+      await api(endpoint+'/review',{snapshot:report.snapshot,outcome:data.get('outcome'),reason:data.get('reason'),
+        approve:data.has('approve'),cvss_score:score ? Number(score) : null,cvss_version:score ? '3.1' : null});
+      if (version === analysisVersion) await showFinding(project,id);
+    }));
+    const references = node('div');
+    analysis.append(button('Load project memory, shared knowledge and cached advisories',async ()=>{
+      try {
+        const result = await api(endpoint+'/references',{});
+        references.replaceChildren(node('h3','Background references'));
+        for (const [category,rows] of Object.entries(result)) {
+          for (const row of rows                                    ) references.append(node('p',category+' · '+row.source+' · '+row.excerpt));
+        }
+        if (references.childElementCount === 1) references.append(node('p','No matching references.'));
+      } catch(error) { references.replaceChildren(node('p',describe(error))); }
+    },'btn ghost'),references);
   } catch(error) {
     if (version === analysisVersion) host.replaceChildren(node('p',describe(error),'empty'));
   }
