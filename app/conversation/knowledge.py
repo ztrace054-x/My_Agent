@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from .memory import stamp, words
 from .documents import FORMATS, MAX_TEXT, extract
-from .retrieval import (CANDIDATES, compact_span, configured, excerpt, fused_ranks,
+from .retrieval import (CANDIDATES, compact_evidence, compact_span, configured, excerpt, fused_ranks,
                         pack_evidence, semantic_scores)
 from .tokenizer import word_tokens
 
@@ -207,7 +207,7 @@ class Knowledge:
                 break
         return output
 
-    def context(self, query, limit=4, budget=3200):
+    def context(self, query, limit=4, budget=3200, *, compact=False):
         started = time.monotonic()
         terms = words(query) - QUERY_FILLER
         candidates = []
@@ -219,6 +219,8 @@ class Knowledge:
                 row.update(body=body, excerpt_start=start, excerpt_end=end)
             candidates.append(row)
         data = pack_evidence(candidates, limit, budget)
+        if compact:
+            data = [compact_evidence(row, terms) for row in data]
         payload = json.dumps(data, ensure_ascii=False)
         logging.getLogger(__name__).info("Knowledge lookup chunks=%d bytes=%d elapsed_ms=%.3f",
                                         len(data), len(payload.encode("utf-8")),

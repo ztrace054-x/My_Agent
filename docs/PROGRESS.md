@@ -59,3 +59,5 @@ Append one entry per merged PR; newest last. Status lives here and in [HANDOFF.m
 - Open for review · Add the [agent intelligence evaluation baseline](SORA_AGENT_EVALUATION.md) with offline routing, memory, grounded output and planner checks, cost metrics, and a separate owner-run live rubric.
 
 - Open for review · Add [held-out retrieval relevance checks](SORA_AGENT_EVALUATION.md#held-out-retrieval-relevance) and a bounded term-proximity tiebreaker for complete literal matches.
+
+- Open for review · Add [adaptive /kb context and sufficiency checks](SORA_AGENT_EVALUATION.md#adaptive-kb-context-and-evidence-sufficiency) with an independently labeled multilingual offline benchmark.

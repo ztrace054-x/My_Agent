@@ -136,3 +136,61 @@ out regressions on real corpora, including cases where the same words
 appear close together in a wrong answer. Before adding a filter or changing
 context size, test against a larger owner-approved offline corpus with
 graded and multi-source relevance labels.
+
+## Adaptive /kb context and evidence sufficiency
+
+Run `python3.12 -m scripts.evaluate_context_selection --samples 40` from
+the repository root. The separate corpus has 40 synthetic documents and
+24 queries in English, Bengali, Spanish, and mixed-language text. It
+uses the real /kb prompt preparation and citation validator, but feeds
+fixed candidate responses rather than calling a model. Labels identify
+known relevant paragraphs (including qualifiers) and the expected
+answer, partial answer, conflict, or abstention.
+
+The /kb path keeps the same ranked, byte-budgeted source list. In selected
+excerpts with a complete literal anchor of at least three query terms,
+it keeps every query-bearing and numeric paragraph, their immediately
+surrounding paragraphs, and the intervening span. It trims only the
+outer tail of that span and only when the serialized row gets smaller.
+It retains original text, character offsets, document and chunk IDs,
+and citation labels. Short, alias-only or partial matches without a
+complete anchor stay on the original path; a broad filter does not drop
+alternative sources. Workspace context, deep research, and defensive
+advisory flows keep their existing selection behavior.
+
+The /kb validator also abstains if a quoted whole numeric paragraph is
+contradicted by an unrepresented value for the same subject and unit
+in another packed, untrimmed local source. Both-sided, validated
+citations can still present a conflict. The check neither converts
+units nor infers equivalence from paraphrases, translated wording,
+or clipped passages. The no-evidence and invalid-citation behavior is
+unchanged; partial answers can still cite what is known.
+
+| Held-out metric | PR #44 merge baseline | Adaptive /kb |
+| --- | ---: | ---: |
+| Context precision, labeled passages / retained paragraphs | 39/98 (39.8%) | 39/49 (79.6%) |
+| Labeled passage recall | 39/39 (100%) | 39/39 (100%) |
+| Mean packed evidence | 605 B | 467 B (−22.8%) |
+| Mean serialized prompt messages | 4,088 B | 3,948 B (−3.4%) |
+| Expected abstentions correctly handled | 5/6 | 6/6 |
+| All expected decisions and positive citation checks | 23/24 | 24/24 |
+| Prompt preparation latency, median / p95 | 0.697 / 1.039 ms | 0.735 / 1.118 ms |
+
+Baseline revision: `074e326`. Run the same benchmark file in separate
+baseline and candidate worktrees to reproduce the comparison. Timing
+values are medians of the run-level percentiles across three interleaved
+runs, with 40 samples per query and two warmups each, on Linux x86-64,
+Python 3.12.16, SQLite 3.53.1. Prompt preparation includes retrieval,
+packing and message assembly, not provider latency or generation.
+The earlier benchmarks remained at 340/340 agent checks and unchanged
+retrieval ranking/recall. No paid services or live evaluations were used.
+
+These are synthetic labels and expected outcomes for scripted model
+responses, not proof of open-ended multilingual or model accuracy.
+The benchmark's precision metric counts passages within retained
+excerpts, not retrieval at the document level. An unlabeled qualifier
+more than a paragraph away with no lexical overlap or digits can be
+missed; long inputs already clipped by the existing byte budget and
+semantic-only queries warrant separate coverage. A larger approved
+offline corpus is needed before broadening compaction or generalizing
+the conflict check.

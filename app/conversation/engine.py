@@ -4,7 +4,7 @@ import os
 from .task_planner import TaskPlanner
 from .memory import Memory
 from .knowledge import Knowledge
-from .evidence import INSUFFICIENT, evidence_answer
+from .evidence import INSUFFICIENT, knowledge_answer
 from .defensive_intelligence import answer as defensive_answer
 from .instructions import SKILLS
 from .skills import GROUNDED_BUDGET
@@ -223,7 +223,7 @@ class Engine:
                         if length > (GROUNDED_BUDGET["output_bytes"] if defensive_skill else 64000):
                             raise ProviderFailure("output_limit")
                         raw.append(text)
-                    validator = defensive_answer if defensive_skill else evidence_answer
+                    validator = defensive_answer if defensive_skill else knowledge_answer
                     answer = validator("".join(raw), control.knowledge)
                 control.check()
                 terminal_text = answer
