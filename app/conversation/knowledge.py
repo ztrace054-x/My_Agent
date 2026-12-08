@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from .memory import stamp, words
 from .documents import FORMATS, MAX_TEXT, extract
-from .retrieval import CANDIDATES, LocalConcepts, configured, semantic_scores
+from .retrieval import CANDIDATES, configured, excerpt, fused_ranks, pack_evidence, semantic_scores
 
 ALIASES = {"throttling": ("rate", "limits"), "throttle": ("rate", "limits"),
            "restoration": ("restore", "recovery"), "snapshots": ("snapshot",),
@@ -82,6 +82,8 @@ class Knowledge:
         return self._index(name, f"upload:{uuid.uuid4()}", raw, share=share)
 
     def _index(self, name, source, raw, *, share, replace=False, version=None, url=None):
+        if type(share) is not bool:
+            raise ValueError("Sharing requires an explicit boolean setting")
         extension = Path(name).suffix.lower()
         if extension not in FORMATS:
             raise ValueError("Select a supported document")
@@ -136,14 +138,14 @@ class Knowledge:
             return []
         # Quote every term so document queries cannot introduce FTS operators.
         expression = " OR ".join(f'"{term}"' for term in expanded)
-        projection = """SELECT d.id AS document,d.name,d.url,d.version,c.id,c.ordinal,c.heading,c.body"""
+        projection = """SELECT d.id AS document,d.name,d.url,d.version,d.updated,c.id,c.ordinal,c.heading,c.body"""
         scope = " AND (?=0 OR d.share=1) AND (? IS NULL OR d.id=?)"
         args = (int(shared), document, document)
         with self.tx(False) as db:
             lexical = list(db.execute(projection + """
                 FROM knowledge_index JOIN knowledge_chunks c ON c.id=knowledge_index.rowid
                 JOIN knowledge_documents d ON d.id=c.document WHERE knowledge_index MATCH ?""" + scope
-                + " ORDER BY bm25(knowledge_index),c.id LIMIT 120", (expression, *args)))
+                + " ORDER BY bm25(knowledge_index),d.updated DESC,c.id LIMIT 120", (expression, *args)))
             ranked = {}
             for row in lexical:
                 tokens = words(row["body"] + " " + (row["heading"] or ""))
@@ -151,22 +153,18 @@ class Knowledge:
                 if coverage >= min(2, len(groups)):
                     ranked[row["id"]] = (coverage, len(tokens.intersection(terms)), row)
             candidates = list(lexical)
-            if self.embedder is not None and (not ranked or not isinstance(self.embedder, LocalConcepts)):
+            if self.embedder is not None:
                 candidates.extend(db.execute(projection + """
                     FROM knowledge_chunks c JOIN knowledge_documents d ON d.id=c.document WHERE 1=1"""
-                    + scope + " ORDER BY c.id DESC LIMIT ?", (*args, CANDIDATES)))
-        candidates = list({row["id"]: row for row in candidates}.values())
+                    + scope + " ORDER BY d.updated DESC,c.id DESC LIMIT ?", (*args, CANDIDATES)))
+        candidates = list({row["id"]: row for row in candidates}.values())[:CANDIDATES]
         scores = semantic_scores(self.embedder, query, candidates,
                                  lambda row: row["body"] + " " + (row["heading"] or ""), self.minimum)
 
-        def rank(row):
-            coverage, literal, _ = ranked.get(row["id"], (0, 0, row))
-            return coverage, literal, scores.get(row["id"], 0)
-
-        use_semantic_only = not ranked or not isinstance(self.embedder, LocalConcepts)
-        options = [row for row in candidates if row["id"] in ranked
-                   or (use_semantic_only and row["id"] in scores)]
-        options.sort(key=rank, reverse=True)
+        literal = sorted(ranked, key=lambda ident: ranked[ident][:2], reverse=True)
+        ranks = fused_ranks(literal, scores)
+        options = [row for row in candidates if row["id"] in ranks]
+        options.sort(key=lambda row: ranks[row["id"]], reverse=True)
         if self.rerank:
             seen_docs = set()
             def repeated(row):
@@ -195,12 +193,18 @@ class Knowledge:
 
     def context(self, query, limit=4, budget=3200):
         started = time.monotonic()
-        data = []
-        for row in self.search(query,limit,shared=True):
-            row["citation"] = f"K{len(data)+1}"
-            if len(json.dumps(data+[row],ensure_ascii=False)) <= budget:
-                data.append(row)
-        payload = json.dumps(data,ensure_ascii=False)
-        logging.getLogger(__name__).info("Knowledge lookup chunks=%d chars=%d elapsed_ms=%.3f",
-                                        len(data), len(payload), (time.monotonic()-started)*1000)
+        terms = words(query) - QUERY_FILLER
+        candidates = []
+        for row in self.search(query, limit, shared=True):
+            body, start, end = excerpt(row["body"], terms, 720)
+            if not body:
+                continue
+            if body != row["body"]:
+                row.update(body=body, excerpt_start=start, excerpt_end=end)
+            candidates.append(row)
+        data = pack_evidence(candidates, limit, budget)
+        payload = json.dumps(data, ensure_ascii=False)
+        logging.getLogger(__name__).info("Knowledge lookup chunks=%d bytes=%d elapsed_ms=%.3f",
+                                        len(data), len(payload.encode("utf-8")),
+                                        (time.monotonic()-started)*1000)
         return payload

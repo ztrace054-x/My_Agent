@@ -1,4 +1,5 @@
 """Bounded local concept matching and injectable embedding scoring."""
+import json
 import math
 import os
 import re
@@ -78,3 +79,61 @@ def semantic_scores(embedder, query, candidates, content, minimum):
     except Exception:
         # Optional embedding adapters cannot make lexical retrieval unavailable.
         return {}
+
+
+def fused_ranks(lexical, semantic):
+    """Combine bounded ranks. Exact matches carry more weight than concepts."""
+    fused = {}
+    ranked = sorted(semantic, key=semantic.get, reverse=True)
+    for ordering, weight in ((lexical, 2), (ranked, 1)):
+        for rank, ident in enumerate(ordering, 1):
+            fused[ident] = fused.get(ident, 0) + weight / (20 + rank)
+    return fused
+
+
+def json_bytes(value):
+    return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+
+
+def excerpt(text, query_terms, byte_limit):
+    """Return a query-ranked contiguous span, with original character offsets."""
+    if len(text.encode("utf-8")) <= byte_limit:
+        return text, 0, len(text)
+    starts = [match.start() for match in re.finditer(r"(?<!\S)\S", text)]
+    best, best_rank = ("", 0, 0), (-1, 0)
+    next_start = 0
+    for start in starts:
+        if start < next_start:
+            continue
+        next_start = start + max(1, byte_limit // 8)
+        window = text[start:start + byte_limit + 1]
+        available = window.encode("utf-8")[:byte_limit].decode("utf-8", errors="ignore")
+        if start + len(available) < len(text) and not text[start + len(available)].isspace():
+            boundary = list(re.finditer(r"\s+", available))
+            available = available[:boundary[-1].start()] if boundary else ""
+        available = available.rstrip()
+        if not available:
+            continue
+        score = len(set(word_tokens(available.casefold())) & query_terms), len(available)
+        if score > best_rank:
+            best, best_rank = (available, start, start + len(available)), score
+    return best
+
+
+def pack_evidence(candidates, limit, budget):
+    """Select citable rows without changing their body or provenance."""
+    rows, seen = [], set()
+    if limit <= 0:
+        return rows
+    for row in candidates:
+        identity = (row["document"], " ".join(row["body"].casefold().split()))
+        if identity in seen:
+            continue
+        candidate = rows + [row | {"citation": f"K{len(rows) + 1}"}]
+        if json_bytes(candidate) > budget:
+            continue
+        rows = candidate
+        seen.add(identity)
+        if len(rows) == limit:
+            break
+    return rows

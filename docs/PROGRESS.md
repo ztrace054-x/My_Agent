@@ -30,6 +30,8 @@ Append one entry per merged PR; newest last. Status lives here and in [HANDOFF.m
 
 21. Open for review · Add cached public vulnerability intelligence from NVD, MITRE CWE, CISA KEV, GitHub, and OSV to grounded defensive skills. See [Public vulnerability intelligence](SORA_VULNERABILITY_INTELLIGENCE.md).
 
+22. Open for review · Add ephemeral working context, owner-approved feedback, ranked local retrieval, and byte-bounded workspace evidence with provenance. See [Owner memory](PHASE4_MEMORY.md).
+
 ## CI updates
 
 - The existing regression workflow runs on pushes to `main` and includes a frontend job that rebuilds `web/dist/`, checks the committed assets, and tests the rebuilt bundle.

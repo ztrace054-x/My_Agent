@@ -41,3 +41,25 @@ Phase 6 recommendation: evaluate a small owner-approved corpus with expected cit
 The full backend suite passed 323 tests and 9 subtests in 39.13 seconds. One opt-in live test was skipped. Both frontend tests and browser regression checks at four widths passed. A restored copy migrated with all 7 chats, 18 messages and 18 events identical and SQLite integrity passing.
 
 Changed files: app/conversation/{knowledge,knowledge_cli,memory_cli,store,engine,instructions,providers}.py, scripts/evaluate_knowledge.py, tests/{test_knowledge,test_conversation_engine}.py, and this report.
+
+
+## Current retrieval and citation compression
+
+Shared Knowledge Base context ranks exact terms and bounded local concept
+matches together. Lexical coverage supplies the first ranking signal.
+Document indexing time breaks ties within lexical retrieval, and optional
+source diversity remains available. Scope and sharing checks run before
+candidate scoring. Duplicate bodies are removed.
+
+For provider context, a long indexed chunk can be represented by a
+query-ranked contiguous excerpt of up to 720 UTF-8 bytes. The citation retains
+the original document and chunk IDs, document version when available, indexing
+time, and character offsets for compressed excerpts. Indexing time records
+when SORA ingested the document. Check the source’s own publication date for
+factual freshness. Quotes still have to match their supplied excerpts
+verbatim. The shared evidence block enforces its serialized UTF-8 byte budget.
+
+Grounded defensive skills can also cite exact-ID records from the opt-in
+[public vulnerability cache](SORA_VULNERABILITY_INTELLIGENCE.md). Those
+records retain public provenance and retrieval time and fall out of retrieval
+when their snapshot expires. Public refresh remains an owner-run operation.

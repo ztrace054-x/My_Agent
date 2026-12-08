@@ -6,7 +6,10 @@ import json
 import os
 import re
 
+from .memory import PROJECT_SCOPE, memory_excerpt, words
+from .retrieval import excerpt, json_bytes, pack_evidence
 from .store import Problem, now, uid
+from .vulnerability_intelligence import cached_evidence
 from .tool_policy import ToolPolicy
 
 PROJECT_KINDS = ("pentest", "bug_bounty")
@@ -25,6 +28,43 @@ TEXT_FIELDS = {
     "evidence": {"finding": 36, "name": 200, "text": 8000},
 }
 RECORD_KINDS = frozenset(TEXT_FIELDS)
+CONTEXT_CANDIDATES = 40
+CONTEXT_FLAGS = {"include_shared_knowledge", "include_public_intelligence", "include_evidence"}
+
+
+def pack_project_rows(rows, budget):
+    result = []
+    for row in rows:
+        if json_bytes(result + [row]) <= budget:
+            result.append(row)
+        if len(result) == 3:
+            break
+    return result
+
+
+def project_excerpts(rows, terms, *, require_match=False):
+    ranked = []
+    seen = set()
+    for row in rows:
+        body = row["data"]["text"]
+        identity = row["parent"], " ".join(body.casefold().split())
+        if identity in seen:
+            continue
+        relevance = len(words(body) & terms)
+        if require_match and not relevance:
+            continue
+        seen.add(identity)
+        ranked.append((relevance, row))
+    ranked.sort(key=lambda entry: (entry[0], entry[1]["seq"]), reverse=True)
+    for _, row in ranked:
+        data = row["data"]
+        body, start, end = excerpt(data["text"], terms, 600)
+        if not body:
+            continue
+        item = row | {"data": data | {"text": body}}
+        if body != data["text"]:
+            item.update(excerpt_start=start, excerpt_end=end)
+        yield item
 
 
 def fields(obj, limits, *, extra=()):
@@ -194,22 +234,31 @@ class Workspaces:
             return self._record(db, project, ident)
 
     def context(self, project, obj, memory, knowledge):
-        query = fields(obj, {"query": 1000}, extra=("include_shared_knowledge",))["query"]
-        include_knowledge = obj["include_shared_knowledge"]
-        if type(include_knowledge) is not bool:
+        extras = CONTEXT_FLAGS & obj.keys() if type(obj) is dict else ()
+        query = fields(obj, {"query": 1000}, extra=extras)["query"]
+        if "include_shared_knowledge" not in extras or any(type(obj[key]) is not bool for key in extras):
             raise Problem(400, "invalid_workspace_record")
+        query = re.sub(PROJECT_SCOPE, " ", query, flags=re.I)
+        terms = words(query)
         with self.store.tx(write=False) as db:
             self._project(db, project)
-            notes = [record(row) for row in db.execute(
-                """SELECT * FROM security_records WHERE project=? AND kind='context'
-                   ORDER BY seq DESC LIMIT 3""", (project,))]
-        return {
+            def recent(kind):
+                return [record(row) for row in db.execute(
+                    """SELECT * FROM security_records WHERE project=? AND kind=?
+                       ORDER BY seq DESC LIMIT ?""", (project, kind, CONTEXT_CANDIDATES))]
+            notes = recent("context")
+            evidence = recent("evidence") if obj.get("include_evidence") else []
+        response = {
             "project": project,
-            "notes": notes,
-            "memory": [{key: row[key] for key in ("id", "topic", "content")}
-                       for row in memory.search(query, project, limit=3)],
-            "knowledge": json.loads(knowledge.context(query, limit=3)) if include_knowledge else [],
+            "notes": pack_project_rows(project_excerpts(notes, terms), 3200),
+            "memory": pack_project_rows((memory_excerpt(row) for row in memory.search(query, project, limit=6)), 2600),
+            "knowledge": json.loads(knowledge.context(query, limit=3, budget=2200)) if obj["include_shared_knowledge"] else [],
         }
+        if obj.get("include_evidence"):
+            response["evidence"] = pack_project_rows(project_excerpts(evidence, terms, require_match=True), 1900)
+        if obj.get("include_public_intelligence"):
+            response["intelligence"] = pack_evidence(cached_evidence(query, 2), 2, 1600)
+        return response
 
 
 def cursor(query, name, digits):

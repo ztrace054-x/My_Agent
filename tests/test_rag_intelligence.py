@@ -189,3 +189,20 @@ def test_bengali_shared_document_uses_existing_fts_path(tmp_path):
     [source] = json.loads(kb.context("বাংলাদেশ শাপলা"))
     assert (source["document"], source["match"], source["body"]) == (document, "keyword", passage)
     assert kb.search("অনুপস্থিত", shared=True) == []
+
+
+def test_extractive_compression_preserves_provenance_and_utf8_budget(tmp_path):
+    store = Store(tmp_path / "db")
+    knowledge = Knowledge(store.tx, embedder=None)
+    body = ("প্রযুক্তি পরিবেশ " * 38) + "শেষ নিরীক্ষা রেকর্ড অর্কিড।"
+    ident = knowledge.ingest_upload("notes.txt", body.encode(), approve=True, share=True)
+    raw = knowledge.context("অর্কিড নিরীক্ষা", limit=1, budget=1400)
+    row, = json.loads(raw)
+    assert row["document"] == ident and row["updated"]
+    assert "শেষ নিরীক্ষা রেকর্ড অর্কিড।" in row["body"]
+    assert row["body"] == body[row["excerpt_start"]:row["excerpt_end"]]
+    assert len(raw.encode("utf-8")) <= 1400
+    answer = evidence_answer(json.dumps({"status": "supported", "passages": [
+        {"citation": "K1", "quote": "শেষ নিরীক্ষা রেকর্ড অর্কিড।"}
+    ]}), raw)
+    assert "indexed" in answer and "characters" in answer

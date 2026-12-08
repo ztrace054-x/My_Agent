@@ -8,7 +8,7 @@ import unicodedata
 import uuid
 from datetime import datetime, timezone
 
-from .retrieval import CANDIDATES, configured, semantic_scores
+from .retrieval import CANDIDATES, configured, fused_ranks, json_bytes, semantic_scores
 from .tokenizer import word_tokens
 
 MEMORY_TERM_INDEX_VERSION = 2
@@ -68,6 +68,18 @@ def rebuild_term_index(db):
     return count
 
 
+def prompt_scope(query):
+    scopes = set(re.findall(PROJECT_SCOPE, query.casefold()))
+    if len(scopes) > 1:
+        return None
+    return next(iter(scopes), "my_agent" if re.search(r"\bmy_agent\b", query, re.I) else "")
+
+
+def memory_excerpt(row):
+    return {key: row[key] for key in ("id", "category", "project", "topic", "content", "updated",
+                                      "expires", "source", "version")}
+
+
 def validate_text(value):
     if not isinstance(value, str):
         raise ValueError("Invalid memory text")
@@ -98,9 +110,12 @@ class Memory:
                 raise ValueError("Memory not found")
             return dict(row)
 
-    def save(self, category, project, topic, content, *, confirmed=False, share=False, expires=None, ident=None, version=None):
+    def save(self, category, project, topic, content, *, confirmed=False, share=False,
+             expires=None, ident=None, version=None, feedback=False):
         if confirmed is not True:
             raise ValueError("Owner confirmation required")
+        if type(share) is not bool or type(feedback) is not bool:
+            raise ValueError("Sharing and feedback require explicit boolean settings")
         if category not in CATEGORIES or (category=="personal") != (project=="") or (project and not IDENT.fullmatch(project)):
             raise ValueError("Invalid category or project")
         # Workspace IDs are UUIDv4 identifiers, which the generic token heuristic flags.
@@ -119,23 +134,28 @@ class Memory:
                 raise ValueError("Use a future timestamp with timezone")
             expires=expiry.astimezone(timezone.utc).isoformat()
         now=stamp()
+        source = "owner-feedback" if feedback else "owner-cli"
         try:
             with self.tx() as db:
+                if workspace and not db.execute(
+                        "SELECT 1 FROM security_projects WHERE id=?", (project,)
+                ).fetchone():
+                    raise ValueError("Unknown workspace")
                 if ident is None:
                     ident=str(uuid.uuid4())
                     db.execute("INSERT INTO owner_memories VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                        (ident,self.owner,project,category,topic,content,content.casefold(),int(share),"owner-cli",now,now,expires,1))
+                        (ident,self.owner,project,category,topic,content,content.casefold(),int(share),source,now,now,expires,1))
                     op="create"
                 else:
-                    changed=db.execute("""UPDATE owner_memories SET content=?,normalized=?,share=?,updated=?,expires=?,version=version+1
+                    changed=db.execute("""UPDATE owner_memories SET content=?,normalized=?,share=?,source=?,updated=?,expires=?,version=version+1
                         WHERE owner=? AND id=? AND version=? AND category=? AND project=? AND topic=?""",
-                        (content,content.casefold(),int(share),now,expires,self.owner,ident,version,category,project,topic))
+                        (content,content.casefold(),int(share),source,now,expires,self.owner,ident,version,category,project,topic))
                     if not changed.rowcount:
                         raise ValueError("Missing memory, stale version, or mismatched scope")
                     db.execute("DELETE FROM memory_terms WHERE memory=?",(ident,))
                     op="update"
                 db.executemany("INSERT INTO memory_terms VALUES(?,?)",[(term,ident) for term in index_terms(content, topic, project)])
-                self.audit(db,op,1)
+                self.audit(db,("feedback_" if feedback else "") + op,1)
             return ident
         except sqlite3.IntegrityError:
             raise ValueError("Duplicate content or conflicting topic; inspect and update the existing entry") from None
@@ -158,7 +178,7 @@ class Memory:
 
     def search(self,query,project,limit=5,shared=False,category=None):
         terms=sorted(words(query))[:64]
-        if not terms or not 1<=limit<=30:
+        if not terms or not 1<=limit<=30 or (shared and WORKSPACE_ID.fullmatch(project)):
             return []
         marks = ",".join("?" for _ in terms)
         scope = "owner=? AND project=? AND (expires IS NULL OR expires>?)"
@@ -173,31 +193,29 @@ class Memory:
                 f"""SELECT m.*,count(*) AS relevance FROM memory_terms t JOIN owner_memories m ON m.id=t.memory
                     WHERE t.term IN ({marks}) AND {scope}
                     GROUP BY m.id ORDER BY relevance DESC, updated DESC, m.id LIMIT ?""",
-                (*terms, *args, limit))]
-            if self.embedder is None or len(literal) == limit:
-                return literal
-            candidates = [dict(row) for row in db.execute(
+                (*terms, *args, min(CANDIDATES, 4 * limit)))]
+            if self.embedder is None:
+                return literal[:limit]
+            recent = [dict(row) for row in db.execute(
                 "SELECT * FROM owner_memories WHERE " + scope + " ORDER BY updated DESC,id LIMIT ?",
                 (*args, CANDIDATES))]
-        seen = {row["id"] for row in literal}
-        remaining = [row for row in candidates if row["id"] not in seen]
-        scores = semantic_scores(self.embedder, query, remaining,
+        candidates = {row["id"]: row | {"relevance": 0} for row in recent}
+        candidates.update((row["id"], row) for row in literal)
+        ordered = list(dict.fromkeys([*(row["id"] for row in literal), *candidates]))[:CANDIDATES]
+        scores = semantic_scores(self.embedder, query, (candidates[ident] for ident in ordered),
                                  lambda row: row["content"], self.minimum)
-        matched = [row | {"relevance": 0, "similarity": round(scores[row["id"]], 3)}
-                   for row in remaining if row["id"] in scores]
-        matched.sort(key=lambda row: row["similarity"], reverse=True)
-        return (literal + matched)[:limit]
+        ranks = fused_ranks((row["id"] for row in literal), scores)
+        selected = sorted(ranks, key=ranks.get, reverse=True)[:limit]
+        return [candidates[ident] | ({"similarity": round(scores[ident], 3)} if ident in scores else {})
+                for ident in selected]
 
     def context(self,query,history,limit,budget):
         start=time.monotonic()
-        scopes=re.findall(PROJECT_SCOPE,query.casefold())
-        if len(set(scopes))>1:
-            return ""
-        project=scopes[0] if scopes else ("my_agent" if re.search(r"\bmy_agent\b",query,re.I) else "")
-        if WORKSPACE_ID.fullmatch(project):
+        project = prompt_scope(query)
+        if project is None or WORKSPACE_ID.fullmatch(project):
             return ""
         query = re.sub(PROJECT_SCOPE, " ", query, flags=re.I)
-        if not scopes and project:
+        if project == "my_agent":
             query = re.sub(r"\bmy_agent\b", " ", query, flags=re.I)
         if not 1 <= limit <= 30:
             return ""
@@ -207,9 +225,8 @@ class Memory:
         for row in rows:
             if row["normalized"] in seen:
                 continue
-            entry={key:row[key] for key in ("category","project","topic","content","updated","source")}
-            candidate=json.dumps(entries+[entry],ensure_ascii=False)
-            if len(candidate)<=budget:
+            entry = memory_excerpt(row)
+            if json_bytes(entries + [entry]) <= budget:
                 entries.append(entry)
                 if len(entries) == limit:
                     break

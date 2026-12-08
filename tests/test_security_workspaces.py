@@ -121,3 +121,40 @@ def test_owner_api_and_isolated_context(tmp_path):
         server.shutdown()
         worker.join()
         server.server_close()
+
+
+def test_context_resolves_only_local_evidence_and_public_opt_in(tmp_path, monkeypatch):
+    from app.conversation.knowledge import Knowledge
+    from app.conversation.memory import Memory
+
+    store = Store(tmp_path / "db")
+    ws = Workspaces(store)
+    memory, knowledge = Memory(store.tx), Knowledge(store.tx)
+    first = ws.create({"kind": "pentest", "name": "First"})["id"]
+    second = ws.create({"kind": "bug_bounty", "name": "Second"})["id"]
+    ws.add(first, "context", {"text": "Orchid patch review."})
+    ws.add(first, "context", {"text": "Later unrelated note."})
+    for project, body in [(first, "Orchid observation. " + "অনুলিপি " * 400),
+                          (second, "Orchid confidential investigation.")]:
+        target = ws.add(project, "target", {"host": "example.org"})
+        finding = ws.add(project, "finding", {"target": target["id"], "title": "Finding",
+                                             "description": "Fixture description"})
+        item = ws.add(project, "evidence", {"finding": finding["id"], "name": "Notes", "text": body})
+        if project == first:
+            original = item
+    cached = [{"name": "NVD", "document": "nvd:fixture", "body": "Public advisory summary."}]
+    monkeypatch.setattr("app.conversation.security_workspaces.cached_evidence", lambda *_: cached)
+    base = {"query": "Orchid", "include_shared_knowledge": False}
+    assert "evidence" not in ws.context(first, base, memory, knowledge)
+    response = ws.context(first, base | {"include_evidence": True, "include_public_intelligence": True},
+                          memory, knowledge)
+    assert response["notes"][0]["data"]["text"] == "Orchid patch review."
+    excerpt, = response["evidence"]
+    assert excerpt["id"] == original["id"] and excerpt["parent"] == original["parent"]
+    assert excerpt["data"]["sha256"] == original["data"]["sha256"]
+    assert excerpt["data"]["text"] == original["data"]["text"][excerpt["excerpt_start"]:excerpt["excerpt_end"]]
+    assert response["intelligence"][0]["citation"] == "K1"
+    assert "confidential" not in json.dumps(response)
+    assert len(json.dumps(response, ensure_ascii=False).encode()) <= 12000
+    with pytest.raises(Problem, match="invalid_workspace_record"):
+        ws.context(first, base | {"include_evidence": 1}, memory, knowledge)
