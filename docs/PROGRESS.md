@@ -61,3 +61,5 @@ Append one entry per merged PR; newest last. Status lives here and in [HANDOFF.m
 - Open for review · Add [held-out retrieval relevance checks](SORA_AGENT_EVALUATION.md#held-out-retrieval-relevance) and a bounded term-proximity tiebreaker for complete literal matches.
 
 - Open for review · Add [adaptive /kb context and sufficiency checks](SORA_AGENT_EVALUATION.md#adaptive-kb-context-and-evidence-sufficiency) with an independently labeled multilingual offline benchmark.
+
+- Open for review · Improve [persistent memory context relevance](SORA_AGENT_EVALUATION.md#persistent-memory-context-relevance) by filtering redundant single-term matches, with multilingual offline checks for provenance, freshness and isolation.
