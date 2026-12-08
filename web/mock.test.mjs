@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {MockService} from './dist/mock.js';
+import {MockService} from './qa/mock.ts';
 test('isolated conversations, validation, streaming, metadata and history',async()=>{
  const service=new MockService(),one=service.create(),two=service.create();
  assert.throws(()=>service.submit(one.id,' '));assert.throws(()=>service.submit(999,'test'));

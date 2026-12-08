@@ -1,466 +1,1259 @@
-import {findings} from './mock.js';
-import {api,requestId,follow,ApiError,endSession} from './live.js';
-import type {Conversation,Message,ProviderStatus} from './live.js';
-const $=(selector:string)=>document.querySelector(selector) as HTMLElement;
-const esc=(s:string)=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
-const paths:Record<string,string>={Conversation:'M3 4h18v13H9l-6 4z',Projects:'M3 6h7l2 3h9v11H3z','Knowledge Base':'M3 4q5-1 9 2 4-3 9-2v15q-5-1-9 2-4-3-9-2z M12 6v15','Security Findings':'M12 2l8 3v6q0 6-8 11-8-5-8-11V5z M12 7v5m0 3v1',Settings:'M3 7h18M3 17h18M8 4v6m8 4v6',link:'M8 7v-3m8 3v-3M6 8h12v3a6 6 0 01-12 0zM12 17v4',model:'M4 4h16v16H4zM8 8h8v8H8z',attach:'M8 14l7-7q4-4 6 0 1 2-1 4l-9 9q-4 4-7 0-2-3 0-6l9-9',send:'M12 20V4m-7 7 7-7 7 7',code:'M8 6l-6 6 6 6m8-12 6 6-6 6',arrow:'M5 18L18 5M7 5h11v11'};
-Object.assign(paths,{rename:'M4 20l4-1L20 7l-3-3L5 16z M14 7l3 3',delete:'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7'});
-const icon=(n:string)=>'<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[n]+'"/></svg>';
-let current:Conversation={id:'',title:'',messages:[]};
-let recent:Conversation[]=[], provider:ProviderStatus={provider:'',model:'',state:'DISCONNECTED'};
-let switching=false,providerRevision=0;
-const PAGE_SIZE=100;
-let moreChats=false,moreMessages=false,chatOffset=0;
-let deepResearch=false,activeResearch=false;
-const RESEARCH_PREFIX='/research ';
-const MESSAGE_LIMIT=4000;
-const researchCommand=(text:string)=>text==='/research'||text.startsWith(RESEARCH_PREFIX);
-const outgoingText=(text:string,enabled:boolean)=>enabled&&!researchCommand(text.trim())?RESEARCH_PREFIX+text.trim():text;
-let active='',pending:{cid:string,text:string,key:string}|null=null,loading=false;
-let section='Conversation',file='',draft='',busy=false,error='',partial='',selectedFinding='',enter=true,settingsTab='AI Providers';
-const assistant=()=>provider.state==='DEMO / MOCK'?'SORA · DEMO / MOCK':'SORA';
-const tabs=['Conversation','Projects','Knowledge Base','Security Findings','Settings'];
-const settings=['AI Providers','Model preferences','RAG configuration','Data privacy','Usage limits','Application settings'];
-function markdown(text:string){
- const inline=(line:string)=>line.split('`').map((part,i)=>i%2?'<code>'+esc(part)+'</code>':esc(part).replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>')).join('');
- return text.split('```').map((part,i)=>{
-   if(i%2)return '<pre><code>'+esc(part.replace(/^[\w+-]*\n/,''))+'</code></pre>';
-   let list='',html='';
-   for(const line of part.split('\n')){
-     const item=/^\s*(?:([-*])|\d+\.)\s+(.+)$/.exec(line),kind=item?(item[1]?'ul':'ol'):'';
-     if(list!==kind){if(list)html+='</'+list+'>';if(kind)html+='<'+kind+'>';list=kind;}
-     if(item){html+='<li>'+inline(item[2])+'</li>';continue;}
-     const heading=/^#{1,6}\s+(.+)$/.exec(line);
-     if(heading)html+='<h3>'+inline(heading[1])+'</h3>';
-     else if(line.startsWith('> '))html+='<blockquote>'+inline(line.slice(2))+'</blockquote>';
-     else if(line)html+='<p>'+inline(line)+'</p>';
-   }
-   return html+(list?'</'+list+'>':'');
- }).join('');
-}
-function activity(r:Conversation){
- const date=new Date(r.updated||r.created||'');
- return Number.isNaN(date.getTime())?'Saved locally':date.toLocaleDateString([],{month:'short',day:'numeric'});
-}
-const profileLabel=(profile:Pick<ProviderStatus,'provider'|'model'>)=>[profile.provider||'Connecting',profile.model].filter(Boolean).join(' · ');
-function chrome(){
- $('#crumb').textContent=section==='Conversation'?(current.title||'New chat'):section;
- $('#connection').textContent=(provider.state==='CONNECTED'?'● ': '○ ')+(provider.provider||'Connecting');
- $('#connection').title=provider.state+' · '+provider.model;
- const picker=$('#provider-select') as HTMLSelectElement;
- const options=provider.available??[];
- picker.hidden=section!=='Conversation';
- $('#connection').hidden=!picker.hidden;
- if(!picker.hidden){
-   picker.replaceChildren(...options.map(option=>new Option(profileLabel(option),option.provider)));
-   if(!options.some(option=>option.provider===provider.provider)){
-     const current=new Option(profileLabel(provider),'',true,true);
-     current.disabled=true;
-     current.hidden=true;
-     picker.prepend(current);
-   }else picker.value=provider.provider;
-   picker.disabled=busy||loading||switching||!options.some(option=>option.provider!==provider.provider);
-   picker.title=profileLabel(provider)+' · '+provider.state;
- }
- $('#chat-actions').innerHTML=section==='Conversation'&&current.id?'<button data-rename="'+current.id+'" aria-label="Rename current chat" title="Rename chat">'+icon('rename')+'</button><button data-delete="'+current.id+'" aria-label="Delete current chat" title="Delete chat">'+icon('delete')+'</button>':'';
- $('#nav').innerHTML=tabs.map(t=>'<button data-page="'+t+'" '+(section===t?'aria-current="page"':'')+'>'+icon(t)+t+'</button>').join('');
- $('#recent').innerHTML=recent.map(r=>'<div class="chat-row '+(current.id===r.id?'selected':'')+'"><button '+(busy||loading?'disabled ':'')+'data-id="'+r.id+'" '+(current.id===r.id?'aria-current="true"':'')+'><span class="chat-name">'+esc(r.title)+'</span><small>'+activity(r)+'</small></button><button class="row-action" data-rename="'+r.id+'" aria-label="Rename '+esc(r.title)+'" title="Rename chat">'+icon('rename')+'</button><button class="row-action" data-delete="'+r.id+'" aria-label="Delete '+esc(r.title)+'" title="Delete chat">'+icon('delete')+'</button></div>').join('')||'<div class="history-empty">A little room to think.<small>Your conversations will appear here.</small></div>';
- if(moreChats){
-   const older=document.createElement('button');
-   older.textContent='More conversations';older.disabled=busy||loading;
-   older.onclick=()=>void loadOlder('chats');
-   $('#recent').append(older);
- }
- document.querySelectorAll<HTMLButtonElement>('[data-rename],[data-delete]').forEach(b=>b.disabled=busy||loading);
- $('#context').textContent=provider.state;
-}
-function findingCards(){return findings.map(f=>'<button class="finding" data-find="'+f.id+'"><span class="meta">'+f.id+'　·　DEMO</span><b>'+f.title+'</b><span class="severity '+f.severity+'">'+f.severity+'</span></button>').join('');}
-function welcome(){return '<div class="welcome"><div class="welcome-mark">S</div><div class="eyebrow">YOUR PERSONAL AI WORKSPACE</div><h1>What’s on your mind?</h1><p>A clear space to explore ideas, solve problems,<br class="desktop"> and move your work forward with SORA.</p><div class="prompts">'+[['Projects','Make a plan','Help me break a project into clear next steps'],['code','Work through code','Help me understand a piece of code'],['Conversation','Explore an idea','Help me think through a new idea']].map(([i,t,p])=>'<button data-prompt="'+p+'">'+icon(i)+'<b>'+t+'</b><span>↗</span></button>').join('')+'</div></div>';}
-function researchTurn(index:number){
- const request=current.messages[index-1];
- return request?.role==='user'&&researchCommand(request.text);
-}
-function messageState(m:Message,research:boolean){
- if(research){
-   if(m.state==='cancelled')return 'Research cancelled.';
-   if(m.error==='research_quota'||m.error==='groq_quota_stop')return 'Research quota reached.';
-   if(m.error==='provider_timeout')return 'Research timed out.';
- }
- return m.state+(m.error&&m.error!==m.state?' · '+m.error:'');
-}
-function bubble(m:Message,research:boolean){return '<article class="msg '+(m.role==='user'?'user':'assistant')+'"><div class="message-heading"><span class="message-avatar">'+(m.role==='user'?'SA':'S')+'</span><b>'+(m.role==='user'?'You':esc(assistant()))+'</b><time>'+new Date(m.time).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+'</time></div><div class="message-body">'+markdown(m.text)+(m.role==='assistant'&&m.state!=='completed'?'<div class="message-state">'+esc(messageState(m,research))+'</div>':'')+'</div></article>';}
-function chat(){
- $('#main').innerHTML='<div class="chat" aria-busy="'+(loading||busy)+'"><div class="scroll" id="thread">'+(loading?'<div class="loading" role="status">Loading conversation…</div>':'')+(current.messages.length?current.messages.map((m,i)=>bubble(m,researchTurn(i))).join(''):welcome())+(busy?'<article class="msg assistant" id="live"><div class="message-heading"><span class="message-avatar">S</span><b>'+esc(assistant())+'</b><span class="thinking">'+(activeResearch?'Researching':'Thinking')+'</span></div><div class="message-body" id="stream"'+(activeResearch?' role="log" aria-live="polite"':'')+'>'+(partial?markdown(partial):activeResearch?'Waiting for research progress…':'Waiting for provider…')+'</div></article>':'')+'</div><div class="compose"><label class="sr" for="draft">Message</label><textarea id="draft" maxlength="4000" rows="2" placeholder="Message SORA…"></textarea><div id="fileName"></div><div class="tools"><button id="attach" aria-label="Select an attachment">'+icon('attach')+'</button><input type="file" id="file" hidden><span>'+esc(provider.model||provider.provider||'Local assistant')+'</span><label for="deep-research"><input type="checkbox" id="deep-research"> Deep research</label>'+(active?'<button id="cancel">Cancel</button>':'')+'<button id="send"  aria-label="Send message">'+icon('send')+'</button></div></div><div class="hint '+(error?'has-error':'')+'" role="status">'+(esc(error)||(busy?'Waiting for response…':'Saved locally · Enter to send · Shift + Enter for a new line'))+'</div></div>';
- if(moreMessages&&current.messages.length){
-   const older=document.createElement('button');
-   older.textContent='Older messages';older.disabled=busy||loading;
-   older.onclick=()=>void loadOlder('messages');
-   $('#thread').prepend(older);
- }
- const input=$('#draft') as HTMLTextAreaElement;input.value=draft;input.disabled=busy||loading;
- const send=$('#send') as HTMLButtonElement;
- const research=$('#deep-research') as HTMLInputElement;research.checked=deepResearch;research.disabled=busy||loading||switching;
- const composerState=()=>{
-   input.maxLength=deepResearch&&!researchCommand(draft.trim())?MESSAGE_LIMIT-RESEARCH_PREFIX.length:MESSAGE_LIMIT;
-   input.placeholder=deepResearch?'Ask a research question…':'Message SORA…';
-   const tooLong=outgoingText(draft,deepResearch).length>MESSAGE_LIMIT;
-   input.setCustomValidity(tooLong?'Shorten the message to fit the research command.':'');
-   send.disabled=busy||loading||switching||!draft.trim()||tooLong;
- };
- research.onchange=()=>{deepResearch=research.checked;composerState();};
- input.oninput=()=>{draft=input.value;composerState();};
- composerState();
- input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&enter){e.preventDefault();if(input.reportValidity())void submit();}};
- send.onclick=()=>void submit();
- if($('#cancel'))$('#cancel').onclick=async()=>{try{await api('messages/'+active+'/cancel',{});}catch{error='Cancellation could not be confirmed.';render();}};
- $('#attach').onclick=()=>$('#file').click();
- ($('#file') as HTMLInputElement).onchange=e=>{const chosen=(e.target as HTMLInputElement).files?.[0];if(chosen){file=chosen.name;showFile();}};
- ($('#attach') as HTMLButtonElement).disabled=busy;
- showFile();if(current.messages.length)$('#thread').scrollTop=$('#thread').scrollHeight;
-}
-function showFile(){const box=$('#fileName');box.textContent=file?'Local only (not sent) · '+file+'　':'';if(file&&!busy){const b=document.createElement('button');b.textContent='×';b.setAttribute('aria-label','Remove attachment');b.onclick=()=>{file='';showFile();};box.appendChild(b);}}
-function explain(e:unknown,research=false){
- const code=e instanceof Error?e.message:'service_error';
- if(research){
-   if(code==='research_quota'||code==='groq_quota_stop')return 'Research stopped because the provider quota was reached. Try again later.';
-   if(code==='provider_timeout')return 'Research timed out. Try a narrower question.';
-   if(code==='cancelled')return 'Research cancelled. The conversation was saved.';
- }
- if(code==='provider_not_configured')return 'Set the selected provider’s API key on the server (GEMINI_API_KEY or GROQ_API_KEY), then restart.';
- if(code==='invalid_provider_configuration')return 'Check the provider URL, name, model and timeout on the server, then restart.';
- if(code==='groq_quota_stop')return 'Groq quota reached. Requests are paused pending owner review.';
- if(code==='confirm_free_plan')return 'Confirm the organization is on the Free plan before sending.';
- if(code==='provider_auth')return 'Provider rejected its credentials. Check server configuration.';
- if(code==='provider_timeout')return 'Provider timed out. Your conversation was saved.';
- if(code==='turn_in_progress')return 'Another turn is active. Reopen this conversation to follow it.';
- if(code==='provider_changed')return 'The active provider changed. Review the current model and send again.';
- return 'Request interrupted. Check the service and reopen the conversation. ('+code+')';
-}
-async function refresh(cid:string){
- const revision=providerRevision;
- const [rows,status,chat]=await Promise.all([api('conversations'),api('provider'),cid?api('conversations/'+cid):null]);
- recent=rows;chatOffset=rows.length;moreChats=rows.length===PAGE_SIZE;
- if(revision===providerRevision)provider=status;
- if(chat){current=chat;moreMessages=chat.messages.length===PAGE_SIZE;}
-}
-async function switchProvider(picker:HTMLSelectElement){
- const selected=picker.value;
- if(!selected||selected===provider.provider||busy||loading||switching)return;
- switching=true;picker.disabled=true;
- const send=$('#send') as HTMLButtonElement;
- if(send)send.disabled=true;
- try{
-   provider=await api('provider',{provider:selected});
-   providerRevision++;
-   error='';
- }catch{
-   error='Could not confirm the provider switch.';
-   try{provider=await api('provider');providerRevision++;}catch{}
- }finally{
-   switching=false;render();
-   if(!picker.hidden&&!picker.disabled&&document.activeElement===document.body)picker.focus();
- }
-}
-($('#provider-select') as HTMLSelectElement).onchange=event=>void switchProvider(event.currentTarget as HTMLSelectElement);
-async function loadOlder(kind:'chats'|'messages'){
- if(busy||loading)return;
- loading=true;render();
- try{
-   if(kind==='chats'){
-     const rows:Conversation[]=await api('conversations?offset='+chatOffset);
-     chatOffset+=rows.length;
-     const known=new Set(recent.map(row=>row.id));
-     recent.push(...rows.filter(row=>!known.has(row.id)));
-     moreChats=rows.length===PAGE_SIZE;
-   }else{
-     const chat:Conversation=await api('conversations/'+current.id+'?before='+current.messages[0].seq);
-     current.messages.unshift(...chat.messages);
-     moreMessages=chat.messages.length===PAGE_SIZE;
-   }
- }catch(e){error=explain(e);}finally{loading=false;render();}
-}
-async function watch(mid:string,research=false){
- active=mid;activeResearch=research;busy=true;partial='';render();
- try{await follow(mid,text=>{partial=text;const node=document.querySelector('#stream');if(node){node.innerHTML=markdown(text);$('#thread').scrollTop=$('#thread').scrollHeight;}});
- }finally{active='';activeResearch=false;busy=false;partial='';await refresh(current.id);}
-}
-async function openChat(cid:string,newChat=false){
- if(busy||loading)return;
- const previous=current;
- let research=false;
- loading=true;error='';render();
- try{
-   if(newChat)cid=(await api('conversations',{})).id;
-   await refresh(cid);
-   if(!cid && recent.length)await refresh(recent[0].id);
-   draft='';file='';pending=null;deepResearch=false;
-   const running=current.messages.findIndex(m=>m.state==='streaming');
-   if(running!==-1){
-     research=researchTurn(running);
-     const mid=current.messages[running].id;
-     current.messages=current.messages.filter(m=>m.id!==mid);
-     await watch(mid,research);
-   }
- }catch(e){if(!research)current=previous;error=explain(e,research);}finally{loading=false;render();}
-}
-async function submit(){
- if(busy||loading||switching||!draft.trim())return;
- const text=outgoingText(draft,deepResearch);
- if(text.length>MESSAGE_LIMIT)return;
- const research=researchCommand(text.trim());
- const selected=provider.provider;
- const cloud=["GroqCloud","Gemini"].includes(selected);
- if(cloud&&!window.confirm("Approve sending this message and recent conversation history to "+selected+"? Continue only for data authorized for this provider."))return;
- busy=true;activeResearch=research;error='';render();
- try{
-   if(!current.id)current={...await api('conversations',{}),messages:[]};
-   if(!pending||pending.cid!==current.id||pending.text!==text)pending={cid:current.id,text,key:requestId()};
-   const result=await api('conversations/'+current.id+'/messages',{text,request_id:pending.key,
-     ...(selected?{approved_provider:selected}:{}),...(cloud?{approved_context:true}:{})});
-   draft='';file='';pending=null;
-   await refresh(current.id);current.messages=current.messages.filter(m=>m.id!==result.id);
-   await watch(result.id,research);
- }catch(e){error=explain(e,research);try{await refresh(current.id);}catch{provider.state='DISCONNECTED';}}
- finally{busy=false;activeResearch=false;render();if(section==='Conversation')$('#draft').focus();}
-}
-type KnowledgeDocument = {id:string, name:string, share:number};
-type KnowledgeExcerpt = {citation:string, name:string, heading:string|null, version:string|null,
- chunk_id:number, body:string};
+import {api, ApiError, endSession, follow, requestId} from './live.js';
+import type {Conversation, Message, ProviderStatus} from './live.js';
 
-let knowledgeView:HTMLElement|null=null;
-function knowledgePage(){
- const main=$('#main');
- if(knowledgeView){
-   if(knowledgeView.parentElement!==main)main.replaceChildren(knowledgeView);
-   return;
- }
- const view=document.createElement('div');
- knowledgeView=view;
- view.className='page knowledge';
- view.innerHTML=`
-   <h1>Knowledge Base</h1>
-   <p id="kb-status" role="status"></p>
-   <section class="panel">
-     <h2>Search documents</h2>
-     <form id="kb-search">
-       <label for="kb-query" class="sr">Search documents</label>
-       <input id="kb-query" type="search" maxlength="4000" placeholder="Enter a search query" required>
-       <button type="submit">Search</button>
-     </form>
-     <div id="kb-results" aria-live="polite"></div>
-   </section>
-   <section class="panel">
-     <h2>Documents</h2>
-     <div id="kb-documents"></div>
-     <button id="kb-refresh" type="button">Refresh list</button>
-   </section>
-   <section class="panel">
-     <h2>Upload a document</h2>
-     <form id="kb-upload">
-       <label for="kb-file">Choose one file up to 512 KB</label>
-       <input id="kb-file" type="file" accept=".txt,.md,.json,.html,.htm,.docx,.pdf" required>
-       <label><input id="kb-approve" type="checkbox" required> Approve indexing this file</label>
-       <label><input id="kb-share" type="checkbox"> Allow excerpts to be shared with the chat model</label>
-       <button type="submit">Upload</button>
-     </form>
-   </section>`;
- main.replaceChildren(view);
-
- const list=view.querySelector<HTMLElement>('#kb-documents')!;
- const results=view.querySelector<HTMLElement>('#kb-results')!;
- const status=view.querySelector<HTMLElement>('#kb-status')!;
- const upload=view.querySelector<HTMLFormElement>('#kb-upload')!;
- const search=view.querySelector<HTMLFormElement>('#kb-search')!;
- const file=view.querySelector<HTMLInputElement>('#kb-file')!;
- const approve=view.querySelector<HTMLInputElement>('#kb-approve')!;
- const share=view.querySelector<HTMLInputElement>('#kb-share')!;
- const query=view.querySelector<HTMLInputElement>('#kb-query')!;
- let rows:KnowledgeDocument[]=[];
- let working=false;
-
- function showDocuments(){
-   list.innerHTML=rows.length?'<ul>'+rows.map(row=>`
-     <li><span>${esc(row.name)}<small>${row.share?'Available to chat':'Private'}</small></span>
-     <button type="button" data-kb-delete="${esc(row.id)}" aria-label="Delete ${esc(row.name)}" ${working?'disabled':''}>Delete</button></li>`
-   ).join('')+'</ul>':'<p>No indexed documents.</p>';
- }
- async function loadDocuments(){
-   rows=await api('kb');
-   showDocuments();
- }
- async function run(progress:string, failure:string, action:()=>Promise<void>){
-   if(working)return;
-   const focused=document.activeElement;
-   working=true;
-   status.textContent=progress;
-   view.querySelectorAll<HTMLInputElement|HTMLButtonElement>('input,button').forEach(control=>control.disabled=true);
-   try{await action();}
-   catch(error){
-     const code=error instanceof ApiError?error.message:'';
-     status.textContent=code==='document_size'||code==='request_size'?'Choose a file up to 512 KB.':
-       code==='invalid_document'?'Could not index this file. Check its format, contents, and whether it is already indexed.':failure;
-   }finally{
-     working=false;
-     view.querySelectorAll<HTMLInputElement|HTMLButtonElement>('input,button').forEach(control=>control.disabled=false);
-     if(focused instanceof HTMLElement&&view.contains(focused)&&view.isConnected&&document.activeElement===document.body){
-       focused.focus();
-     }
-   }
- }
- async function refreshDocuments(message:string){
-   try{await loadDocuments();status.textContent=message;}
-   catch{status.textContent=message+' Could not refresh the list.';}
- }
- const refresh=()=>run('Loading documents…','Could not load documents. Choose Refresh list to try again.',async()=>{
-   await loadDocuments();
-   status.textContent='';
- });
- view.querySelector<HTMLButtonElement>('#kb-refresh')!.onclick=()=>void refresh();
- upload.onsubmit=event=>{
-   event.preventDefault();
-   const chosen=file.files?.[0];
-   if(working||!chosen||!approve.checked)return;
-   if(chosen.size>512000){status.textContent='Choose a file up to 512 KB.';return;}
-   const allowSharing=share.checked;
-   void run('Uploading document…','Could not upload the document.',async()=>{
-     const content=await new Promise<string>((resolve,reject)=>{
-       const reader=new FileReader();
-       reader.onerror=()=>reject(reader.error);
-       reader.onload=()=>resolve((reader.result as string).split(',')[1]);
-       reader.readAsDataURL(chosen);
-     });
-     await api('kb/upload',{name:chosen.name,content,approve:true,share:allowSharing});
-     upload.reset();
-     results.replaceChildren();
-     await refreshDocuments('Document uploaded.');
-   });
- };
- list.onclick=event=>{
-   const button=(event.target as HTMLElement).closest<HTMLButtonElement>('[data-kb-delete]');
-   const row=rows.find(document=>document.id===button?.dataset.kbDelete);
-   if(working||!row||!window.confirm('Delete “'+row.name+'” and its indexed excerpts from the knowledge base?'))return;
-   void run('Deleting document…','Could not delete the document.',async()=>{
-     await api('kb/'+row.id+'/delete',{approve:true});
-     rows=rows.filter(document=>document.id!==row.id);
-     showDocuments();
-     results.replaceChildren();
-     await refreshDocuments('Document deleted.');
-   });
- };
- search.onsubmit=event=>{
-   event.preventDefault();
-   const text=query.value.trim();
-   if(working||!text)return;
-   results.replaceChildren();
-   void run('Searching…','Could not search documents.',async()=>{
-     const excerpts:KnowledgeExcerpt[]=await api('kb/search',{query:text});
-     results.innerHTML=excerpts.length?'<ol>'+excerpts.map(row=>{
-       const provenance=[row.name,row.heading,row.version,'chunk '+row.chunk_id].filter(Boolean).join(' · ');
-       return '<li><b>['+esc(row.citation)+'] '+esc(provenance)+'</b><blockquote>'+esc(row.body)+'</blockquote></li>';
-     }).join('')+'</ol>':'<p>No matching excerpts.</p>';
-     status.textContent='';
-   });
- };
- void refresh();
+declare global {
+  interface Window {
+    soraShow(view:string):void;
+    soraNotify(message:string):void;
+    soraMenuSync?(view:string):void;
+    soraToastTimer?:number;
+    enterSora():void;
+    lockSora():void;
+    showSoraPassword(returnToEntrance:()=>void):void;
+    showSoraLogin(focus?:boolean):void;
+  }
 }
-function page(){
- if(section==='Knowledge Base'){knowledgePage();return;}
- let body='';
- if(section==='Projects')body='<div class="panel">'+icon('Projects')+'<h2>MY_AGENT</h2><p>Single-owner local project.</p><button data-page="Conversation">Open workspace →</button></div>';
- if(section==='Security Findings')body=findingCards()+(selectedFinding?'<div class="panel"><h2>'+findings.find(f=>f.id===selectedFinding)!.title+'</h2><p>'+findings.find(f=>f.id===selectedFinding)!.detail+'</p></div>':'');
- if(section==='Settings'){const copy=[esc(provider.provider)+' · '+esc(provider.state),esc(provider.model||'No model configured.'),'Manage and search documents in Knowledge Base. The /kb chat command uses documents approved for model sharing.','History is saved in a local SQLite database. Completed history is sent to the configured provider on submission. Files stay local.','Messages support up to 4,000 characters. Usage is billed according to the configured provider.','Choose how the composer sends messages.'];body='<div class="tabset">'+settings.map(t=>'<button aria-pressed="'+(t===settingsTab)+'" data-setting="'+t+'">'+t+'</button>').join('')+'</div><div class="panel"><h2>'+settingsTab+'</h2><p>'+copy[settings.indexOf(settingsTab)]+'</p>'+(settingsTab==='Application settings'?'<label><input type="checkbox" id="enter" '+(enter?'checked':'')+'> Enter to send</label>':'')+'</div>';}
- $('#main').innerHTML='<div class="page"><div class="eyebrow">LOCAL WORKSPACE</div><h1>'+section+'</h1>'+body+'</div>';
- if($('#enter'))($('#enter') as HTMLInputElement).onchange=e=>{enter=(e.target as HTMLInputElement).checked;};
+
+const $ = <T extends HTMLElement = HTMLElement>(id:string) => document.getElementById(id) as T;
+const views = ['dashboard','chat','findings','analysis','manual','models','knowledge'];
+const input = $<HTMLTextAreaElement>('input');
+const stream = $('stream');
+const notice = (message:string) => window.soraNotify(message);
+let chats:Conversation[] = [];
+let current:Conversation|null = null;
+let provider:ProviderStatus|null = null;
+let messageId = '';
+let busy = false;
+let sending = false;
+let switching = false;
+let request: {chat:string,text:string,id:string}|null = null;
+let historyOffset = 0;
+let moreChats = false;
+
+function describe(error:unknown) {
+  return (error instanceof Error ? error.message : 'Service unavailable').replaceAll('_',' ');
 }
-function render(){chrome();section==='Conversation'?chat():page();($('#new') as HTMLButtonElement).disabled=busy||loading;}
-document.addEventListener('click',e=>{const b=(e.target as Element).closest('button');if(!b)return;
- if(b.id==='scrim'){document.body.classList.remove('open');$('#menu').setAttribute('aria-expanded','false');return;}
- if(b.dataset.rename||b.dataset.delete){manageChat(b.dataset.rename||b.dataset.delete!,!!b.dataset.delete);return;}
- if(b.id==='menu'){document.body.classList.toggle('open');b.setAttribute('aria-expanded',String(document.body.classList.contains('open')));return;}
- if(b.dataset.page)section=b.dataset.page;
- else if(b.dataset.setting){section='Settings';settingsTab=b.dataset.setting;}
- else if(b.dataset.find){section='Security Findings';selectedFinding=b.dataset.find;}
- else if(b.dataset.id||b.id==='new'){
-   if(busy||loading)return;
-   section='Conversation';document.body.classList.remove('open');$('#menu').setAttribute('aria-expanded','false');
-   void openChat(b.dataset.id||'',b.id==='new');return;
- }
- else if(b.dataset.prompt){draft=b.dataset.prompt;chat();$('#draft').focus();return;}else return;
- document.body.classList.remove('open');$('#menu').setAttribute('aria-expanded','false');render();$('#main').focus();
+
+function node<K extends keyof HTMLElementTagNameMap>(tag:K, text='', className='') {
+  const result = document.createElement(tag);
+  result.textContent = text;
+  result.className = className;
+  return result;
+}
+
+function button(text:string, action:()=>void, className='btn') {
+  const result = node('button',text,className);
+  result.type = 'button';
+  result.onclick = action;
+  return result;
+}
+
+function showView(view:string) {
+  if (!views.includes(view)) return;
+  for (const name of views) $('v-'+name).hidden = name !== view;
+  $('sora-app').dataset.screen = view;
+  $('history').classList.remove('history-open');
+  window.soraMenuSync?.(view);
+  for (const selector of document.querySelectorAll('[data-view]')) {
+    if (selector.getAttribute('data-view') === view) selector.setAttribute('aria-current','true');
+    else selector.removeAttribute('aria-current');
+  }
+  if ($('sora-app').inert) return;
+  if (view === 'findings' || view === 'manual') void loadProjects(view);
+  if (view === 'knowledge') void refreshKnowledge();
+  if (view === 'models' && !switching) void loadProvider().catch(error=>notice(describe(error)));
+}
+
+for (const item of document.querySelectorAll<HTMLButtonElement>('[data-view]')) {
+  item.addEventListener('click',()=>window.soraShow(item.dataset.view));
+}
+
+async function signOut() {
+  try {
+    await api('auth/logout',{});
+    endSession();
+  } catch(error) {
+    if (error instanceof ApiError && error.status === 401) endSession();
+    else notice('Sign-out failed. '+describe(error));
+  }
+}
+
+function setOrb(state:string) {
+  $('v-chat').dataset.orbState = state;
+  $('orb-status').hidden = state === 'idle';
+  $('orb-status').textContent = state === 'idle' ? '' : state;
+}
+
+function syncChat() {
+  $<HTMLButtonElement>('send').disabled = busy || switching || !provider || !input.value.trim();
+  $<HTMLButtonElement>('new').disabled = busy;
+  for (const id of ['rename-chat','delete-chat']) {
+    const action = $<HTMLButtonElement>(id);
+    action.disabled = busy;
+    action.hidden = !current;
+  }
+  $<HTMLButtonElement>('stop').hidden = !messageId;
+  input.readOnly = sending;
+  $<HTMLButtonElement>('mSave').disabled = busy || switching || !provider;
+}
+
+function renderHistory() {
+  const term = $<HTMLInputElement>('q').value.trim().toLowerCase();
+  const list = $('list');
+  list.replaceChildren();
+  let group = '';
+  const today = new Date().toDateString();
+  for (const chat of chats) {
+    if (!chat.title.toLowerCase().includes(term)) continue;
+    const type = new Date(chat.updated ?? chat.created ?? '').toDateString() === today ? 'Today' : 'Earlier';
+    if (type !== group) {
+      group = type;
+      list.append(node('div',group,'grp'));
+    }
+    const item = button('',()=>void openChat(chat.id),'item');
+    item.append(node('b',chat.title));
+    item.disabled = busy;
+    if (current?.id === chat.id) item.setAttribute('aria-current','true');
+    list.append(item);
+  }
+  if (!list.childElementCount) list.append(node('p',term ? 'No matching conversations.' : 'No conversations yet.','empty'));
+  if (moreChats) list.append(button('More conversations',()=>void loadHistory(false).catch(error=>notice(describe(error))),'btn ghost'));
+}
+
+async function loadHistory(reset=true) {
+  const offset = reset ? 0 : historyOffset;
+  const rows:Conversation[] = await api('conversations?offset='+offset);
+  if (!reset && offset !== historyOffset) return;
+  chats = reset ? rows : [...chats,...rows.filter(row=>!chats.some(chat=>chat.id===row.id))];
+  historyOffset = offset + rows.length;
+  moreChats = rows.length === 100;
+  renderHistory();
+}
+
+function renderProvider() {
+  const select = $<HTMLSelectElement>('provider-select');
+  const choices = provider?.available ?? [];
+  select.replaceChildren(...choices.map(item=>new Option(item.provider+' · '+item.model,item.provider)));
+  select.value = provider?.provider ?? '';
+  select.disabled = switching || !choices.length;
+  $('modelName').textContent = 'SORA · '+(provider?.model || 'Provider unavailable');
+  if (provider?.state && provider.state !== 'LIVE') $('modelName').append(' · '+provider.state);
+  syncChat();
+}
+
+async function loadProvider() {
+  const observed = await api('provider');
+  if (!switching) {
+    provider = observed;
+    renderProvider();
+  }
+}
+
+async function refreshHome() {
+  try {
+    await Promise.all([loadProvider(),loadHistory()]);
+  } catch(error) {
+    notice(describe(error));
+  }
+}
+
+$<HTMLButtonElement>('mSave').onclick = async () => {
+  const name = $<HTMLSelectElement>('provider-select').value;
+  if (!name || switching || busy) return;
+  switching = true;
+  syncChat();
+  $('mNote').textContent = 'Switching…';
+  try {
+    provider = await api('provider',{provider:name});
+    $('mNote').textContent = 'Active model updated.';
+  } catch(error) {
+    $('mNote').textContent = describe(error);
+  } finally {
+    switching = false;
+    renderProvider();
+  }
+};
+
+function messageBody(target:HTMLElement, text:string) {
+  // Retain literal evidence and only link validated HTTP(S) URLs.
+  const parts = text.split(/(https?:\/\/[^\s<>"`]+)/gi);
+  target.replaceChildren(...parts.map((part,index)=>{
+    if (index % 2) {
+      try {
+        const url = new URL(part);
+        if ((url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password) {
+          const link = node('a',part);
+          link.href = url.href;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          return link;
+        }
+      } catch { /* Keep malformed URLs as text. */ }
+    }
+    return document.createTextNode(part);
+  }));
+}
+
+function bubble(message:Message) {
+  const item = node('div','','msg '+(message.role === 'user' ? 'me' : 'ai'));
+  messageBody(item,message.text);
+  if (message.state !== 'completed' && message.state !== 'streaming') {
+    item.append(node('small','\n'+(message.error || message.state).replaceAll('_',' '),'empty'));
+  }
+  return item;
+}
+
+function renderChat() {
+  stream.querySelectorAll('.msg,.older-messages').forEach(item=>item.remove());
+  const messages = current?.messages ?? [];
+  $('welcome').hidden = !!messages.length || !!messageId;
+  if (messages.length >= 100) {
+    stream.append(button('Older messages',()=>void olderMessages(),'btn ghost older-messages'));
+  }
+  for (const message of messages) if (message.id !== messageId) stream.append(bubble(message));
+  stream.scrollTop = stream.scrollHeight;
+  renderHistory();
+  syncChat();
+}
+
+async function olderMessages() {
+  if (!current?.messages.length || busy) return;
+  const id = current.id;
+  const before = current.messages[0].seq;
+  try {
+    const older:Conversation = await api('conversations/'+id+'?before='+before);
+    if (current?.id !== id || current.messages[0]?.seq !== before) return;
+    current.messages = [...older.messages,...current.messages];
+    renderChat();
+    if (older.messages.length < 100) stream.querySelector('.older-messages')?.remove();
+    stream.scrollTop = 0;
+  } catch(error) {
+    notice(describe(error));
+  }
+}
+
+async function watch(id:string) {
+  messageId = id;
+  setOrb('thinking');
+  renderChat();
+  const response = node('div','','msg ai');
+  response.append(node('span','Thinking…','typing'));
+  stream.append(response);
+  try {
+    await follow(id,text=>{
+      setOrb('responding');
+      messageBody(response,text);
+      stream.scrollTop = stream.scrollHeight;
+    });
+  } finally {
+    messageId = '';
+    setOrb('idle');
+    syncChat();
+  }
+}
+
+async function openChat(id?:string) {
+  if (busy) return;
+  busy = true;
+  syncChat();
+  $('chat-status').textContent = '';
+  let resumed = false;
+  try {
+    current = id ? await api('conversations/'+id) : null;
+    request = null;
+    input.value = '';
+    window.soraShow('chat');
+    renderChat();
+    const running = current?.messages.find(message=>message.state==='streaming');
+    if (running) {
+      resumed = true;
+      await watch(running.id);
+    }
+  } catch(error) {
+    $('chat-status').textContent = describe(error);
+  } finally {
+    try {
+      if (resumed && current?.id) current = await api('conversations/'+current.id);
+    } catch(error) {
+      $('chat-status').textContent ||= describe(error);
+    }
+    busy = false;
+    renderChat();
+    input.focus();
+  }
+}
+
+function chatText(text:string) {
+  if (document.querySelector('[data-mode=research][aria-pressed=true]') && !/^\/research(?:\s|$)/i.test(text)) {
+    return '/research '+text;
+  }
+  if (document.querySelector('[data-mode=reasoning][aria-pressed=true]') && !text.startsWith('/')) {
+    return 'Reason through this request and explain your conclusion briefly:\n\n'+text;
+  }
+  return text;
+}
+
+async function send() {
+  if (busy || switching || !provider || !input.value.trim()) return;
+  const text = chatText(input.value.trim());
+  if (text.length > 4000) {
+    $('chat-status').textContent = 'The message and mode prefix must fit within 4,000 characters.';
+    return;
+  }
+  const selected = provider.provider;
+  const cloud = selected === 'Gemini' || selected === 'GroqCloud';
+  if (cloud && !confirm('Approve sending this request and applicable conversation context to '+selected+'? Deep Research may also search Wikipedia if enabled on the server.')) return;
+  busy = true;
+  sending = true;
+  $('chat-status').textContent = '';
+  syncChat();
+  try {
+    if (!current) current = {...await api('conversations',{}),messages:[]};
+    if (!request || request.chat !== current.id || request.text !== text) {
+      request = {chat:current.id,text,id:requestId()};
+    }
+    const result = await api('conversations/'+current.id+'/messages',{
+      text,request_id:request.id,approved_provider:selected,...(cloud?{approved_context:true}:{})
+    });
+    request = null;
+    input.value = '';
+    sending = false;
+    // Stream immediately. The next snapshot will load the authoritative conversation.
+    current.messages.push({id:'pending-user',seq:0,role:'user',text,state:'completed',time:'',error:null,provider:''});
+    await watch(result.id);
+  } catch(error) {
+    $('chat-status').textContent = describe(error);
+  } finally {
+    try {
+      if (current?.id) current = await api('conversations/'+current.id);
+      await Promise.all([loadHistory(),loadProvider()]);
+    } catch(error) {
+      $('chat-status').textContent ||= describe(error);
+    }
+    busy = false;
+    sending = false;
+    renderChat();
+    if (!$('v-chat').hidden) input.focus();
+  }
+}
+
+input.addEventListener('input',syncChat);
+input.addEventListener('keydown',event=>{
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    void send();
+  }
 });
-function manageChat(cid:string, deleting:boolean){
- if(busy||loading)return;
- const row=recent.find(r=>r.id===cid);if(!row)return;
- const dialog=$('#manage') as HTMLDialogElement,input=$('#chat-title') as HTMLInputElement,confirm=$('#confirm') as HTMLButtonElement,cancel=$('#dismiss') as HTMLButtonElement;
- $('#dialog-title').textContent=deleting?'Delete this chat?':'Rename chat';
- $('#dialog-copy').textContent=deleting?'“'+row.title+'” and all its messages will be permanently deleted from this device. This cannot be undone.':'Give this conversation a name that’s easy to find.';
- $('#dialog-icon').innerHTML=icon(deleting?'delete':'rename');
- input.hidden=deleting;$('#rename-label').hidden=deleting;input.value=row.title;input.required=!deleting;
- confirm.textContent=deleting?'Delete chat':'Save name';confirm.className=deleting?'danger':'primary';confirm.disabled=false;cancel.disabled=false;$('#dialog-error').textContent='';
- let saving=false;
- dialog.oncancel=e=>{if(saving)e.preventDefault();};
- cancel.onclick=()=>dialog.close();
- ($('#manage-form') as HTMLFormElement).onsubmit=async e=>{
-   e.preventDefault();if(saving)return;
-   saving=true;confirm.disabled=true;cancel.disabled=true;$('#dialog-error').textContent='';
-   try{
-     await api('conversations/'+cid+(deleting?'/delete':'/rename'),deleting?{}:{title:input.value});
-   }catch(e){$('#dialog-error').textContent=deleting?'Chat was not deleted. '+explain(e):'Name was not saved. '+explain(e);saving=false;confirm.disabled=false;cancel.disabled=false;return;}
-   // Apply a confirmed mutation before fetching; a failed refresh must not imply deletion failed.
-   if(deleting){recent=recent.filter(r=>r.id!==cid);if(current.id===cid){current={id:'',title:'',messages:[]};draft='';pending=null;}}
-   else{row.title=input.value.trim();if(current.id===cid)current.title=row.title;}
-   error='';dialog.close();render();
-   try{await refresh(current.id||(deleting?recent[0]?.id||'':''));}catch{error='Change saved. Could not refresh the conversation list; reload to try again.';}
-   render();$('#new').focus();
- };
- dialog.showModal();if(deleting)cancel.focus();else{input.focus();input.select();}
+$('send').onclick = ()=>void send();
+$('stop').onclick = async ()=>{
+  if (!messageId) return;
+  try { await api('messages/'+messageId+'/cancel',{}); }
+  catch(error) { notice(describe(error)); }
+};
+$('new').onclick = ()=>void openChat();
+$('q').oninput = renderHistory;
+$('history-close').onclick = ()=>$('history').classList.remove('history-open');
+$('rename-chat').onclick = async ()=>{
+  if (!current || busy) return;
+  const chat = current;
+  const title = prompt('Rename conversation',chat.title)?.trim();
+  if (!title || title === chat.title) return;
+  try {
+    const updated:Conversation = await api('conversations/'+chat.id+'/rename',{title});
+    if (current?.id === chat.id) current.title = updated.title;
+    await loadHistory();
+  } catch(error) {
+    notice(describe(error));
+  }
+};
+$('delete-chat').onclick = async ()=>{
+  if (!current || busy || !confirm('Delete this conversation and its messages?')) return;
+  const id = current.id;
+  busy = true;
+  syncChat();
+  try {
+    await api('conversations/'+id+'/delete',{});
+    if (current?.id === id) {
+      current = null;
+      request = null;
+      input.value = '';
+    }
+    await loadHistory();
+  } catch(error) {
+    notice(describe(error));
+  } finally {
+    busy = false;
+    renderChat();
+  }
+};
+for (const chip of document.querySelectorAll<HTMLButtonElement>('.chip[data-mode]')) {
+  chip.onclick = ()=>{
+    const wasOn = chip.getAttribute('aria-pressed') === 'true';
+    for (const mode of document.querySelectorAll('.chip[data-mode]')) mode.setAttribute('aria-pressed',String(mode===chip && !wasOn));
+  };
 }
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){document.body.classList.remove('open');$('#menu').setAttribute('aria-expanded','false');}});
-async function launch(){
- const dialog=$('#owner-login') as HTMLDialogElement;
- const form=$('#owner-form') as HTMLFormElement;
- const password=$('#owner-password') as HTMLInputElement;
- const submit=$('#owner-submit') as HTMLButtonElement;
- const status=$('#owner-error');
- const logout=$('#logout') as HTMLButtonElement;
- dialog.addEventListener('cancel',event=>event.preventDefault());
- logout.onclick=async()=>{
-   logout.disabled=true;
-   $('#logout-error').textContent='';
-   try{await api('auth/logout',{});endSession();}
-   catch(error){
-     if(error instanceof ApiError && error.status===401){endSession();return;}
-     logout.disabled=false;
-     $('#logout-error').textContent=error instanceof TypeError
-       ? 'Network error. Sign-out could not be confirmed.'
-       : 'Sign-out could not be confirmed.';
-   }
- };
- const openWorkspace=()=>{dialog.close();$('.shell').hidden=false;logout.hidden=false;void openChat('');};
- form.onsubmit=async event=>{
-   event.preventDefault();
-   if(submit.disabled)return;
-   submit.disabled=true;
-   status.textContent='';
-   try{
-     const value=password.value;
-     password.value='';
-     await api('auth/login',{password:value});
-     openWorkspace();
-   }catch(error){
-     const code=(error as Error).message;
-     status.textContent=code==='owner_not_initialized'?'Initialize the owner from the local SORA command line.':
-       code==='login_rate_limited'?'Too many attempts. Try again in a minute.':
-       code==='invalid_credentials'?'Incorrect password.':'Sign-in failed. Try again.';
-     password.focus();
-   }finally{submit.disabled=false;}
- };
- if(location.hash==='#signed-out'){
-   history.replaceState(null,'','/');
-   dialog.showModal();
-   return;
- }
- try{await api('auth/session');openWorkspace();}
- catch{dialog.showModal();}
+const hour = new Date().getHours();
+document.querySelector('#welcome h1')!.textContent = (hour<5?'Good night':hour<12?'Good morning':hour<17?'Good afternoon':hour<21?'Good evening':'Good night')+'! I’m SORA. How can I assist you?';
+
+(() => {
+  'use strict';
+  const app=document.getElementById('sora-app');
+  const pop=document.getElementById('orb-popover');
+  const orb=document.getElementById('orb-trigger');
+  const notice=document.getElementById('sora-notice');
+  const show=showView;
+  function panel(open,focus=false){pop.hidden=!open;orb.setAttribute('aria-expanded',String(open));if(focus)(open?pop.querySelector('button'):orb).focus();}
+  window.soraNotify=(text)=>{
+    notice.className='sora-toast';notice.textContent=text;
+    clearTimeout(window.soraToastTimer);window.soraToastTimer=setTimeout(()=>{notice.className='sr-only';notice.textContent='';},3000);
+  };
+  window.enterSora=()=>{
+    document.body.classList.remove('sora-locked');app.inert=false;app.removeAttribute('aria-hidden');
+    show('dashboard');void refreshHome();requestAnimationFrame(()=>(app.querySelector('.sora-menu-mark') || app.querySelector('.logo')).focus({preventScroll:true}));
+  };
+  window.lockSora=()=>{app.inert=true;app.setAttribute('aria-hidden','true');document.body.classList.add('sora-locked');panel(false);};
+  window.soraShow=(view)=>{panel(false);show(view);};
+  function openChat(mode){
+    document.querySelectorAll('.chip[data-mode]').forEach(b=>{const on=mode===b.dataset.mode;if(on!==(b.getAttribute('aria-pressed')==='true'))b.click()});
+    window.soraShow('chat');document.getElementById('input').focus();
+  }
+  document.addEventListener('click',e=>{
+    const target=e.target.closest('button');
+    if(target?.id==='orb-trigger'){panel(pop.hidden,true);return;}
+    if(target?.id==='orb-close'){panel(false,true);return;}
+    if(target?.dataset.chatMode){openChat(target.dataset.chatMode);return;}
+    if(target?.dataset.open){window.soraShow(target.dataset.open);if(target.dataset.open==='chat')document.getElementById('input').focus();return;}
+    if(!pop.hidden&&!pop.contains(e.target))panel(false);
+  });
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!pop.hidden)panel(false,true);});
+  document.getElementById('log-out').addEventListener('click',()=>signOut());
+  document.getElementById('chat-help').addEventListener('click',()=>notice('Use /kb for shared Knowledge Base sources or enable Deep Research for a cited report.'));
+  document.getElementById('attach').addEventListener('click',()=>window.soraShow('knowledge'));
+  document.getElementById('voice-info').addEventListener('click',()=>notice('Voice input is unavailable.'));
+  // Restore the dashboard label and active rail state at initial load.
+  show('dashboard');
+})();
+
+
+
+(() => {
+  "use strict";
+  const icon = path => '<span class="sora-menu-symbol" aria-hidden="true"><svg viewBox="0 0 24 24">' + path + '</svg></span>';
+  const spark=icon('<path d="M12 2c.8 6.2 3.8 9.2 10 10-6.2.8-9.2 3.8-10 10C11.2 15.8 8.2 12.8 2 12c6.2-.8 9.2-3.8 10-10Z"/>');
+  const dash=icon('<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>');
+  const chat=icon('<path d="M20 11.5A7.7 7.7 0 0 1 12 19c-1.1 0-2.15-.2-3.1-.6L4 20l1.5-4.1A7 7 0 0 1 4 11.5 7.7 7.7 0 0 1 12 4a7.7 7.7 0 0 1 8 7.5Z"/>');
+  const help=icon('<circle cx="12" cy="12" r="8"/><path d="M10 9a2 2 0 1 1 3 1.7c-.7.5-1 .9-1 2.1M12 16h.01"/>');
+  const person=icon('<circle cx="12" cy="8" r="3"/><path d="M5 20v-1.7a4.3 4.3 0 0 1 4.3-4.3h5.4a4.3 4.3 0 0 1 4.3 4.3V20"/>');
+  const chevron='<svg class="sora-menu-chevron" viewBox="0 0 12 12" aria-hidden="true"><path d="m2 4 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+
+  function init(){
+    const root = document.querySelector(".top");
+    if (!root || root.classList.contains("sora-menu-root")) return;
+    root.classList.add("sora-menu-root");
+    root.innerHTML = `<nav class="sora-topbar" aria-label="Main">
+      <div class="sora-top-start">
+        <button type="button" class="sora-menu-mark" data-sora-route="dashboard" aria-label="SORA home">${spark}</button>
+        <div class="sora-top-links">
+          <button type="button" class="sora-menu-link" data-sora-route="dashboard">${dash}Dashboard</button>
+          <button type="button" class="sora-menu-link" data-sora-route="chat">${chat}AI Chat</button>
+          <button type="button" class="sora-menu-link" data-sora-open="help" aria-controls="sora-menu-help" aria-expanded="false">${help}Help ${chevron}</button>
+        </div>
+      </div>
+      <button type="button" class="sora-menu-link sora-menu-account" data-sora-open="account" aria-controls="sora-menu-account" aria-expanded="false">${person}Account ${chevron}</button>
+    </nav>
+    <section class="sora-menu-flyout" id="sora-menu-help" data-panel="help" aria-label="Help" hidden>
+      <div class="sora-menu-kicker">Workspace guide</div>
+      <p>Choose a section in your workspace.</p>
+      <button type="button" data-sora-route="findings">Findings</button>
+      <button type="button" data-sora-route="analysis">Analysis</button>
+      <button type="button" data-sora-route="manual">Workspaces</button>
+      <button type="button" data-sora-route="knowledge">Knowledge Base</button>
+      <button type="button" data-chat-history>Chat history</button>
+    </section>
+    <section class="sora-menu-flyout" id="sora-menu-account" data-panel="account" aria-label="Account" hidden>
+      <div class="sora-menu-kicker">SORA workspace</div>
+      <button type="button" data-sora-route="models">Models</button>
+      <button type="button" data-sora-lock>Sign out</button>
+    </section>`;
+    root.querySelector('[data-chat-history]').addEventListener('click',()=>{
+      window.soraShow('chat');
+      close();
+      $('history').classList.add('history-open');
+      $('q').focus();
+    });
+    let opener=null;
+    function close(restore=false){
+      const old=opener;
+      if(old){
+        old.setAttribute("aria-expanded","false");
+        const panel=document.getElementById(old.getAttribute("aria-controls"));
+        if(panel)panel.hidden=true;
+      }
+      opener=null;
+      if(restore && old)old.focus();
+    }
+    function open(button){
+      const already=opener===button;
+      close();
+      if(already)return;
+      opener=button;
+      opener.setAttribute("aria-expanded","true");
+      const panel=document.getElementById(button.getAttribute("aria-controls"));
+      panel.hidden=false;
+      panel.querySelector("button").focus();
+    }
+    window.soraMenuSync=view=>{
+      root.querySelectorAll(".sora-top-links [data-sora-route]").forEach(b=>{
+        if(b.dataset.soraRoute===view)b.setAttribute("aria-current","page");
+        else b.removeAttribute("aria-current");
+      });
+      close();
+    };
+    window.soraMenuSync(document.querySelector('.rail [aria-current="true"]')?.dataset.view||"dashboard");
+    root.addEventListener("click", e=>{
+      const button=e.target.closest("button");
+      if(!button)return;
+      if(button.hasAttribute("data-sora-open"))open(button);
+      else if(button.hasAttribute("data-sora-route")){
+        const page=button.dataset.soraRoute;
+        if(typeof window.soraShow==="function")window.soraShow(page);
+        window.soraMenuSync(page);
+      }else if(button.hasAttribute("data-sora-lock")){
+        close();
+        void signOut();
+      }
+    });
+    document.addEventListener("click",e=>{if(opener&&!root.contains(e.target))close()});
+    document.addEventListener("focusin",e=>{if(opener&&!root.contains(e.target))close()});
+    root.addEventListener("keydown",e=>{
+      if(e.key==="Escape"&&opener){e.preventDefault();close(true);return;}
+      const panel=e.target.closest(".sora-menu-flyout");
+      if(!panel||!["ArrowUp","ArrowDown","Home","End"].includes(e.key))return;
+      const list=[...panel.querySelectorAll("button")], at=list.indexOf(e.target);
+      const next=e.key==="Home"?0:e.key==="End"?list.length-1:e.key==="ArrowUp"?(at-1+list.length)%list.length:(at+1)%list.length;
+      e.preventDefault();list[next].focus();
+    });
+  }
+  if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init,{once:true});
+  else init();
+})();
+
+
+
+(() => {
+  'use strict';
+  const layer=document.createElement('section');
+  layer.id='sora-password';layer.className='sp-screen';layer.hidden=true;
+  layer.setAttribute('aria-labelledby','sp-title');
+  layer.innerHTML=`
+    <div class="sp-art" aria-hidden="true"><svg viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
+      <defs>
+        <linearGradient id="satin" x1="0" x2="1" y1="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#263649"/><stop offset=".16" stop-color="#09121d"/><stop offset=".35" stop-color="#151e27"/><stop offset=".52" stop-color="#020508"/><stop offset=".72" stop-color="#224259"/><stop offset=".8" stop-color="#65c2ed"/><stop offset=".86" stop-color="#0b364b"/><stop offset="1" stop-color="#05080d"/></linearGradient>
+        <linearGradient id="edge" x1="0" x2="1" y1="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#092133"/><stop offset=".4" stop-color="#71c9f4"/><stop offset=".53" stop-color="#193449"/><stop offset=".69" stop-color="#a1e6ff"/><stop offset="1" stop-color="#040910"/></linearGradient>
+        <radialGradient id="fog"><stop stop-color="#3096c3" stop-opacity=".22"/><stop offset="1" stop-color="#163950" stop-opacity="0"/></radialGradient>
+      </defs>
+      <rect width="1440" height="900" fill="#05090e"/>
+      <g fill="url(#satin)">
+        <path d="M-170-50H190C360 42 425 193 623 253c200 65 474 39 914 185v63C1017 361 784 392 562 338 335 283 161 107-170-50Z"/>
+        <path d="M92-90h410c160 104 251 207 507 233 168 16 288 56 443 118v99c-181-85-315-99-496-118C619 203 544 85 92-90Z"/>
+        <path d="M-109 390c281 41 466 141 652 286 212 168 418 247 696 279H976c-235-62-377-130-547-253C247 570 88 534-109 529Z"/>
+        <path d="M-124 575c326 56 458 196 625 325H379C175 763 89 718-124 713Z"/>
+        <path d="M705 446c308-10 519 66 795 201v76c-241-139-495-221-795-277Z"/>
+      </g>
+      <g fill="none" stroke="url(#edge)" stroke-width="2">
+        <path d="M-75 28C228 82 290 268 581 333c253 56 520 30 902 169"/>
+        <path d="M351-5C532 82 591 169 889 212c224 33 365 66 580 160"/>
+        <path d="M-65 428c270 36 447 139 641 291 156 122 359 202 649 219"/>
+        <path d="M-56 555c241 60 361 142 564 303"/>
+      </g>
+      <ellipse cx="804" cy="418" rx="540" ry="390" fill="url(#fog)"/>
+    </svg></div>
+    <header class="sp-head"><button type="button" class="sp-back" aria-label="Back to entrance">‹ <span>Entrance</span></button><span class="sp-brand"><i aria-hidden="true">✦</i> SORA <small>AI WORKSPACE</small></span><span class="sp-head-tag">UI PREVIEW</span></header>
+    <div class="sp-wrap">
+      <div class="sp-shell" data-step="ready">
+        <div class="sp-cut" aria-hidden="true"></div><span class="sp-corner sp-corner-a" aria-hidden="true"></span><span class="sp-corner sp-corner-b" aria-hidden="true"></span>
+        <div class="sp-content">
+          <div class="sp-emblem" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 5v2"/></svg></div>
+          <div class="sp-kicker">SORA AI / WORKSPACE ACCESS</div>
+          <h1 id="sp-title">Unlock your workspace</h1>
+          <p class="sp-intro">Enter the owner password to open SORA.</p>
+          <form class="sp-form" autocomplete="current-password" novalidate>
+            <label for="sp-pass">Password</label>
+            <div class="sp-field">
+              <span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 10h14v10H5zM8 10V7a4 4 0 1 1 8 0v3"/></svg></span>
+              <input id="sp-pass" type="password" inputmode="text" autocomplete="current-password" spellcheck="false" autocapitalize="off" placeholder="Type your password" aria-describedby="sp-keyboard sp-note" maxlength="120">
+              <button type="button" class="sp-peek" aria-label="Show password" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/></svg></button>
+            </div>
+            <small id="sp-keyboard">QWERTY keyboard · one full password field</small>
+            <p id="sp-note" role="status" aria-live="polite"></p>
+            <button type="submit" class="sp-submit"><span>Unlock workspace</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></button>
+          </form>
+          <div class="sp-success" hidden>
+            <div class="sp-check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m5 13 4 4L20 6"/></svg></div>
+            <p>Owner session authenticated.</p>
+            <button type="button" class="sp-submit sp-continue"><span>Continue to SORA</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <footer class="sp-foot"><span>SORA OWNER ACCESS</span><span>02 / WORKSPACE ACCESS</span></footer>`;
+  document.body.appendChild(layer);
+  const $=s=>layer.querySelector(s);
+  const field=$('#sp-pass'), form=$('.sp-form'), note=$('#sp-note'), shell=$('.sp-shell');
+  const reveal=$('.sp-peek'), submit=$('.sp-submit'), success=$('.sp-success'), next=$('.sp-continue');
+  let back;
+  const reset=()=>{
+    field.value=''; field.type='password'; field.removeAttribute('aria-invalid');reveal.setAttribute('aria-pressed','false');reveal.setAttribute('aria-label','Show password');
+    note.textContent='';submit.disabled=false;field.readOnly=false;submit.firstElementChild.textContent='Unlock workspace';
+    form.hidden=false;success.hidden=true;shell.dataset.step='ready';
+    $('#sp-title').textContent='Unlock your workspace';$('.sp-intro').textContent='Enter the owner password to open SORA.';
+  };
+  window.showSoraPassword=(returnToEntrance)=>{
+    reset();back=returnToEntrance;layer.hidden=false;
+    requestAnimationFrame(()=>field.focus({preventScroll:true}));
+  };
+  function leave(){if(submit.disabled)return;layer.hidden=true;reset();back?.();}
+  $('.sp-back').addEventListener('click',leave);
+  layer.addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();leave();}});
+  reveal.addEventListener('click',()=>{
+    const open=field.type==='password';field.type=open?'text':'password';reveal.setAttribute('aria-pressed',String(open));reveal.setAttribute('aria-label',open?'Hide password':'Show password');field.focus();
+  });
+  field.addEventListener('input',()=>{if(shell.dataset.step==='error'){shell.dataset.step='ready';field.removeAttribute('aria-invalid');note.textContent='';}});
+  form.addEventListener('submit',async e=>{
+    e.preventDefault();
+    if(submit.disabled || !field.value)return;
+    const password=field.value;
+    field.value='';field.type='password';field.readOnly=true;
+    reveal.setAttribute('aria-pressed','false');reveal.setAttribute('aria-label','Show password');
+    submit.disabled=true;shell.dataset.step='checking';note.textContent='Signing in…';
+    try {
+      await api('auth/login',{password});
+      shell.dataset.step='success';
+      form.hidden=true;success.hidden=false;
+      $('#sp-title').textContent='Access granted';$('.sp-intro').textContent='Your SORA workspace is ready.';next.focus();
+    } catch(error) {
+      submit.disabled=false;field.readOnly=false;shell.dataset.step='error';
+      field.setAttribute('aria-invalid','true');note.textContent=error instanceof ApiError && error.status===401
+        ? 'The owner password was not accepted.' : 'Sign-in failed. '+describe(error);
+      field.focus();
+    }
+  });
+  next.addEventListener('click',()=>{layer.hidden=true;reset();window.enterSora();});
+})();
+
+
+
+/* Standalone reference-inspired, lamp entrance. */
+(() => {
+  const ready = () => {
+    if (document.getElementById('sora-entry')) return;
+    const room = document.createElement('section');
+    room.id = 'sora-entry';
+    room.className = 'sora-entry';
+    room.setAttribute('aria-label', 'SORA workspace entrance');
+    room.innerHTML = `
+      <header class="se-header"><span class="se-sigil" aria-hidden="true">S</span><b>SORA</b><span class="se-header-tag">WORKSPACE PREVIEW</span></header>
+      <div class="se-inner">
+        <div class="se-lamp" aria-hidden="false">
+          <svg class="se-lamp-svg" viewBox="0 0 500 565" aria-hidden="true">
+            <defs>
+              <linearGradient id="se-metal"><stop stop-color="#443425"/><stop offset=".37" stop-color="#d6a873"/><stop offset=".63" stop-color="#775836"/><stop offset="1" stop-color="#30251c"/></linearGradient>
+              <linearGradient id="se-fabric" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#b67a48"/><stop offset="1" stop-color="#f9cf95"/></linearGradient>
+              <linearGradient id="se-beam-g" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="currentColor" stop-opacity=".58"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient>
+              <pattern id="se-pleat" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 0v6" stroke="#472e1f" stroke-opacity=".34"/></pattern>
+              <radialGradient id="se-shadow"><stop stop-color="#050406" stop-opacity=".9"/><stop offset="1" stop-color="#050406" stop-opacity="0"/></radialGradient>
+            </defs>
+            <path class="se-beam" d="M190 160H334L550 488Q250 572 -25 490Z" fill="url(#se-beam-g)"/>
+            <ellipse cx="257" cy="526" rx="149" ry="23" fill="url(#se-shadow)"/>
+            <path class="se-legs" d="M257 178v164m0-1-95 182m96-181 93 181m-95-183v179" fill="none" stroke="url(#se-metal)" stroke-width="5.5" stroke-linecap="round"/>
+            <path d="M257 178v157m-2 9-93 176m97-176 91 176" fill="none" stroke="#f7c99b" stroke-opacity=".32" stroke-width="1"/>
+            <path d="M169 504l76-116m27-1 76 116" fill="none" stroke="#51402e" stroke-width="2"/>
+            <path d="M243 338h28" stroke="url(#se-metal)" stroke-width="7" stroke-linecap="round"/>
+            <circle cx="258" cy="52" r="5" fill="url(#se-metal)"/>
+            <path class="se-shade" d="M205 62q53-15 106 0l29 103q-82 21-164 0z" fill="url(#se-fabric)"/>
+            <path d="M205 62q53-15 106 0l29 103q-82 21-164 0z" fill="url(#se-pleat)"/>
+            <ellipse class="se-rim" cx="258" cy="165" rx="82" ry="12"/>
+            <ellipse class="se-bulb" cx="258" cy="165" rx="23" ry="6"/>
+            <path d="M175 166q80 21 165 0" fill="none" stroke="#f8cc9f" stroke-opacity=".45" stroke-width="1.5"/>
+          </svg>
+          <button class="se-pull" type="button" aria-label="Pull the lamp cord to turn on the light" aria-pressed="false"><span class="se-cord"></span><span class="se-knob"></span><span class="se-pull-caption">PULL TO LIGHT</span></button>
+        </div>
+        <div class="se-side">
+          <div class="se-wait">A little light goes a long way.</div>
+          <div class="se-card" inert aria-hidden="true">
+            <div class="se-card-top"><span class="se-sigil" aria-hidden="true">S</span><span>SORA STUDIO</span><span class="se-preview">WORKSPACE</span></div>
+            <h1>Welcome back.<br><em>The light is on for you.</em></h1>
+            <p>Follow the light to your SORA workspace.</p>
+            <button type="button" class="se-enter">Enter workspace <span aria-hidden="true"><svg class="diagonal-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19L19 5M8 5h11v11"/></svg></span></button>
+            <small>Owner access</small>
+          </div>
+        </div>
+      </div>
+      <footer class="se-footer"><span>STUDIO SORA</span><span>DESIGN PREVIEW / 01</span></footer>`;
+    document.body.prepend(room);
+    const pull = room.querySelector('.se-pull'), card = room.querySelector('.se-card'), enter = room.querySelector('.se-enter');
+    let startY = null, pointer = null, dragged = false, blockClick = false;
+    const setLight = lit => {
+      room.classList.toggle('se-lit', lit);
+      pull.setAttribute('aria-pressed', String(lit));
+      pull.setAttribute('aria-label', lit ? 'Pull the lamp cord to turn off the light' : 'Pull the lamp cord to turn on the light');
+      room.querySelector('.se-pull-caption').textContent = lit ? 'PULL TO DIM' : 'PULL TO LIGHT';
+      card.inert = !lit;
+      card.setAttribute('aria-hidden', String(!lit));
+    };
+    const toggle = () => setLight(!room.classList.contains('se-lit'));
+    pull.addEventListener('pointerdown', e => {
+      if (e.button !== 0 || pointer !== null) return;
+      pointer = e.pointerId; startY = e.clientY; dragged = false;
+      try { pull.setPointerCapture(pointer); } catch {}
+    });
+    pull.addEventListener('pointermove', e => {
+      if (e.pointerId !== pointer || startY === null) return;
+      const delta = Math.max(0, e.clientY - startY);
+      pull.style.setProperty('--se-pull', Math.min(delta, 62) + 'px');
+      dragged ||= delta >= 26;
+    });
+    function stop(e) {
+      if (e.pointerId !== pointer) return;
+      if (e.type === 'pointerup' && (dragged || e.clientY - startY >= 26)) {
+        toggle(); blockClick = true;
+        setTimeout(() => { blockClick = false; }, 400);
+      }
+      pointer = null; startY = null; dragged = false;
+      pull.style.setProperty('--se-pull', '0px');
+    }
+    pull.addEventListener('pointerup', stop);
+    pull.addEventListener('pointercancel', stop);
+    pull.addEventListener('lostpointercapture', stop);
+    pull.addEventListener('click', () => { if (!blockClick) toggle(); blockClick = false; });
+    enter.addEventListener('click', async () => {
+      if (typeof window.showSoraPassword !== 'function') return;
+      room.hidden = true; document.body.classList.remove('se-login-mode');
+      try {
+        await api('auth/session');
+        window.enterSora();
+        return;
+      } catch(error) {
+        if(!(error instanceof ApiError && error.status===401))window.soraNotify(describe(error));
+      }
+      window.showSoraPassword(() => {
+        room.hidden = false; document.body.classList.add('se-login-mode');
+        enter.focus({preventScroll:true});
+      });
+    });
+    window.showSoraLogin = (focus = true) => {
+      window.lockSora?.();
+      room.hidden = false;
+      document.body.classList.add('se-login-mode');
+      setLight(false);
+      if (focus) pull.focus({preventScroll:true});
+    };
+    window.showSoraLogin(false);
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready, {once:true});
+  else ready();
+})();
+
+
+
+(() => {
+  const dashboard=document.getElementById('v-dashboard');
+  const trigger=document.getElementById('orb-trigger');
+  const reduce=matchMedia('(prefers-reduced-motion: reduce)');
+  const flight=document.createElement('div');
+  flight.className='orb-flight';
+  flight.hidden=true;
+  flight.setAttribute('aria-hidden','true');
+  flight.innerHTML='<div class="orb sora-mascot"><span class="orb-core"></span><i></i><b></b></div>';
+  const mascot=flight.firstElementChild;
+  document.body.appendChild(flight);
+  let motion, entrance, first=true, frame=0;
+
+  function gaze(orb,x,y){
+    orb.style.setProperty('--gaze-x',x+'px');
+    orb.style.setProperty('--gaze-y',y+'px');
+  }
+  function clearFlight(){
+    clearTimeout(entrance);
+    motion?.cancel();
+    motion=null;
+    flight.hidden=true;
+    trigger.classList.remove('orb-in-transit');
+  }
+  function ready(){
+    return !dashboard.hidden && !document.hidden &&
+      !document.body.classList.contains('sora-locked') && !reduce.matches;
+  }
+  function fly(){
+    if(!ready() || motion || trigger.matches(':focus') || trigger.getAttribute('aria-expanded')==='true')return;
+    const anchor=trigger.parentElement.getBoundingClientRect();
+    const size=trigger.offsetWidth;
+    const x=anchor.left+anchor.width/2-size/2;
+    const y=anchor.top+anchor.height/2-size/2;
+    if(y<0 || y+size>innerHeight)return;
+    const width=innerWidth, height=innerHeight;
+    const pose=(left,top,scale,angle=0)=>`translate3d(${left}px,${top}px,0) rotate(${angle}deg) scale(${scale})`;
+    const route=first?[
+      {transform:pose(width+size,-size,.58,16),opacity:0,offset:0},
+      {transform:pose(width*.72-size/2,height*.23,.86,8),opacity:1,offset:.28},
+      {transform:pose(width*.52-size/2,height*.42-size/2,1.13,-6),offset:.59},
+      {transform:pose(x-12,y-18,.99,-4),offset:.86},
+      {transform:pose(x,y,1),offset:1}
+    ]:[
+      {transform:pose(x-72,y+38,.77,-13),opacity:0,offset:0},
+      {transform:pose(x-30,y-17,1.01,-5),opacity:1,offset:.56},
+      {transform:pose(x,y,1),offset:1}
+    ];
+    mascot.style.setProperty('--orb-size',size+'px');
+    gaze(mascot,first?-3:3,1);
+    trigger.classList.add('orb-in-transit');
+    flight.hidden=false;
+    motion=flight.animate(route,{duration:first?1850:740,easing:'cubic-bezier(.34,.12,.25,1)',fill:'both'});
+    first=false;
+    motion.onfinish=()=>{
+      clearFlight();
+      trigger.animate([{scale:.97},{scale:1.035,offset:.46},{scale:1}],{duration:260,easing:'ease-out'});
+    };
+  }
+  function onViewChange(){
+    clearFlight();
+    if(ready())entrance=setTimeout(fly,first?480:160);
+  }
+  new MutationObserver(onViewChange).observe(dashboard,{attributes:true,attributeFilter:['hidden']});
+  new MutationObserver(onViewChange).observe(document.body,{attributes:true,attributeFilter:['class']});
+  addEventListener('resize',clearFlight);
+  dashboard.addEventListener('scroll',clearFlight,{passive:true});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)clearFlight();});
+  reduce.addEventListener('change',()=>{clearFlight();gaze(trigger,0,0);});
+  trigger.addEventListener('focus',clearFlight);
+  addEventListener('pointermove',event=>{
+    if(event.pointerType==='touch' || !ready() || motion || frame)return;
+    const {clientX,clientY}=event;
+    frame=requestAnimationFrame(()=>{
+      frame=0;
+      if(!ready() || motion)return;
+      const rect=trigger.getBoundingClientRect();
+      const dx=clientX-rect.left-rect.width/2;
+      const dy=clientY-rect.top-rect.height/2;
+      const distance=Math.max(155,Math.hypot(dx,dy));
+      gaze(trigger,dx/distance*5,dy/distance*4);
+    });
+  },{passive:true});
+  document.documentElement.addEventListener('pointerleave',()=>gaze(trigger,0,0));
+  trigger.addEventListener('click',()=>{
+    clearFlight();
+    if(!reduce.matches)trigger.animate(
+      [{translate:'0 0'},{translate:'0 -8px',offset:.38},{translate:'0 0'}],
+      {duration:410,easing:'cubic-bezier(.22,.75,.28,1)'}
+    );
+  });
+})();
+
+type Project = {id:string,kind:'pentest'|'bug_bounty',name:string};
+type RecordEntry = {id:string,seq:number,kind:string,parent:string|null,created:string,data:Record<string,unknown>};
+type AuditEntry = Omit<RecordEntry,'data'>;
+type Field = {name:string,label:string,type?:'textarea'|'select'|'checkbox'|'file'|'search'|'suggest',options?:[string,string][],max?:number,required?:boolean};
+
+function makeForm(title:string, fields:Field[], label:string, complete:(data:FormData,form:HTMLFormElement)=>Promise<void>) {
+  const form = node('form','','card');
+  form.append(node('h3',title));
+  for (const field of fields) {
+    const wrapper = node('label',field.label,'field');
+    let control:HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement;
+    if (field.type === 'select') {
+      control = node('select');
+      control.append(...(field.options ?? []).map(([value,text])=>new Option(text,value)));
+      if (!control.options.length) control.append(new Option('No records available',''));
+    } else if (field.type === 'textarea') {
+      control = node('textarea');
+      control.rows = 3;
+      control.maxLength = field.max ?? 8000;
+    } else {
+      control = node('input');
+      control.type = field.type === 'suggest' ? 'text' : field.type ?? 'text';
+      if (field.type === 'suggest') {
+        const suggestions = node('datalist');
+        suggestions.id = 'options-'+requestId();
+        suggestions.append(...(field.options ?? []).map(([value,label])=>{
+          const option = new Option();
+          option.value = value;
+          option.label = label;
+          return option;
+        }));
+        control.setAttribute('list',suggestions.id);
+        control.value = field.options?.[0]?.[0] ?? '';
+        control.maxLength = 36;
+        wrapper.append(suggestions);
+      }
+      if (field.type === 'file') control.accept = '.txt,.md,.json,.html,.htm,.docx,.pdf';
+      if (!field.type || field.type === 'search') control.maxLength = field.max ?? 200;
+    }
+    control.name = field.name;
+    control.required = field.required ?? true;
+    wrapper.append(control);
+    form.append(wrapper);
+  }
+  const submit = node('button',label,'btn');
+  const status = node('p','','empty');
+  status.setAttribute('role','status');
+  form.append(submit,status);
+  form.onsubmit = async event=>{
+    event.preventDefault();
+    if (submit.disabled) return;
+    submit.disabled = true;
+    status.textContent = 'Working…';
+    try {
+      await complete(new FormData(form),form);
+      status.textContent = 'Done.';
+    } catch(error) {
+      status.textContent = describe(error);
+    } finally {
+      submit.disabled = false;
+    }
+  };
+  return form;
 }
-void launch();
+
+const field = (name:string,label:string,max=200):Field=>({name,label,max});
+const long = (name:string,label:string,max=8000):Field=>({name,label,type:'textarea',max});
+const selection = (name:string,label:string,options:[string,string][]):Field=>({name,label,type:'select',options});
+const check = (name:string,label:string,required=false):Field=>({name,label,type:'checkbox',required});
+
+function card(title:string, text?:string) {
+  const item = node('article','','card');
+  item.append(node('h3',title));
+  if (text) item.append(node('p',text,'record-content'));
+  return item;
+}
+
+let projects:Project[] = [];
+let projectsOffset = 0;
+let moreProjects = false;
+let selectedProject = '';
+let workspaceVersion = 0;
+let analysisVersion = 0;
+let projectsVersion = 0;
+const kinds:[string,string][] = [['pentest','Penetration Testing'],['bug_bounty','Bug Bounty']];
+const projectPath = (project:string)=>'workspaces/'+project;
+const projectLabel = (project:Project)=>kinds.find(([id])=>id===project.kind)![1]+' · '+project.name;
+
+async function fetchProjects(reset=true) {
+  const version = ++projectsVersion;
+  const offset = reset ? 0 : projectsOffset;
+  const page:Project[] = await api('workspaces?offset='+offset);
+  if (version !== projectsVersion) return;
+  projects = reset ? page : [...projects,...page.filter(row=>!projects.some(project=>project.id===row.id))];
+  projectsOffset = offset + page.length;
+  moreProjects = page.length === 50;
+  if (!projects.some(project=>project.id===selectedProject)) selectedProject = projects[0]?.id ?? '';
+}
+
+async function loadProjects(view:string) {
+  try {
+    if (projects.length === 0) await fetchProjects();
+    if ($('sora-app').dataset.screen !== view) return;
+    if (view === 'findings') renderFindingPicker();
+    else renderWorkspaces();
+  } catch(error) {
+    notice(describe(error));
+  }
+}
+
+function projectChoices(select:HTMLSelectElement) {
+  select.replaceChildren(...projects.map(project=>new Option(projectLabel(project),project.id)));
+  if (!projects.length) select.append(new Option('No workspaces available',''));
+  select.value = selectedProject;
+}
+
+function chooseProject(id:string) {
+  if (selectedProject === id) return;
+  selectedProject = id;
+  ++workspaceVersion;
+  ++analysisVersion;
+  $('aBody').replaceChildren(node('p','Select a finding in this workspace.','empty'));
+}
+
+async function addProjectPage(view:string) {
+  try {
+    await fetchProjects(false);
+    if ($('sora-app').dataset.screen !== view) return;
+    if (view === 'findings') renderFindingPicker();
+    else renderWorkspaces();
+  } catch(error) {
+    notice(describe(error));
+  }
+}
+
+function renderWorkspaces() {
+  const host = $('workspace-body');
+  const picker = node('label','Workspace','field');
+  const select = node('select');
+  projectChoices(select);
+  picker.append(select);
+  select.onchange = ()=>{
+    chooseProject(select.value);
+    void workspaceDetails();
+  };
+  const create = makeForm('Create workspace',[selection('kind','Workspace type',kinds),field('name','Name')],'Create workspace',async data=>{
+    const project:Project = await api('workspaces',Object.fromEntries(data));
+    chooseProject(project.id);
+    await fetchProjects();
+    if (!$('v-manual').hidden) renderWorkspaces();
+  });
+  const details = node('section');
+  details.id = 'workspace-details';
+  host.replaceChildren(picker,create,details);
+  if (moreProjects) picker.append(button('More workspaces',()=>void addProjectPage('manual'),'btn ghost'));
+  void workspaceDetails();
+}
+
+function showPages<T extends {seq:number}>(host:HTMLElement, route:string, draw:(row:T)=>HTMLElement|null, empty:string) {
+  const load = async (after:number)=>{
+    host.querySelector('.page-more')?.remove();
+    try {
+      const records:T[] = await api(route+'?after='+after);
+      if (!host.isConnected) return;
+      if (!after) host.replaceChildren();
+      for (const item of records) {
+        const rendered = draw(item);
+        if (rendered) host.append(rendered);
+      }
+      if (!host.childElementCount && records.length < 50) host.append(node('p',empty,'empty'));
+      if (records.length === 50) {
+        host.append(button('Load more',()=>void load(records.at(-1)!.seq),'btn ghost page-more'));
+      }
+    } catch(error) {
+      if (host.isConnected) {
+        host.append(node('p',describe(error),'empty'),button('Retry',()=>void load(after),'btn ghost page-more'));
+      }
+    }
+  };
+  void load(0);
+}
+
+function recordCard(record:RecordEntry) {
+  const title = record.data.title ?? record.data.name ?? record.data.host ?? record.kind;
+  const element = card(String(title));
+  for (const [key,value] of Object.entries(record.data)) {
+    if (['title','name','host'].includes(key)) continue;
+    element.append(node('p',key.replaceAll('_',' ')+': '+String(value),'record-content'));
+  }
+  element.append(node('small',record.created+' · '+record.id,'empty'));
+  return element;
+}
+
+async function workspaceDetails() {
+  const target = $('workspace-details');
+  if (!target) return;
+  const project = selectedProject;
+  const version = ++workspaceVersion;
+  if (!project) {
+    target.replaceChildren(node('p','Create a workspace to register targets and manage records.','empty'));
+    return;
+  }
+  target.replaceChildren(node('p','Loading workspace…','empty'));
+  const path = projectPath(project);
+  const mutate = (kind:string, fields:Field[], label:string, normalize=(d:FormData):object=>Object.fromEntries(d))=>
+    makeForm(label,fields,label,async data=>{
+      await api(path+'/'+kind,normalize(data));
+      if (version === workspaceVersion) {
+        notice(label+' saved.');
+        await workspaceDetails();
+      }
+    });
+
+  try {
+    const targets:RecordEntry[] = await api(path+'/target');
+    if (version !== workspaceVersion || !target.isConnected) return;
+    const t:Field = {name:'target',label:'Registered target ID',type:'suggest',
+      options:targets.map(record=>[record.id,String(record.data.host)])};
+    const operations:[string,string][] = [['assessment_plan','Assessment planning'],['evidence_review','Evidence review']];
+    const result = node('div');
+    const scope = makeForm('Check scope',[t,selection('operation','Operation',operations)],'Check scope',async data=>{
+      const outcome = await api(path+'/scope',Object.fromEntries(data));
+      result.replaceChildren(card(outcome.allowed ? 'Within recorded scope' : 'Scope denied',
+        describe(new Error(outcome.reason))+(outcome.authorization?' · Authorization '+outcome.authorization:'')));
+    });
+    const context = node('div');
+    const resolveContext = makeForm('Resolve project context',[
+      field('query','Query',1000),check('include_shared_knowledge','Include shared Knowledge Base excerpts')
+    ],'Resolve context',async data=>{
+      const records = await api(path+'/context/resolve',{
+        query:data.get('query'),include_shared_knowledge:data.has('include_shared_knowledge')
+      });
+      context.replaceChildren(
+        ...records.notes.map(recordCard),
+        ...records.memory.map(row=>card(row.topic,row.content)),
+        ...records.knowledge.map(row=>card(row.citation+' · '+row.name,row.body))
+      );
+      if (!context.childElementCount) context.append(node('p','No matching context.','empty'));
+    });
+    target.replaceChildren(
+      mutate('target',[field('host','Exact DNS name or IP address',253)],'Register target'),
+      mutate('context',[long('text','Project note')],'Save project note'),
+      resolveContext,context,
+      mutate('authorization',[t,long('written_permission','Written permission'),long('rules_of_engagement','Rules of Engagement'),
+        field('expires','Expires in UTC (YYYY-MM-DDTHH:MM:SSZ)',20),
+        check('assessment_plan','Allow assessment planning'),check('evidence_review','Allow evidence review'),
+        check('approve','I confirm the written authorization and Rules of Engagement',true)
+      ],'Record authorization',data=>({
+        target:data.get('target'),written_permission:data.get('written_permission'),
+        rules_of_engagement:data.get('rules_of_engagement'),expires:data.get('expires'),
+        operations:operations.map(([id])=>id).filter(id=>data.has(id)),approve:data.has('approve')
+      })),
+      mutate('revocation',[t,long('reason','Revocation reason',1000)],'Revoke authorization'),
+      scope,result,
+      mutate('plan',[t,field('title','Title'),long('notes','Assessment plan')],'Save assessment plan'),
+      mutate('finding',[t,field('title','Title'),long('description','Description')],'Record finding'),
+      button('Open project findings',()=>window.soraShow('findings'),'btn ghost')
+    );
+    const browse = node('section');
+    const kind = node('select');
+    kind.setAttribute('aria-label','Workspace record type');
+    for (const [value,label] of [['history','Audit history'],['target','Registered targets'],['authorization','Written authorizations'],
+      ['revocation','Revocations'],['plan','Assessment plans'],['context','Project notes']]) kind.append(new Option(label,value));
+    const records = node('div');
+    function browseRecords() {
+      const page = node('div');
+      records.replaceChildren(page);
+      if (kind.value === 'history') showPages<AuditEntry>(page,path+'/history',row=>{
+        const item = card(row.kind,row.created+' · '+row.id);
+        item.append(button('View record',async ()=>{
+          try {
+            const record = await api(path+'/records/'+row.id);
+            if (item.isConnected) item.replaceWith(recordCard(record));
+          } catch(error) {
+            notice(describe(error));
+          }
+        },'btn ghost'));
+        return item;
+      },'No workspace activity yet.');
+      else showPages<RecordEntry>(page,path+'/'+kind.value,recordCard,'No records of this type.');
+    }
+    kind.onchange = browseRecords;
+    browse.append(node('h3','Workspace records'),kind,records);
+    target.append(browse);
+    browseRecords();
+  } catch(error) {
+    if (version === workspaceVersion) target.replaceChildren(node('p',describe(error),'empty'));
+  }
+}
+
+function renderFindingPicker() {
+  const select = $<HTMLSelectElement>('finding-project');
+  projectChoices(select);
+  select.onchange = ()=>{
+    chooseProject(select.value);
+    renderFindingPicker();
+  };
+  const project = selectedProject;
+  const page = node('div');
+  $('fList').replaceChildren(page);
+  if (moreProjects) $('fList').append(button('More workspaces',()=>void addProjectPage('findings'),'btn ghost'));
+  if (!project) {
+    page.append(node('p','Create a Penetration Testing or Bug Bounty workspace to record findings.','empty'),
+      button('Open workspaces',()=>window.soraShow('manual'),'btn ghost'));
+    return;
+  }
+  showPages<RecordEntry>(page,projectPath(project)+'/finding',finding=>{
+    const row = node('article','','row');
+    const text = node('div','','t');
+    text.append(node('b',String(finding.data.title)),node('span',finding.created));
+    row.append(text,button('Analyze',()=>void showFinding(project,finding.id),'btn ghost'));
+    return row;
+  },'No findings recorded in this workspace.');
+}
+
+async function showFinding(project:string,id:string) {
+  if (project !== selectedProject) return;
+  const version = ++analysisVersion;
+  const path = projectPath(project);
+  const host = $('aBody');
+  host.replaceChildren(node('p','Loading finding…','empty'));
+  window.soraShow('analysis');
+  try {
+    const finding:RecordEntry = await api(path+'/records/'+id);
+    const target:RecordEntry = await api(path+'/records/'+finding.parent);
+    if (version !== analysisVersion || project !== selectedProject) return;
+    const summary = recordCard(finding);
+    summary.append(node('p','Registered target: '+String(target.data.host)));
+    const evidence = node('div');
+    const loadEvidence = ()=>{
+      const page = node('div');
+      evidence.replaceChildren(page);
+      showPages<RecordEntry>(page,path+'/evidence',record=>
+        record.parent === id ? recordCard(record) : null,'No evidence attached.');
+    };
+    const form = makeForm('Add text evidence',[field('name','Name'),long('text','Redacted evidence')],'Add evidence',async (data,form)=>{
+      await api(path+'/evidence',{...Object.fromEntries(data),finding:id});
+      form.reset();
+      if (version === analysisVersion) loadEvidence();
+    });
+    host.replaceChildren(summary,node('p','Review recorded findings and evidence. Automated finding analysis and target testing are unavailable.','empty'),
+      form,node('h3','Evidence'),evidence);
+    loadEvidence();
+  } catch(error) {
+    if (version === analysisVersion) host.replaceChildren(node('p',describe(error),'empty'));
+  }
+}
+
+type KnowledgeDocument = {id:string,name:string,share:number};
+type KnowledgeExcerpt = {citation:string,name:string,heading?:string,version?:string,chunk_id:number,body:string};
+let knowledgeVersion = 0;
+
+function encodeFile(file:File):Promise<string> {
+  return new Promise((resolve,reject)=>{
+    const reader = new FileReader();
+    reader.onerror = ()=>reject(reader.error);
+    reader.onload = ()=>resolve(String(reader.result).split(',')[1]);
+    reader.readAsDataURL(file);
+  });
+}
+
+async function refreshKnowledge() {
+  const host = $('knowledge-body');
+  const version = ++knowledgeVersion;
+  host.replaceChildren(node('p','Loading approved documents…','empty'));
+  try {
+    const docs:KnowledgeDocument[] = await api('kb');
+    if (version !== knowledgeVersion) return;
+    const matches = node('div');
+    const search = makeForm('Search documents',[{name:'query',label:'Search query',type:'search',max:4000}],'Search',async data=>{
+      const rows:KnowledgeExcerpt[] = await api('kb/search',{query:data.get('query')});
+      matches.replaceChildren(...rows.map(row=>card([
+        row.citation,row.name,row.heading,row.version,'chunk '+row.chunk_id
+      ].filter(Boolean).join(' · '),row.body)));
+      if (!rows.length) matches.append(node('p','No matching excerpts.','empty'));
+    });
+    const upload = makeForm('Upload document',[
+      {name:'file',label:'Text, Markdown, JSON, HTML, DOCX or PDF',type:'file'},
+      check('approve','Approve indexing on this device',true),
+      check('share','Allow quoted excerpts in model context')
+    ],'Upload',async data=>{
+      const file = data.get('file');
+      if (!(file instanceof File) || !file.size || file.size > 512000) throw new Error('Choose a file up to 512 KB.');
+      await api('kb/upload',{name:file.name,content:await encodeFile(file),approve:true,share:data.has('share')});
+      notice('Document uploaded.');
+      await refreshKnowledge();
+    });
+    const list = node('section');
+    list.append(node('h3','Approved documents'));
+    for (const doc of docs) {
+      const row = card(doc.name,doc.share?'Shared with SORA':'Local search only');
+      row.append(button('Delete',async ()=>{
+        if (!confirm('Delete '+doc.name+' from the Knowledge Base?')) return;
+        try {
+          await api('kb/'+doc.id+'/delete',{approve:true});
+          await refreshKnowledge();
+        } catch(error) {
+          notice(describe(error));
+        }
+      },'btn ghost'));
+      list.append(row);
+    }
+    if (!docs.length) list.append(node('p','No approved documents yet.','empty'));
+    host.replaceChildren(search,matches,upload,list);
+  } catch(error) {
+    if (version === knowledgeVersion) host.replaceChildren(node('p',describe(error),'empty'));
+  }
+}
