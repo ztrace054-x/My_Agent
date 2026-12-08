@@ -18,10 +18,16 @@ Append one entry per merged PR; newest last. Status lives here and in [HANDOFF.m
 14. 2026-12-03 · [PR #28](https://github.com/ztrace054-x/My_Agent/pull/28) · Refresh the SORA handoff after Phase 21 — Updated the handoff with merged features, remaining work, English as the default reply language, and the private owner-run Gemini check. · `docs/HANDOFF.md` · review **After Phase 21** and **Pending** · merged to `main`.
 15. 2026-12-03 · [PR #29](https://github.com/ztrace054-x/My_Agent/pull/29) · Document SORA’s authorized bug bounty workflow — Added an advisory bug bounty workflow and a fill-in written scope record; no automated testing or target access. · `docs/BUG_BOUNTY_WORKFLOW.md`, `docs/templates/program-scope-record.md`, `docs/HANDOFF.md` · open the workflow and review its scope and redaction checklist · merged to `main`.
 
+16. 2026-12-03 · [PR #18](https://github.com/ztrace054-x/My_Agent/pull/18) · Add provider and model switching to the chat header · The owner can select a configured provider and model during a session. The selection resets on server restart. · merged to `main`.
+
+## CI updates
+
+- The existing regression workflow runs on pushes to `main` and includes a frontend job that rebuilds `web/dist/`, checks the committed assets, and tests the rebuilt bundle.
+
 ## Known limits
 
 - [Deep research](SORA_DEEP_RESEARCH.md) uses shared Knowledge Base excerpts only, with no web search tool. Defaults: 3 retrieval steps, at most 2 model calls, 1,536 requested output tokens, 24,000 prompt bytes, and a 45-second cap or the shorter provider timeout. Quota stops the run; there are no automatic retries.
-- Chat provider/model switching is not on `main`: [PR #18](https://github.com/ztrace054-x/My_Agent/pull/18) is open. The proposed selection is in memory and resets on restart; until it merges, use server configuration. Live Gemini quality, latency, and quota checks remain pending.
+- Live Gemini quality, latency, and quota checks remain pending.
 
 ## Not built yet
 
