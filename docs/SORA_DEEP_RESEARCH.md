@@ -4,6 +4,8 @@ Start a normal authenticated SORA chat turn with `/research <question>`. For
 example: `/research How do the approved calibration and maintenance procedures differ?`
 Nothing changes for ordinary questions or `/kb`.
 
+The reviewed Deep Research prompt profile guides both stages. Its synthetic examples illustrate uncertainty and conflicting evidence. The existing JSON contracts and budgets still apply.
+
 SORA plans distinct search queries, retrieves and deduplicates excerpts, then
 assembles findings by subquestion. Like `/kb`, the answer is extractive: it uses
 source quotes SORA can check verbatim and shows the corresponding Knowledge

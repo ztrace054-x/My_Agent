@@ -111,7 +111,9 @@ class Registry:
         return content.decode("utf-8")
 
     def references(self, query):
-        selected = self.select(query)
+        return self.references_for(self.select(query))
+
+    def references_for(self, selected):
         if selected is None:
             return []
         references = []

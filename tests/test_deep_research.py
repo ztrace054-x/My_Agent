@@ -129,6 +129,10 @@ class DeepResearch(TestCase):
         self.assertIn("[K1] calibration.txt", row["text"])
         self.assertIn(INSUFFICIENT, row["text"])
         prompts, caps = zip(*self.provider.calls)
+        self.assertEqual(len(prompts), 2)
+        for prompt in prompts:
+            self.assertEqual(prompt.plan.domain, "deep-research")
+            self.assertIn("Follow the current planning or synthesis JSON contract.", prompt.messages[0]["content"])
         self.assertEqual(sum(caps), 1536)
         self.assertLessEqual(sum(1 + sum(map(message_bytes, p.messages)) for p in prompts), 24000)
         self.assertNotIn("private placeholder", str(prompts))

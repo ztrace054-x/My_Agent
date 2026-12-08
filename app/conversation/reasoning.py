@@ -6,7 +6,7 @@ import re
 import sqlite3
 
 from .context import WORKING_ITEMS, WORKING_LIMIT, plan_task, select_history, working_facts
-from .instructions import SKILLS, skill_references, wire_messages
+from .instructions import SKILLS, wire_messages
 from .defensive_intelligence import prompt_inputs
 from .memory import prompt_scope
 from .skill_execution import ExecutionError, execute, operation_id
@@ -31,6 +31,7 @@ class RequestPlan:
     category: str
     steps: tuple[str, ...] = ()
     skill: str | None = None
+    domain: str | None = None
 
 
 def is_skill_request(query):
@@ -46,10 +47,47 @@ def grounded_skill(query):
     return selected if selected and SKILLS.entries[selected].get("grounded") else None
 
 
-def classify(query, has_history=False):
+ENGAGEMENT = (
+    ("bug-bounty", re.compile(r"(?<!\w)bug[ -]bount(?:y|ies)(?!\w)", re.I)),
+    ("penetration-testing", re.compile(r"(?<!\w)(?:pen[ -]?test(?:ing|s)?|penetration tests?|"
+                                       r"penetration testing|rules of engagement|scope review)(?!\w)", re.I)),
+)
+FOLLOW_UP = re.compile(r"\b(?:this|that|same) (?:finding|report|advisory|assessment|engagement|patch|fix|research)\b",
+                       re.I)
+
+
+def engagement_domain(text):
+    return next((name for name, pattern in ENGAGEMENT if pattern.search(text)), None)
+
+
+def recent_engagement(query, prior):
+    if not FOLLOW_UP.search(query):
+        return None
+    scope = prompt_scope(query)
+    if scope is None:
+        return None
+    for row in reversed(prior[-6:]):
+        if row["role"] != "user":
+            continue
+        previous = row["text"]
+        if prompt_scope(previous) != scope or previous.lstrip().startswith("/"):
+            return None
+        return engagement_domain(previous)
+    return None
+
+
+def scoped_reference(domain, text):
+    if domain == "penetration-testing" and re.search(r"\b(?:scope|authorization|rules)\b", text):
+        return "scope-roe"
+    if domain == "bug-bounty" and re.search(r"\b(?:report|triage|finding|submission)\b", text):
+        return "evidence-report"
+    return None
+
+
+def classify(query, has_history=False, *, prior=()):
     text = query.casefold().strip()
     if is_research_request(query):
-        return RequestPlan("deep-research", "deep research")
+        return RequestPlan("deep-research", "deep research", domain="deep-research")
     if query == "/kb" or query.startswith("/kb "):
         return RequestPlan("knowledge", "external research")
     if is_skill_request(query):
@@ -59,14 +97,20 @@ def classify(query, has_history=False):
     ):
         return RequestPlan("clarify", "conversation")
 
-    if skill := grounded_skill(query):
-        return RequestPlan("defensive-advisory", "security analysis", skill=skill)
+    domain = engagement_domain(text) or recent_engagement(query, prior)
+    skill = SKILLS.select(query)
+    if skill and SKILLS.entries[skill].get("grounded"):
+        return RequestPlan("defensive-advisory", "security analysis", skill=skill,
+                           domain=domain or "defensive-security")
+    skill = skill or scoped_reference(domain, text)
 
     hints = bengali_hints(query)
     category = plan_task(query, hints=hints).category
     if "debugging" in hints or re.search(r"\b(debug|traceback|stack trace|why (?:does|is) .{1,80}(?:fail|crash))\b", text):
         kind = "debugging"
-    elif category == "coding" or "coding action" in hints or re.search(r"\b(?:implement|write|refactor) .{0,45}\b(?:function|script|code|test|sql)\b", text):
+    elif (category == "coding" or "coding action" in hints
+          or re.search(r"\b(?:implement|write|refactor) .{0,45}\b(?:function|script|code|test|sql)\b"
+                       r"|\b(?:software engineering|code review|unit tests?|regression tests?)\b", text)):
         kind = "coding"
     elif category == "external research" or "research" in hints or re.search(r"\b(?:research|literature review)\b", text):
         kind = "research"
@@ -74,7 +118,16 @@ def classify(query, has_history=False):
         kind = "multi-step"
     else:
         kind = "direct"
-    return RequestPlan(kind, category, STEPS.get(kind, ()))
+    if domain is None:
+        if kind in {"coding", "debugging"}:
+            domain = "software-engineering"
+        elif category == "security analysis" or skill in {"scope-roe", "evidence-report"}:
+            domain = "defensive-security"
+        elif kind == "research":
+            domain = "deep-research"
+    if domain in {"bug-bounty", "penetration-testing"} and kind == "direct":
+        kind, category = "multi-step", "security analysis"
+    return RequestPlan(kind, category, STEPS.get(kind, ()), skill, domain)
 
 
 def prompt_budget():
@@ -103,8 +156,11 @@ class TurnPrompt:
 def assemble(history, plan, *, memory="", knowledge="", references=(), budget):
     if not history or history[-1]["role"] != "user":
         raise ValueError("invalid current request")
+    if knowledge:
+        memory, references = "", ()
     rows = wire_messages(history, memory, knowledge, references=references,
-                         workflow=(PROMPT_VERSION, plan.steps) if plan.steps else None)
+                         workflow=(PROMPT_VERSION, plan.steps) if plan.steps else None,
+                         domain=plan.domain)
     prefix_size = len(rows) - len(history)
     prefix, prior, current = rows[:prefix_size], rows[prefix_size:-1], rows[-1]
     used = 1 + sum(map(message_bytes, (*prefix, current)))
@@ -180,7 +236,7 @@ def prepare(history, plan, memory, knowledge, *, history_chars, budget, memory_l
             prior.append(row)
     selected = select_history([*prior, history[-1]], history_chars)
     records = memory.context(query, selected, memory_limit, memory_budget) if memory_limit and memory_budget else ""
-    references = tuple(dict.fromkeys(skill_references(selected)))
+    references = tuple(dict.fromkeys(SKILLS.references_for(plan.skill)))
     return assemble(selected, plan, memory=records, references=references, budget=budget)
 
 

@@ -171,7 +171,7 @@ class Engine:
             length=0
             history = self.store.context(cid,request)
             query = history[-1]["text"]
-            plan = classify(query, has_history=len(history) > 1)
+            plan = classify(query, has_history=len(history) > 1, prior=history[:-1])
             control.category = plan.category
             control.check()
             if plan.kind == "clarify":

@@ -32,6 +32,8 @@ Append one entry per merged PR; newest last. Status lives here and in [HANDOFF.m
 
 22. Open for review · Add ephemeral working context, owner-approved feedback, ranked local retrieval, and byte-bounded workspace evidence with provenance. See [Owner memory](PHASE4_MEMORY.md).
 
+23. Open for review · Add bounded domain prompt profiles, scoped follow-up skill selection, and synthetic decision and evidence evaluations. See [SORA backend](SORA_BACKEND.md).
+
 ## CI updates
 
 - The existing regression workflow runs on pushes to `main` and includes a frontend job that rebuilds `web/dist/`, checks the committed assets, and tests the rebuilt bundle.

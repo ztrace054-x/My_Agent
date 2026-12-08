@@ -10,9 +10,41 @@ config/sora-core.md defines SORA's identity, Saad as owner, language matching, e
 
 ## Request orchestration
 
-The conversation engine classifies the current request as direct, research, coding, debugging, multi-step, `/kb`, or `/skill`. It answers a small set of context-free ambiguous requests with a clarification before inference. Complex routes use a bounded task outline with up to three steps and the same single streaming inference call. The outline contains directions for the answer and does not include private reasoning. Classification is local and heuristic, with mark-aware Bengali keywords and the same English routing priority. Research routing does not give the provider web access.
+The conversation engine classifies the current request locally. Explicit
+`/skill`, `/kb`, and `/research` routes take priority. Ordinary conversation
+uses the core prompt. Other turns can add one short, reviewed domain profile
+and a workflow with up to three answer steps. These steps describe decisions
+and verification, with no request for private reasoning. The existing
+mark-aware Bengali classification remains available.
 
-The `sora.turn.v1` prompt puts reviewed core instructions first, followed by scoped memory or evidence, advisory skill references when relevant, selected conversation history, and the latest user request. Auxiliary data stays at user privilege. Memory lookup removes project control tags before matching and filters records already present in the history. `/kb` continues to send only the current question and approved retrieved excerpts, with citations and quotes checked locally before publication. Empty evidence skips inference entirely. Ordinary chat never automatically retrieves knowledge-base documents.
+| Profile | Typical routing and decision |
+| --- | --- |
+| Penetration Testing | Explicit assessment or scope language. Identify the asset, activity, time window, missing authorization, and the written exclusions. |
+| Bug Bounty | Explicit program language or a narrow same-scope follow-up. Separate observed evidence, inferred impact, and submission eligibility. |
+| Defensive Security | Grounded advisory skills and other defensive reviews. Separate published claims, local applicability, and remediation. |
+| Software Engineering | Coding, code review, or debugging. Separate observed failure, proposed cause, bounded change, and focused verification. |
+| Deep Research | Explicit bounded research or ordinary research-oriented advice. Separate independent evidence needs, disagreement, and unsupported details. |
+
+The profiles in `config/prompt_profiles/` are local reviewed files with a
+640-byte cap per profile. Synthetic examples illustrate contrasts such as
+missing versus conflicting evidence. They do not count as sources. Only
+allowlisted profile names can load a system profile. Restart the server
+after editing profiles. A follow-up such as “summarize this finding” can
+reuse the engagement profile from the latest eligible owner turn in the
+same scope. Assistant history, evidence, and memory cannot select a
+profile, confer scope, or authorize a tool. Exact registry matches have
+priority over engagement-based advisory reference selection.
+
+The `sora.turn.v1` prompt puts the core and selected profile in one system
+message. Scoped memory, working excerpts, selected history, advisory
+references, and evidence remain untrusted prompt context. Security profile
+history is passed through the existing credential redactor. Ordinary chat
+does not fetch Knowledge Base evidence automatically. `/kb` and grounded
+defensive skills keep the extractive contract and quote validator. Grounded
+skills can use the optional public vulnerability cache under its existing
+settings. Explicit `/research` retains its separate planner, citation
+checks, input and output budgets, and optional web setting. Profiles add
+no model calls and leave execution policy in the backend.
 
 `SORA_PROMPT_BYTES` caps the compact UTF-8 JSON message array at 65,536 bytes by default, configurable from 32,768 to 131,072. This is a deterministic payload bound, not a provider token count. The current request and required instruction block are preserved. Older turns compete for the remaining budget and duplicate historical pairs are dropped. `SORA_CONTEXT_CHARS` continues to provide the optional earlier history-selection pass.
 
