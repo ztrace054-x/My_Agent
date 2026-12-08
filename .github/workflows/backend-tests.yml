@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main, fix/sora-phase7-report-redaction, security/phase10-single-owner-auth, feat/sora-phase11-backup-restore, feat/sora-phase12-operational-reliability, feat/sora-phase13-security-hardening, feat/sora-phase14-vps-readiness, feat/sora-phase15-24x7-operations, feat/sora-phase16-vps-provisioning, feat/sora-phase17-release-engineering, feat/sora-phase18-rag-intelligence, feat/sora-phase19-skills-execution, feat/sora-phase20-reasoning-engine]
   push:
-    branches: [fix/sora-phase7-report-redaction, security/phase10-single-owner-auth, feat/sora-phase11-backup-restore, feat/sora-phase12-operational-reliability, feat/sora-phase13-security-hardening, feat/sora-phase14-vps-readiness, feat/sora-phase15-24x7-operations, feat/sora-phase16-vps-provisioning, feat/sora-phase17-release-engineering, feat/sora-phase18-rag-intelligence, feat/sora-phase19-skills-execution, feat/sora-phase20-reasoning-engine, feat/sora-phase21-final-qa]
+    branches: [main, fix/sora-phase7-report-redaction, security/phase10-single-owner-auth, feat/sora-phase11-backup-restore, feat/sora-phase12-operational-reliability, feat/sora-phase13-security-hardening, feat/sora-phase14-vps-readiness, feat/sora-phase15-24x7-operations, feat/sora-phase16-vps-provisioning, feat/sora-phase17-release-engineering, feat/sora-phase18-rag-intelligence, feat/sora-phase19-skills-execution, feat/sora-phase20-reasoning-engine, feat/sora-phase21-final-qa]
 
 permissions:
   contents: read
@@ -55,3 +55,32 @@ jobs:
         run: python -m pytest -q -ra tests/test_final_acceptance.py
       - name: Full backend regression
         run: python -m pytest -q -ra tests
+
+  frontend:
+    name: Frontend regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: web/package.json
+      - name: Rebuild frontend from source
+        run: |
+          rm -rf -- dist
+          npm run build
+      - name: Check committed frontend assets
+        run: |
+          git diff --exit-code HEAD -- dist
+          untracked="$(git ls-files --others -- dist)"
+          if [ -n "$untracked" ]; then
+            printf 'Untracked build outputs:\n%s\n' "$untracked"
+            exit 1
+          fi
+      - name: Test frontend
+        run: npm test
