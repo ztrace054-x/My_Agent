@@ -119,9 +119,14 @@ class Control:
         if self.deadline is not None and self.remaining() <= 0:
             raise ProviderFailure("provider_timeout")
 
-    def connect(self, address, timeout, source_address=None):
+    def connect(self, address, timeout, source_address=None, *, address_allowed=None):
         deadline = monotonic() + min(timeout, self.remaining())
         addresses = resolve(*address, self, deadline)
+        # Validate the resolved endpoints before opening any socket. Connect
+        # directly to those endpoints so DNS cannot change between check and use.
+        if address_allowed is not None and (
+                not addresses or any(not address_allowed(row[4]) for row in addresses)):
+            raise OSError("Disallowed network address")
         error = OSError("No provider address")
         for family, kind, protocol, _, endpoint in addresses:
             self.check()

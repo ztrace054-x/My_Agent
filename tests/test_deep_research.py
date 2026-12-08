@@ -77,6 +77,23 @@ class DeepResearch(TestCase):
             approve=True, share=False,
         )
 
+    @patch("app.conversation.deep_research.search")
+    def test_opt_in_web_evidence_is_cited_and_checked(self, search):
+        self.engine.research_limits = Limits(steps=1, web=True)
+        search.return_value = [
+            dict(name="English Wikipedia", heading="", version="", document="42",
+                 chunk_id="lead", body=QUOTE, url="https://en.wikipedia.org/?curid=42", web=True)
+        ]
+        self.provider.responses = [answer(section("W1")), answer(section("W1", "Made up."))]
+        row = self.result(self.submit())
+        self.assertIn(QUOTE, row["text"])
+        self.assertIn("https://en.wikipedia.org/?curid=42", row["text"])
+        self.assertIn("Searching English Wikipedia", row["text"])
+        self.assertEqual(search.call_count, 1)
+        row = self.result(self.submit())
+        self.assertIn("insufficient verified evidence", row["text"])
+        self.assertNotIn("Made up.", row["text"])
+
     def submit(self, text=QUERY):
         return self.engine.submit(self.chat, str(uuid4()), text)
 

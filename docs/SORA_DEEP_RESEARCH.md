@@ -6,15 +6,31 @@ Nothing changes for ordinary questions or `/kb`.
 
 SORA plans distinct search queries, retrieves and deduplicates excerpts, then
 assembles findings by subquestion. Like `/kb`, the answer is extractive: it uses
-source quotes SORA can check verbatim and shows the corresponding document and
-chunk. Unsupported sections are marked as such. SORA verifies excerpt
+source quotes SORA can check verbatim and shows the corresponding Knowledge
+Base document and chunk or the Wikipedia article URL. Unsupported sections are marked as such. SORA verifies excerpt
 provenance, not that a source is correct, current, or sufficient by itself.
 
-Only knowledge-base documents the owner marked as shared are eligible. The
-research model calls do not receive previous chat turns, owner memory, or skill
-references. There is no web-search connector or skill execution in this mode.
-The provider still receives the question and selected excerpts; share only
-documents you are comfortable sending to your configured provider.
+Knowledge Base retrieval uses documents the owner marked as shared. To also
+search the public English Wikipedia corpus, set `SORA_RESEARCH_WEB=1` in the
+server process environment and restart SORA. This enables Wikipedia search for
+both `/research` and the Deep research composer toggle. The free MediaWiki
+Action API supplies plain-text article introductions. Coverage is limited to
+English Wikipedia articles.
+
+When enabled, SORA sends up to 240 characters of each research subquery to
+Wikipedia. Keep sensitive questions in local-only research by leaving this
+setting disabled. SORA excludes chat history, owner memory, skill references,
+and Knowledge Base excerpts from Wikipedia requests. The configured model
+provider receives the question and selected evidence. Both local and web
+excerpts are treated as untrusted text.
+
+Each step makes at most one HTTPS GET to the fixed Wikipedia API endpoint,
+requesting up to two 1,200-character extracts. SORA caps each response at 32 KiB,
+checks all resolved addresses before connecting directly to a validated
+endpoint, validates TLS for the configured hostname, and rejects redirects.
+Search results supply no request destinations. Unavailable web evidence leaves
+the shared Knowledge Base available within the existing turn deadline. Web
+excerpts use the same prompt budget and exact-quote validation as local sources.
 
 The existing chat stream displays progress as short entries in the saved reply.
 The usual Stop action can cancel any phase. The turn journal records phase names;
@@ -24,6 +40,7 @@ cancelled, or quota-limited run does not publish an unverified answer.
 
 | Environment variable | Default | Accepted range |
 | --- | ---: | ---: |
+| `SORA_RESEARCH_WEB` | 0 (disabled) | 0–1 |
 | `SORA_RESEARCH_MAX_STEPS` | 3 retrieval steps | 1–5 |
 | `SORA_RESEARCH_MAX_OUTPUT_TOKENS` | 1536 requested output tokens across model calls | 768–4096 |
 | `SORA_RESEARCH_MAX_INPUT_BYTES` | 24,000 serialized prompt bytes across model calls | 8,192–65,536 |
