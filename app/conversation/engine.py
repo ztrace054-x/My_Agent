@@ -105,18 +105,37 @@ class Engine:
                 item = next(iter(self.pending.items()), None)
             if item is None:
                 return
-            mid, (state, code, correlation, text) = item
+            mid, pending = item
+            state, code, correlation, text = pending
+            outcome = None
             try:
-                if not self.store.finish(mid, state, code, text=text):
-                    row = self.store.message(mid)
-                    if (row["state"], row["error"]) != (state, code):
-                        return
-            except (sqlite3.Error, Problem):
-                return
+                if self.store.finish(mid, state, code, text=text):
+                    outcome = ("terminal_write_recovered", code)
+                else:
+                    try:
+                        current = self.store.message(mid)
+                    except Problem as error:
+                        if (error.status, error.code) == (404, "unknown_message"):
+                            outcome = ("terminal_write_superseded", "message_removed")
+                    else:
+                        current_state = current["state"]
+                        if current_state in {"completed", "failed", "interrupted", "cancelled"}:
+                            # The database owns the terminal outcome; never replace it.
+                            if (current_state, current["error"]) == (state, code):
+                                outcome = ("terminal_write_recovered", code)
+                            else:
+                                outcome = ("terminal_write_superseded", "already_terminal")
+            except sqlite3.Error:
+                pass
             with self.lock:
-                self.pending.pop(mid, None)
-            event("terminal_write_recovered", "storage", turn_id=mid,
-                  request_id=correlation, reason=code)
+                if self.pending.get(mid) is not pending:
+                    return
+                self.pending.pop(mid)
+                if outcome is None:
+                    # One attempt per tick, with no head-of-line blocking.
+                    self.pending[mid] = pending
+                    return
+            event(outcome[0], "storage", turn_id=mid, request_id=correlation, reason=outcome[1])
         finally:
             self.recovery_lock.release()
 
