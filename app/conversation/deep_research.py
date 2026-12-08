@@ -7,9 +7,11 @@ import re
 from .evidence import FORMATTING, INSUFFICIENT, evidence_answer
 from .providers import ProviderFailure
 from .reasoning import assemble, message_bytes
+from .research_web import search
 
 USAGE = "Use /research followed by a question about your approved knowledge base."
 PLAN_TOKENS = 256
+WEB_INSUFFICIENT = "The research sources have insufficient verified evidence to answer this question."
 PLAN = (
     "Break the owner's question into distinct, self-contained knowledge-base search queries. "
     "Return only a JSON array of strings; no answers, URLs, or tool instructions. "
@@ -32,6 +34,7 @@ class Limits:
     output_tokens: int = 1536
     input_bytes: int = 24000
     seconds: int = 45
+    web: bool = False
 
     @classmethod
     def from_env(cls):
@@ -45,7 +48,8 @@ class Limits:
         return cls(setting("MAX_STEPS", 3, 1, 5),
                    setting("MAX_OUTPUT_TOKENS", 1536, 768, 4096),
                    setting("MAX_INPUT_BYTES", 24000, 8192, 65536),
-                   setting("TIMEOUT", 45, 1, 180))
+                   setting("TIMEOUT", 45, 1, 180),
+                   bool(setting("WEB", 0, 0, 1)))
 
 
 def questions_from_plan(raw, question, limit):
@@ -73,19 +77,19 @@ def _heading(text):
     return re.sub(r"([\\`*_{}\[\]<>#|!~])", r"\\\1", text)
 
 
-def render_answer(raw, questions, sources):
+def render_answer(raw, questions, sources, *, insufficient=INSUFFICIENT):
     try:
         data = json.loads(raw)["sections"]
         if not isinstance(data, list) or len(data) > len(questions):
-            return INSUFFICIENT
+            return insufficient
         sections = {}
         for item in data:
             step = item["step"]
             if type(step) is not int or not 1 <= step <= len(questions) or step in sections:
-                return INSUFFICIENT
+                return insufficient
             sections[step] = item
     except (KeyError, TypeError, ValueError, RecursionError):
-        return INSUFFICIENT
+        return insufficient
 
     lines = []
     verified = 0
@@ -98,16 +102,23 @@ def render_answer(raw, questions, sources):
                         and len(p["quote"]) <= 300 for p in passages)):
             result = evidence_answer(json.dumps(item), sources)
         verified += result != INSUFFICIENT
-        lines.extend((f"### {step}. {_heading(question)}", result))
-    return "\n\n".join(["## Research findings", *lines]) if verified else INSUFFICIENT
+        lines.extend((f"### {step}. {_heading(question)}",
+                      insufficient if result == INSUFFICIENT else result))
+    return "\n\n".join(["## Research findings", *lines]) if verified else insufficient
 
 
 def run(provider, control, knowledge, plan, question, limits, *, prompt_budget,
         knowledge_limit, progress):
     question = question.strip()
     if not question:
-        return USAGE
+        return "Use /research followed by a question." if limits.web else USAGE
     remaining = limits.input_bytes
+    insufficient = WEB_INSUFFICIENT if limits.web else INSUFFICIENT
+    synthesis = SYNTHESIZE
+    planning_instruction = PLAN
+    if limits.web:
+        synthesis = synthesis.replace("knowledge-base evidence", "knowledge-base and web evidence")
+        planning_instruction = PLAN.replace("knowledge-base search", "research")
 
     def prompt(instruction, payload):
         # Explicitly exclude history, personal memory, and skill references.
@@ -150,7 +161,7 @@ def run(provider, control, knowledge, plan, question, limits, *, prompt_budget,
     synthesis_tokens = limits.output_tokens
     if limits.steps > 1:
         progress("planning", "Planning subquestions.")
-        planning = prompt(PLAN, {"question": question, "max_subquestions": limits.steps})
+        planning = prompt(planning_instruction, {"question": question, "max_subquestions": limits.steps})
         # Reserve enough capacity to send the question again with excerpts.
         if (1 + sum(map(message_bytes, planning.messages))) * 2 + 2048 <= remaining:
             queries = questions_from_plan(read_model(planning, PLAN_TOKENS), question, limits.steps)
@@ -159,28 +170,38 @@ def run(provider, control, knowledge, plan, question, limits, *, prompt_budget,
     evidence = []
     payload = {"question": question, "subquestions": queries, "evidence": evidence}
     seen = set()
-    for step, query in enumerate(queries, 1):
-        control.check()
-        progress("retrieval", f"Checking the knowledge base ({step}/{len(queries)}).")
-        for row in json.loads(knowledge.context(query, knowledge_limit)):
+
+    def add_rows(rows, prefix):
+        for row in rows:
             control.check()
-            key = (row["document"], row["chunk_id"])
+            key = (prefix, row["document"], row["chunk_id"])
             if key in seen:
                 continue
-            item = dict(row, citation=f"K{len(evidence) + 1}")
+            item = dict(row, citation=f"{prefix}{len(evidence) + 1}")
             evidence.append(item)
             try:
-                fits = 1 + sum(map(message_bytes, prompt(SYNTHESIZE, payload).messages)) <= remaining
+                fits = 1 + sum(map(message_bytes, prompt(synthesis, payload).messages)) <= remaining
             except ValueError:
                 fits = False
             if fits:
                 seen.add(key)
             else:
                 evidence.pop()
+
+    for step, query in enumerate(queries, 1):
+        control.check()
+        progress("retrieval", f"Checking the knowledge base ({step}/{len(queries)}).")
+        add_rows(json.loads(knowledge.context(query, knowledge_limit)), "K")
+    if limits.web:
+        for step, query in enumerate(queries, 1):
+            control.check()
+            progress("retrieval", f"Searching English Wikipedia ({step}/{len(queries)}).")
+            add_rows(search(query, control), "W")
     control.check()
     if not evidence:
-        return INSUFFICIENT
+        return insufficient
     progress("synthesis", "Checking excerpts and building the cited answer.")
-    raw = read_model(prompt(SYNTHESIZE, payload), synthesis_tokens)
+    raw = read_model(prompt(synthesis, payload), synthesis_tokens)
     control.check()
-    return render_answer(raw, queries, json.dumps(evidence, ensure_ascii=False))
+    return render_answer(raw, queries, json.dumps(evidence, ensure_ascii=False),
+                         insufficient=insufficient)

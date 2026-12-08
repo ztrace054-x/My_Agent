@@ -45,26 +45,35 @@ def evidence_answer(raw, knowledge):
         sources = {row["citation"]: row for row in json.loads(knowledge)}
         lines = []
         documents = set()
+        cites_web = False
         numeric = {}
         for item in passages:
             source = sources[item["citation"]]
             quote = item["quote"].strip()
             if not contains_excerpt(source["body"], quote):
                 return INSUFFICIENT
-            documents.add(source["document"])
+            web = source.get("web") is True
+            cites_web |= web
+            document = (web, source["document"])
+            documents.add(document)
             fact = NUMERIC_FACT.fullmatch(quote)
             if fact:
                 subject, value, unit = fact.groups()
                 numeric.setdefault((subject.casefold(), unit.casefold()), []).append(
-                    (source["document"], Decimal(value)))
+                    (document, Decimal(value)))
             name = source["name"]
             section = f" · {source['heading']}" if source["heading"] else ""
             version = f" · {source['version']}" if source["version"] else ""
             provenance = f"{name}{section}{version} · document {source['document']} · chunk {source['chunk_id']}"
+            if web:
+                provenance = name
             if source["url"]:
                 provenance += f" · {source['url']}"
             # Keep model-selected evidence visibly quoted, including embedded line breaks.
             safe_quote = re.sub(r"\s+", " ", quote.translate(FORMATTING))
+            if web:
+                # Keep untrusted extract text inside the quoted block in the chat renderer.
+                safe_quote = safe_quote.replace("`", "`\u200b")
             provenance = re.sub(r"\s+", " ", provenance.translate(FORMATTING))
             line = f"> {safe_quote}\n\n[{item['citation']}] {provenance}"
             if line not in lines:
@@ -76,6 +85,8 @@ def evidence_answer(raw, knowledge):
         header = {"supported": "Relevant excerpts from the approved knowledge base.",
                   "partial": "The sources address part of the question. The remaining details lack verified evidence.",
                   "conflict": "The sources report differing information. Verify which source applies before relying on either. Both excerpts are shown below."}[status]
+        if cites_web and status == "supported":
+            header = "Relevant excerpts from the research sources."
         if numeric_conflict and status != "conflict":
             header += " The sources report differing information for a matching numerical statement. Verify which source applies."
         return "\n\n".join([header, *lines])

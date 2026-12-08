@@ -30,7 +30,8 @@ Append one entry per merged PR; newest last. Status lives here and in [HANDOFF.m
 
 ## Known limits
 
-- [Deep research](SORA_DEEP_RESEARCH.md) uses shared Knowledge Base excerpts only, with no web search tool. Defaults: 3 retrieval steps, at most 2 model calls, 1,536 requested output tokens, 24,000 prompt bytes, and a 45-second cap or the shorter provider timeout. Quota stops the run; there are no automatic retries.
+- [PR #33](https://github.com/ztrace054-x/My_Agent/pull/33) · Search and retrieve bounded article introductions through the free MediaWiki API, with the existing cancellation, prompt budget, and quote checks. See [Deep research](SORA_DEEP_RESEARCH.md).
+- [Deep research](SORA_DEEP_RESEARCH.md) uses shared Knowledge Base excerpts and can optionally search English Wikipedia. Defaults: 3 retrieval steps, at most 2 model calls, 1,536 requested output tokens, 24,000 prompt bytes, and a 45-second cap or the shorter provider timeout. Quota stops the run; there are no automatic retries.
 - Live Gemini quality, latency, and quota checks remain pending.
 
 ## Not built yet

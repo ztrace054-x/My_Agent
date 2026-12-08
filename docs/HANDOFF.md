@@ -86,7 +86,7 @@ These entries use SORA's phase numbering. The root README also records the older
 - A standalone owner-run Gemini smoke check is available (#20).
 - Git ignores local backups and rotated logs (#21).
 - The SQLite data model and session handoff are documented (#22, #23).
-- Deep research runs through `/research` or the composer toggle, with streamed progress and cited excerpts from the approved Knowledge Base (#24, #25).
+- Deep research runs through `/research` or the composer toggle, with streamed progress, cited excerpts from the approved Knowledge Base, and optional English Wikipedia search. See [Deep research](SORA_DEEP_RESEARCH.md).
 - Bengali memory and Knowledge Base searches preserve combining marks; startup reindexes legacy memory terms once (#26).
 - Bengali and mixed-language task requests use the existing classification and workflow routing (#27).
 
