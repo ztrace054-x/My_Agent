@@ -185,4 +185,5 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   [the existing workspace UI](../web/README.md#review-tools-in-workspaces).
   Add separate approvals for PNG transmission and MCP resource actions,
   show private planning and pack lifecycle, and link remediation evidence
-  back to its source finding.
+  back to its source finding. The provider status tests cover the explicit
+  vision flag for unconfigured and vision-enabled selections.

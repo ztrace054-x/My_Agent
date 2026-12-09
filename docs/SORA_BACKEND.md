@@ -199,9 +199,10 @@ resubmit the PNG with a `transmit` object containing all four strings:
 ```
 
 Vision requires the [explicit OpenAI model profile](SORA_PROVIDER_ROUTING.md#optional-image-review).
-The authenticated provider status includes `vision_available` for the active
-selection. The server rechecks the exact selection, availability and approval
-on each transmission.
+The authenticated provider status always includes the boolean
+`vision_available` for the active selection. An unconfigured provider or a
+selection without an eligible vision profile reports `false`. The server
+rechecks the exact selection, availability and approval on each transmission.
 Only the sanitized PNG and fixed defensive prompt go to the provider; no
 workspace identifiers, filename, chat history, private Memory, KB, tools, or
 other evidence are attached. The API labels visual observations and model
