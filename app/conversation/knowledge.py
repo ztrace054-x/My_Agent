@@ -85,10 +85,9 @@ class Knowledge:
         if type(share) is not bool or type(replace) is not bool:
             raise ValueError("Sharing and replacement require explicit boolean settings")
         entry, raw = knowledge_packs.load(ident)
-        version = (f"{entry['publisher']} {entry['source_version']}; notes {entry['revision']}; "
-                   f"reviewed {entry['reviewed_on']}; review by {entry['review_by']}")
         return self._index(f"SORA-reference-{ident}.md", f"sora-pack:{ident}", raw,
-                           share=share, replace=replace, version=version, url=entry["url"])
+                           share=share, replace=replace, version=knowledge_packs.indexed_version(entry),
+                           url=entry["url"])
 
     def ingest_upload(self, name, raw, *, approve=False, share=False):
         if approve is not True:
@@ -142,7 +141,7 @@ class Knowledge:
             db.execute("PRAGMA secure_delete=ON")
             return db.execute("DELETE FROM knowledge_documents WHERE id=?", (ident,)).rowcount
 
-    def search(self, query, limit=4, *, shared=False, document=None):
+    def search(self, query, limit=4, *, shared=False, document=None, bundled_only=False):
         if not 1 <= limit <= 20:
             raise ValueError("Limit must be between 1 and 20")
         terms = sorted(words(query) - QUERY_FILLER)[:16]
@@ -154,6 +153,8 @@ class Knowledge:
         expression = " OR ".join(f'"{term}"' for term in expanded)
         projection = """SELECT d.id AS document,d.name,d.url,d.version,d.updated,c.id,c.ordinal,c.heading,c.body"""
         scope = " AND (?=0 OR d.share=1) AND (? IS NULL OR d.id=?)"
+        if bundled_only:
+            scope += " AND d.source GLOB 'sora-pack:*'"
         args = (int(shared), document, document)
         with self.tx(False) as db:
             lexical = list(db.execute(projection + """
@@ -219,11 +220,12 @@ class Knowledge:
                 break
         return output
 
-    def context(self, query, limit=4, budget=3200, *, compact=False):
+    def context(self, query, limit=4, budget=3200, *, compact=False, bundled_only=False):
         started = time.monotonic()
         terms = words(query) - QUERY_FILLER
         candidates = []
-        for row in self.search(query, limit, shared=True):
+        filters = {"bundled_only": True} if bundled_only else {}
+        for row in self.search(query, limit, shared=True, **filters):
             body, start, end = excerpt(row["body"], terms, 720)
             if not body:
                 continue

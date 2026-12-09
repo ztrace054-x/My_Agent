@@ -68,3 +68,8 @@ def load(ident, *, root=ROOT, today=None):
     if len(raw) > MAX_PACK_BYTES or sha256(raw).hexdigest() != entry["sha256"]:
         raise ValueError("Knowledge pack does not match its reviewed checksum")
     return entry, raw
+
+
+def indexed_version(entry):
+    return (f"{entry['publisher']} {entry['source_version']}; notes {entry['revision']}; "
+            f"reviewed {entry['reviewed_on']}; review by {entry['review_by']}")

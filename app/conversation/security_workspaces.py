@@ -10,6 +10,7 @@ import json
 import os
 import re
 
+from . import assessment_reporting
 from .artifact_adapters import MAX_ARTIFACT_BODY
 from .artifact_imports import attach, request_data, valid_evidence
 from .assessment_guidance import FINDING_LIMIT, finding_progress, methodology, summarize
@@ -305,6 +306,13 @@ class Workspaces:
                 raise Problem(403, scope["reason"])
         return scope["authorization"]
 
+    def _assessment_records(self, db, project, target, authorization):
+        kind = self._project(db, project)["kind"]
+        plans = self._attached(db, project, target, "plan", 1)
+        plan = {"id": plans[0]["id"] if plans else None,
+                "current": bool(plans and plans[0]["data"]["authorization"] == authorization)}
+        return kind, plan, self._attached(db, project, target, "finding", FINDING_LIMIT + 1)
+
     def assessment_guidance(self, project, target, obj, memory, knowledge):
         keys = obj.keys() if type(obj) is dict else ()
         flag = "include_background"
@@ -316,19 +324,15 @@ class Workspaces:
             raise Problem(400, "invalid_workspace_record")
         with self.store.tx(write=False) as db:
             authorization = self._assessment_scope(db, project, target)
-            kind = self._project(db, project)["kind"]
-            plans = self._attached(db, project, target, "plan", 1)
-            current = bool(plans and plans[0]["data"]["authorization"] == authorization)
-            rows = self._attached(db, project, target, "finding", FINDING_LIMIT + 1)
+            kind, plan, rows = self._assessment_records(db, project, target, authorization)
             findings = [finding_progress(row["id"], self._evidence_window(db, project, row["id"], authorization))
                         for row in rows[:FINDING_LIMIT]]
         query = redact_evidence(re.sub(PROJECT_SCOPE, " ", query, flags=re.I)).strip()
         method = methodology(kind, query)
         result = {
             "target": target, "authorization": authorization, "advisory_only": True,
-            "methodology": method, "findings": findings,
-            "plan": {"id": plans[0]["id"] if plans else None, "current": current},
-        } | summarize(findings, truncated=len(rows) > FINDING_LIMIT, current_plan=current)
+            "methodology": method, "findings": findings, "plan": plan,
+        } | summarize(findings, truncated=len(rows) > FINDING_LIMIT, current_plan=plan["current"])
         if obj.get(flag) and query and not method["needs_focus"]:
             result["background"] = self._background(project, query, memory, knowledge,
                                                     shared=True, intelligence=True)
@@ -345,62 +349,120 @@ class Workspaces:
             if not scope["allowed"]:
                 raise Problem(403, scope["reason"])
             evidence = self._evidence_window(db, project, ident, scope["authorization"])
-            facts, failed, seen = evidence.observations, evidence.invalid, evidence.unique
-            snapshot, complete, review = evidence.snapshot, evidence.complete, evidence.review
-            own_text, own_imports = [], []
-            if triage:
-                for row in evidence.valid_rows:
-                    own_text.append(row["data"]["text"])
-                    if observation := imported_observation(finding, row):
-                        own_imports.append(observation)
-            if decision is not None:
-                data = fields(decision, {"snapshot": 64, "outcome": 20, "reason": 1000},
-                              extra=("approve", "cvss_score", "cvss_version"))
-                if decision["approve"] is not True or data["outcome"] not in ("verified", "false_positive", "inconclusive"):
-                    raise Problem(400, "invalid_review")
-                if data["snapshot"] != snapshot or (data["outcome"] == "verified" and
-                                                     (not complete or failed or not seen)):
-                    raise Problem(409, "evidence_review_required")
-                score = decision["cvss_score"]
-                version = decision["cvss_version"]
-                risk = cvss("", score, version, "owner review") if score is not None else None
-                if (score is not None and risk is None) or (score is None and version is not None):
-                    raise Problem(400, "invalid_cvss")
-                review = data | {"reason": redact_evidence(data["reason"]), "authorization": scope["authorization"],
-                                 "risk": asdict(risk) if risk else None}
-                db.execute("""INSERT INTO security_records(project,id,kind,parent,data,created)
-                              VALUES(?,?,?,?,?,?)""", (project, uid(), "review", ident, json.dumps(review), now()))
-            related, other_imports = [], []
-            others = self._attached(db, project, finding["parent"], "finding", 21 if triage else 20)
-            candidates_complete = len(others) <= 20
-            for other in others[:20]:
-                if other["id"] == ident:
+            return self._finding_assessment(db, project, finding, scope["authorization"], evidence,
+                                            decision, triage=triage)
+
+    def _finding_assessment(self, db, project, finding, authorization, evidence, decision=None, *, triage=False):
+        ident = finding["id"]
+        facts, failed, seen = evidence.observations, evidence.invalid, evidence.unique
+        snapshot, complete, review = evidence.snapshot, evidence.complete, evidence.review
+        own_text, own_imports = [], []
+        if triage:
+            for row in evidence.valid_rows:
+                own_text.append(row["data"]["text"])
+                if observation := imported_observation(finding, row):
+                    own_imports.append(observation)
+        if decision is not None:
+            data = fields(decision, {"snapshot": 64, "outcome": 20, "reason": 1000},
+                          extra=("approve", "cvss_score", "cvss_version"))
+            if decision["approve"] is not True or data["outcome"] not in ("verified", "false_positive", "inconclusive"):
+                raise Problem(400, "invalid_review")
+            if data["snapshot"] != snapshot or (data["outcome"] == "verified" and
+                                                 (not complete or failed or not seen)):
+                raise Problem(409, "evidence_review_required")
+            score = decision["cvss_score"]
+            version = decision["cvss_version"]
+            risk = cvss("", score, version, "owner review") if score is not None else None
+            if (score is not None and risk is None) or (score is None and version is not None):
+                raise Problem(400, "invalid_cvss")
+            review = data | {"reason": redact_evidence(data["reason"]), "authorization": authorization,
+                             "risk": asdict(risk) if risk else None}
+            db.execute("""INSERT INTO security_records(project,id,kind,parent,data,created)
+                          VALUES(?,?,?,?,?,?)""", (project, uid(), "review", ident, json.dumps(review), now()))
+        related, other_imports = [], []
+        others = self._attached(db, project, finding["parent"], "finding", 21 if triage else 20)
+        candidates_complete = len(others) <= 20
+        for other in others[:20]:
+            if other["id"] == ident:
+                continue
+            candidates = self._attached(db, project, other["id"], "evidence", 11 if triage else 10)
+            candidates_complete &= len(candidates) <= 10
+            matched = False
+            for item in candidates[:10]:
+                if not valid_evidence(item["data"]):
                     continue
-                candidates = self._attached(db, project, other["id"], "evidence", 11 if triage else 10)
-                candidates_complete &= len(candidates) <= 10
-                matched = False
-                for item in candidates[:10]:
-                    if not valid_evidence(item["data"]):
-                        continue
-                    if triage and (observation := imported_observation(other, item)):
-                        other_imports.append(observation)
-                    key = item["data"].get("component_sha256", item["data"]["sha256"])
-                    if key in seen and not matched:
-                        related.append(dict(finding=other["id"], evidence=item["id"], matches=seen[key]))
-                        matched = True
-                        if not triage:
-                            break
-            profile = "bug-bounty" if self._project(db, project)["kind"] == "bug_bounty" else "penetration-testing"
-            report = dict(finding=ident, hypothesis=redact_evidence(finding["data"]["description"]),
-                          observations=facts, integrity_failures=failed, complete=complete, related=related,
-                          snapshot=snapshot, status=review["outcome"] if review else "unreviewed",
-                          confidence="owner_verified" if review and review["outcome"] == "verified"
-                          else "limited" if seen and not failed else "insufficient",
-                          review=review, guidance=domain_instructions(profile))
+                if triage and (observation := imported_observation(other, item)):
+                    other_imports.append(observation)
+                key = item["data"].get("component_sha256", item["data"]["sha256"])
+                if key in seen and not matched:
+                    related.append(dict(finding=other["id"], evidence=item["id"], matches=seen[key]))
+                    matched = True
+                    if not triage:
+                        break
+        profile = "bug-bounty" if self._project(db, project)["kind"] == "bug_bounty" else "penetration-testing"
+        report = dict(finding=ident, hypothesis=redact_evidence(finding["data"]["description"]),
+                      observations=facts, integrity_failures=failed, complete=complete, related=related,
+                      snapshot=snapshot, status=review["outcome"] if review else "unreviewed",
+                      confidence="owner_verified" if review and review["outcome"] == "verified"
+                      else "limited" if seen and not failed else "insufficient",
+                      review=review, guidance=domain_instructions(profile))
         if triage:
             report["triage"] = assess(finding, own_text, own_imports, other_imports, review,
                                       complete and candidates_complete and not failed)
         return report
+
+    def report_export(self, project, target, obj, knowledge, *, finalize=False):
+        limits = {"snapshot": 64} if finalize else {}
+        if type(obj) is dict and "reference_query" in obj:
+            limits["reference_query"] = 1000
+        options = fields(obj, limits, extra=("approve",) if finalize else ())
+        if finalize and (obj["approve"] is not True or not re.fullmatch(r"[0-9a-f]{64}", options["snapshot"])):
+            raise Problem(400, "invalid_report_approval")
+        with self.store.tx(write=finalize) as db:
+            authorization = self._assessment_scope(db, project, target)
+            kind, plan, rows = self._assessment_records(db, project, target, authorization)
+            coverage, sections = [], []
+            for finding in rows[:FINDING_LIMIT]:
+                evidence = self._evidence_window(db, project, finding["id"], authorization)
+                coverage.append(finding_progress(finding["id"], evidence))
+                assessed = self._finding_assessment(db, project, finding, authorization, evidence, triage=True)
+                sections.append(assessment_reporting.finding_section(finding, assessed))
+            refs = []
+            if query := options.get("reference_query"):
+                query = redact_evidence(re.sub(PROJECT_SCOPE, " ", query, flags=re.I)).strip()
+                if query:
+                    packed = knowledge.context(query, limit=3, budget=2200, bundled_only=True)
+                    refs = assessment_reporting.pack_sources(json.loads(packed))
+            progress = summarize(coverage, truncated=len(rows) > FINDING_LIMIT, current_plan=plan["current"])
+            progress["methodology"] = methodology(kind, "")
+            host = self._record(db, project, target, "target")["data"]["host"]
+            scope = {"workspace_id": project, "target_id": target, "target_host": host,
+                     "authorization_id": authorization,
+                     "plan_id": plan["id"], "plan_current": plan["current"]}
+            result = assessment_reporting.render(assessment_reporting.build(kind, scope, progress, sections, refs))
+            result["approval"] = None
+            if not finalize:
+                result["markdown"] = "> DRAFT: not owner-approved.\n\n" + result["markdown"]
+                return result
+            if result["snapshot"] != options["snapshot"]:
+                raise Problem(409, "report_snapshot_changed")
+            if self._assessment_scope(db, project, target) != authorization:
+                raise Problem(409, "assessment_scope_changed")
+            receipt = db.execute("""SELECT id, created FROM security_records
+                WHERE project=? AND parent=? AND kind='report_approval'
+                AND json_extract(data,'$.snapshot')=? ORDER BY seq DESC LIMIT 1""",
+                (project, target, result["snapshot"])).fetchone()
+            if receipt is None:
+                data = {"snapshot": result["snapshot"], "authorization": authorization, "template": kind}
+                ident, created = uid(), now()
+                db.execute("""INSERT INTO security_records(project,id,kind,parent,data,created)
+                              VALUES(?,?,'report_approval',?,?,?)""",
+                           (project, ident, target, json.dumps(data), created))
+                receipt = {"id": ident, "created": created}
+            result["approval"] = dict(receipt)
+            result["markdown"] = (f"> Owner approved locally. Approval record: {receipt['id']}.\n\n"
+                                  + result["markdown"])
+        return result
 
     def references(self, project, report, memory, knowledge):
         query_text = report["hypothesis"][:1000].strip()
@@ -509,6 +571,11 @@ def route(handler, engine, path, query):
                 if type(body) is not dict:
                     raise Problem(400, "invalid_review")
                 return handler.reply(201, workspaces.assessment(project, item[1], body))
+        if method == "POST" and (item := re.fullmatch(
+                r"targets/(" + ID + r")/report/(draft|finalize)", resource or "")):
+            result = workspaces.report_export(project, item[1], handler.body(), engine.knowledge,
+                                              finalize=item[2] == "finalize")
+            return handler.reply(200, result)
         if method == "POST" and (item := re.fullmatch(r"targets/(" + ID + r")/assessment", resource or "")):
             return handler.reply(200, workspaces.assessment_guidance(project, item[1], handler.body(),
                                                                     engine.memory, engine.knowledge))

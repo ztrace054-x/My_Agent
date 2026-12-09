@@ -23,6 +23,7 @@ lookups return 200. Lists return up to 50 items.
 | GET | `/{project}/records/{id}` | Read one record in the project. |
 | GET | `/{project}/history` | Append-only history with record ID, kind, parent, sequence and UTC timestamp. The project metadata supplies its creation timestamp. |
 | POST | `/{project}/scope` | Look up `target` ID and `operation`. Returns `allowed`, `reason` and the applicable authorization ID when allowed. |
+| POST | `/{project}/targets/{target}/report/{draft or finalize}` | [Local report exports](#local-report-exports), with explicit snapshot approval for finalization. |
 | POST | `/{project}/targets/{target}/assessment` | Read-only [defensive assessment guidance](#defensive-assessment-guidance). Body may be `{}`. |
 | POST | `/{project}/context/resolve` | Look up a `query` with the explicit boolean `include_shared_knowledge`. Returns notes and project memory. Set `include_evidence` or `include_public_intelligence` to opt into those sections. |
 
@@ -125,6 +126,52 @@ Offline checks use synthetic workspace data to exercise priority, duplicate
 evidence, stale decisions, partial windows, context isolation, and changes to
 authorization. The existing UI is unchanged; this is an owner API lookup,
 not a browser feature or an automated assessment.
+
+## Local report exports
+
+Use the existing owner session and API headers. Both operations require a
+current, exact-target grant for `assessment_plan` and `evidence_review`.
+
+1. POST `{}` to `/{project}/targets/{target}/report/draft`. The response has
+   `report` (structured JSON), `markdown` (marked draft), `snapshot`, and
+   `approval: null`. Optionally send a short `reference_query` for up to three
+   matching, explicitly shared bundled knowledge-pack references. No pack
+   bodies, arbitrary shared uploads, private notes, or Memory are exported.
+2. Review the content and limits. To finalize it locally, POST
+   `{"snapshot":"<draft snapshot>","approve":true}` to the corresponding
+   `/report/finalize` path. Repeat the same `reference_query`, if supplied.
+   If the rendered content, coverage, or authorization changes, preview again;
+   mismatched snapshots return 409 and revoked scope returns 403.
+3. Save the whole JSON response or extract the `markdown` string into a
+   Markdown file. The server records the SHA-256 of canonical JSON plus the
+   Markdown body, with the template, authorization, and approval timestamp
+   in an append-only receipt. Retrying the same approved snapshot returns
+   the same receipt. The receipt is not a copy of the report; save the export
+   locally if you need an immutable copy. A receipt does not authorize
+   external submission or publication.
+
+The workspace kind chooses the template. Penetration testing reports include
+an executive summary, engagement scope, control findings, and a remediation
+roadmap. Bug bounty reports use a submission brief, program scope and
+eligibility, reported impact, and suggested remediation. The owner must
+check the program's eligibility criteria; the report does not claim that an
+entry is eligible or submit it.
+
+- **Hypotheses** are redacted descriptions from the owner. **Observations**
+  link integrity-checked records by ID, source, timestamp, and SHA-256, with
+  no raw evidence body. **Owner-verified findings** require an existing
+  owner decision on the exact evidence snapshot; report approval does not
+  verify a finding. False-positive and inconclusive decisions remain distinct.
+- Contextual priority and candidate fixes reuse existing triage, owner CVSS,
+  and cached advisory version checks. A fix candidate lists both an included
+  evidence ID and an advisory key; no fix is applied. Knowledge packs are
+  background references, not observations. The report uses no provider,
+  remote lookup, target action, or new execution permission.
+- The report summarizes up to 12 recent findings and links up to six distinct
+  valid evidence records per finding; caps and incomplete windows are
+  disclosed. Raw authorization text and artifacts are excluded. Redaction is
+  best effort: the owner must still review every export before sharing it.
+  There is no UI change or automatic submission.
 
 ## Import security artifacts
 

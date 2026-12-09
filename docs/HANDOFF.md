@@ -8,6 +8,7 @@ For text-only, evidence-grounded application security reviews, see [specialized 
 For opt-in background notes, see [cybersecurity knowledge packs](SORA_KNOWLEDGE_PACKS.md).
 
 Use [defensive assessment guidance](SORA_SECURITY_WORKSPACES.md#defensive-assessment-guidance) to review recorded coverage for an authorized target.
+Use [local report exports](SORA_SECURITY_WORKSPACES.md#local-report-exports) for owner-approved Markdown and JSON.
 
 ## Repository map
 
