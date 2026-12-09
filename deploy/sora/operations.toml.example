@@ -8,6 +8,8 @@ archive_root = "/var/backups/sora"
 restore_root = "/var/lib/sora/restores"
 # Example settings only. Set these from your capacity, maintenance and recovery budget.
 maximum_mib = 8192
+# Separate budget for managed restore copies and staging headroom.
+restore_maximum_mib = 8192
 minimum_free_mib = 1024
 retention_days = 14
 worker_timeout_seconds = 300

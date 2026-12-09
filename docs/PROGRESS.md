@@ -151,3 +151,7 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - Open for review · Add typed goal and preference recall, keep reviewed
   hypotheses private, preserve expiration across corrections, and expose
   metadata-only revision history in the owner-local Memory CLI.
+
+- Open for review · Check managed restore capacity before copying private
+  databases. Include restore storage in local monitoring and preserve known
+  disk alerts when one volume cannot be sampled.

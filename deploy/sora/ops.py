@@ -8,6 +8,7 @@ import re
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,7 @@ from urllib.parse import urlsplit
 
 APP, PROXY = "sora.service", "sora-proxy.service"
 MIB = 1024**2
+INVENTORY_LIMIT = 10_000
 ARCHIVE = re.compile(r"backup-[0-9]{8}T[0-9]{6}Z-[a-zA-Z0-9]{8}")
 OPS_STATE = Path("/var/lib/sora-ops")
 EVENTS = {
@@ -28,7 +30,7 @@ EVENTS = {
     "provider_error", "repeated_restarts", "cpu_high", "memory_high", "disk_low",
     "backup_failed", "backup_overdue", "verification_failed", "verification_overdue",
     "restore_failed", "service_recovery_failed", "backup_verified", "restore_verified",
-    "monitor_failed", "retention_review",
+    "monitor_failed", "retention_review", "disk_probe_failed",
 }
 
 
@@ -204,7 +206,7 @@ def prepare_backup(config):
     used = 0
     old = 0
     for index, entry in enumerate(root.iterdir()):
-        if index >= 10000:
+        if index >= INVENTORY_LIMIT:
             raise OpsError("backup_inventory_limit")
         if entry.name.startswith(("backup-", ".sora-staging-")):
             if entry.is_symlink() or not entry.is_dir():
@@ -230,6 +232,64 @@ def prepare_backup(config):
     return root / name, old
 
 
+def prepare_restore(settings, archive):
+    from app.conversation.backup import AUTH, CHAT, STAGING
+
+    root = Path(settings["restore_root"])
+
+    @contextmanager
+    def open_directory(path, *, parent=None):
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+        try:
+            yield fd
+        finally:
+            os.close(fd)
+
+    source_bytes = 0
+    with open_directory(archive) as source:
+        for name in (CHAT, AUTH):
+            info = os.stat(name, dir_fd=source, follow_symlinks=False)
+            if not stat.S_ISREG(info.st_mode):
+                raise OpsError("unexpected_restore_entry")
+            source_bytes += info.st_size
+
+    # Count published copies and any abandoned staging files (including journals).
+    # Never traverse symlinks, and bound the inventory independently of storage.
+    entries = 0
+
+    def inventory(directory, depth):
+        nonlocal entries
+        used = 0
+        with os.scandir(directory) as children:
+            for child in children:
+                entries += 1
+                if entries > INVENTORY_LIMIT:
+                    raise OpsError("restore_inventory_limit")
+                if depth == 0 and not child.name.startswith(("restore-", STAGING)):
+                    continue
+                info = child.stat(follow_symlinks=False)
+                if stat.S_ISDIR(info.st_mode) and depth < 2:
+                    with open_directory(child.name, parent=directory) as nested:
+                        used += inventory(nested, depth + 1)
+                elif depth > 0 and stat.S_ISREG(info.st_mode):
+                    used += info.st_size
+                else:
+                    raise OpsError("unexpected_restore_entry")
+        return used
+
+    with open_directory(root) as destination:
+        used = inventory(destination, 0)
+    # Allow a database-sized rollback journal plus fixed overhead for metadata.
+    # This is admission headroom, not a filesystem quota or a migration bound.
+    estimated = 2 * source_bytes + MIB
+    maximum = settings.get("restore_maximum_mib", settings["maximum_mib"]) * MIB
+    if (used + estimated > maximum
+            or shutil.disk_usage(root).free - estimated < settings["minimum_free_mib"] * MIB):
+        raise OpsError("restore_capacity")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return root / ("restore-" + stamp + "-" + os.urandom(4).hex())
+
+
 def parse_config(path):
     with path.open("rb") as source:
         config = tomllib.load(source)
@@ -244,8 +304,10 @@ def parse_config(path):
     if (origin.scheme != "https" or not origin.hostname or origin.username is not None
             or service["origin"] != "https://" + origin.netloc):
         raise ValueError("Invalid private origin")
-    for table, names in ((backup, ("maximum_mib", "minimum_free_mib", "retention_days",
-                                  "worker_timeout_seconds", "max_age_hours", "verification_max_age_hours")),
+    backup.setdefault("restore_maximum_mib", backup["maximum_mib"])
+    for table, names in ((backup, ("maximum_mib", "restore_maximum_mib", "minimum_free_mib",
+                                  "retention_days", "worker_timeout_seconds", "max_age_hours",
+                                  "verification_max_age_hours")),
                          (monitoring, ("cpu_warning", "cpu_critical", "memory_warning_mib",
                                        "memory_critical_mib", "disk_warning_mib", "disk_critical_mib",
                                        "restart_warning", "diagnostic_max_kib", "diagnostic_generations"))):
@@ -310,10 +372,17 @@ def collect(config, previous, manager, state, *, now=None, get_probe=probe):
     restarts = sum(number("NRestarts", unit) or 0 for unit in (app, proxy))
     if restarts >= limits["restart_warning"]:
         alerts["repeated_restarts"] = "warning"
-    free = min(shutil.disk_usage(path).free // MIB for path in
-               (Path(service["database"]).parent, Path(backup["archive_root"])))
-    if free <= limits["disk_warning_mib"]:
-        alerts["disk_low"] = "critical" if free <= limits["disk_critical_mib"] else "warning"
+    volumes = (Path(service["database"]).parent, Path(backup["archive_root"]), Path(backup["restore_root"]))
+    samples = []
+    for path in dict.fromkeys(volumes):
+        try:
+            samples.append(shutil.disk_usage(path).free // MIB)
+        except OSError:
+            alerts["disk_probe_failed"] = "warning"
+    lowest = min(samples, default=None)
+    if lowest is not None and lowest <= limits["disk_warning_mib"]:
+        alerts["disk_low"] = "critical" if lowest <= limits["disk_critical_mib"] else "warning"
+    free = lowest if "disk_probe_failed" not in alerts else None
     for event, key, maximum in (("backup_overdue", "backup_epoch", "max_age_hours"),
                                 ("verification_overdue", "verified_epoch", "verification_max_age_hours")):
         stamp = natural(state.get(key))
@@ -413,8 +482,7 @@ def maintenance(config, root, action, manager, sink, *, dispatch=worker, check_r
                     state["verified_epoch"] = int(time.time())
                     notify(sink, "backup_verified", "info")
                 else:
-                    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-                    destination = Path(cfg["restore_root"]) / ("restore-" + stamp + "-" + os.urandom(4).hex())
+                    destination = prepare_restore(cfg, archive)
                     dispatch(config, "restore", archive, destination)
                     state["restore"] = destination.name
                     notify(sink, "restore_verified", "info")
@@ -482,7 +550,8 @@ def main():
             notify(sink, "monitor_failed", "critical")
         safe_reasons = {"startup_readiness_failed", "services_not_active", "quiescence_not_verified",
                         "service_recovery_failed", "backup_capacity", "unexpected_backup_entry",
-                        "backup_inventory_limit", "invalid_backup_metadata", "maintenance_cancelled",
+                        "backup_inventory_limit", "restore_capacity", "restore_inventory_limit",
+                        "unexpected_restore_entry", "invalid_backup_metadata", "maintenance_cancelled",
                         "no_verified_backup", "worker_must_run_unprivileged"}
         reason = str(error) if isinstance(error, OpsError) and str(error) in safe_reasons else "operation_failed"
         print(json.dumps({"event": "operations_command_failed", "component": args.action,
