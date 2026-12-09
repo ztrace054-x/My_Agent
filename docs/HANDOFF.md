@@ -124,6 +124,17 @@ eligibility.
 - Never print keys, tokens, or `.env` values. Leave credential and `.env` changes to the owner.
 - Push the task branch and open the PR against `main` with `gh pr create`. Only the owner merges PRs.
 
+## Local runtime acceptance
+
+The PR #80 merge candidate passed the authenticated browser workflow in an
+isolated loopback environment after correcting a Models refresh that could
+overwrite a pending provider selection. The acceptance check exercises chat
+cancellation, synthetic image review, private planning, scripted read-only MCP,
+provider recommendations, knowledge pack lifecycle, and defensive evidence
+review and export. Headless Chrome correctly disabled native English and
+Bengali voice controls without local speech support. Installed device voice,
+live provider and MCP interoperability, and VPS acceptance remain owner checks.
+
 ## Pending
 
 - Knowledge Base workflow hints in the web UI ([PR #16](https://github.com/ztrace054-x/My_Agent/pull/16)); document management is already available.

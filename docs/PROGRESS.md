@@ -187,3 +187,8 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   show private planning and pack lifecycle, and link remediation evidence
   back to its source finding. The provider status tests cover the explicit
   vision flag for unconfigured and vision-enabled selections.
+
+- 2026-12-09 · Keep a pending provider selection when Models refreshes and
+  ignore status responses superseded by a provider switch. Reproduced the
+  overwrite in the verified PR #80 candidate and added a delayed-refresh
+  regression to the isolated browser acceptance workflow.
