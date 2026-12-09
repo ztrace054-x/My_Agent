@@ -57,35 +57,55 @@ not estimates of any provider's tokenizer or bills.
    Measure steps separately on representative data before optimizing; never
    cache away approval, current scope, or snapshot validation.
 
-## Optional owner-run live evaluation (not part of baseline)
+## Optional owner-run live evaluation
 
-Use an isolated owner-created instance and synthetic shared documents only.
-Check that the configured provider is on the free tier and intentionally
-approve any context sent. For an initial pass, run one turn each in fresh
-chats: the two supported `/kb` questions below, the no-source question,
-and a software design question. Stop on quota or authentication errors;
-do not retry or switch providers automatically.
+Run the harness from the repository root with Python 3.12. Each invocation
+selects at most one provider and any explicitly named connectors. Use your
+existing Gemini or Groq credentials in the process environment. Confirm
+that the selected account uses the free tier before passing `--consent`.
+Groq also uses its existing `MY_AGENT_GROQ_FREE_CONFIRMED=yes` confirmation
+and honors the existing quota-stop marker. The harness pins the standard
+Gemini or Groq evaluation model and uses a disposable SQLite database and
+cache populated with checked-in synthetic fixtures.
 
-- Ingest `orchard.md` with “Orchard snapshot retention is 72 hours.” and
-  `granite.md` with “Granite poll interval is 11 seconds.” Then ask
-  `/kb orchard snapshot retention` and `/kb granite poll interval`. Score
-  each against the exact fact and corresponding source. The citation must
-  refer to the source that supports the quoted text.
-- Ask `/kb weather radar` without relevant shared material. Pass only if
-  the agent abstains, cites nothing, and does not dispatch a model.
-- Ask “Compare snapshots and incremental backups, then recommend a policy
-  for a small local SQLite app.” Pass if the trade-off and recommendation
-  address recovery and maintenance separately and disclose assumptions.
-  Score manually without an API judge.
+```bash
+python3.12 -m scripts.live_evaluation --consent --provider gemini
+python3.12 -m scripts.live_evaluation --consent --provider groq --connector wikipedia
+python3.12 -m scripts.live_evaluation --consent --connector nvd --connector cwe --connector kev --connector github --connector osv
+```
 
-Record provider/model, revision, per-prompt pass/fail, latency and call count
-separately from offline scores. The existing
-`python3.12 -m scripts.context_performance /path/to/disposable.sqlite3`
-reads recorded tokens, attempt counts, and timing without making a model
-call. For a small run, aggregates intentionally suppress sparse quantiles:
-record wall time manually and use the per-attempt `model_usage` rows locally
-for token counts. Unreported provider usage remains unavailable, not zero.
-Do not publish a database, raw prompts, credentials, or logs.
+The provider run allows at most five dispatches. It reuses the smoke
+question, two grounded knowledge queries, a no-source abstention that
+should use zero calls, and one Deep Research query with at most two calls.
+Each dispatch requests at most 384 output tokens. Each turn has a
+20-second deadline. Each distinct connector gets one possible request
+with a seven-second deadline. Wikipedia uses a fixed public encyclopedia
+query. Advisory connectors use fixed public IDs and the production cache
+and freshness rules. Deep Research in this harness uses the synthetic
+knowledge base. The Wikipedia check runs separately, so returned web text
+and model-generated search terms stay out of connector-to-provider traffic.
+
+The JSON report contains fixture correctness, exact quote and source
+accuracy, retrieval rank and precision/recall at four, elapsed time, and
+approved local workflow completion. The workflow checks the automation
+checkpoint and fresh owner approval before synthesis. Per-dispatch records
+include attempted transport calls, reported token counters, first-token
+timing, and quota headers when available. Dispatches bound request
+consumption. Account-wide quota usage and missing provider counters remain
+unavailable. A connector reports retrieval age and publisher age where
+metadata exists. Wikipedia provides retrieval age only. A cache hit or
+publisher timestamp does not independently verify the provider's update
+schedule.
+
+A provider error or quota stop ends its sequence and skips any remaining
+connector tests. A failed or rate-limited connector ends the connector sequence. The
+harness makes no retries or fallback calls. Exit status 0 means all
+selected checks passed. Status 1 means a failed or incomplete evaluation,
+and status 2 indicates missing consent or configuration. Reports contain
+fixed labels and measurements alongside normalized error codes. Prompts,
+responses, excerpts, URLs, credentials, and raw exceptions stay out of the
+report. Existing application data and UI settings are separate from the
+evaluation.
 
 ## Held-out retrieval relevance
 

@@ -85,6 +85,47 @@ def actual_turn(engine, provider, query, reply):
     return row["text"], tuple(provider.prompts)
 
 
+def planner_case(planner, *, automated=False):
+    ws = planner.ws
+    project = ws.create(dict(kind="pentest", name="Offline fixture"))["id"]
+    target = ws.add(project, "target", dict(host="fixture.example"))["id"]
+    ws.add(project, "authorization", dict(target=target, written_permission="Synthetic written scope",
+           rules_of_engagement="Local document review only", expires="2099-01-01T00:00:00Z",
+           operations=["assessment_plan", "evidence_review"], approve=True))
+    finding = ws.add(project, "finding", dict(target=target, title="Offline fixture",
+                     description="Local document review"))["id"]
+    evidence = ws.add(project, "evidence", dict(finding=finding, name="Fixture note", text=OBSERVATION))
+    plan = planner.create(project, dict(goal="review_evidence", finding=finding))
+
+    def act(action, **payload):
+        return planner.action(project, plan["id"], action, payload)
+
+    def denied(action, code, **payload):
+        try:
+            act(action, **payload)
+        except Problem as exc:
+            return exc.code == code
+        return False
+
+    gates = [denied("advance", "task_state_conflict", step="inspect_evidence")]
+    act("approve", approve=True)
+    gates.append(denied("advance", "task_state_conflict", step="synthesize"))
+    generation = {}
+    if automated:
+        paused = act("automate", approve=True, steps=["inspect_evidence"])
+        gates.append(paused["state"] == "paused" and paused["checkpoint_reason"] == "owner_review_required")
+        generation = {"generation": paused["generation"]}
+        act("resume", approve=True, **generation)
+    else:
+        act("advance", step="inspect_evidence")
+    result = act("advance", step="synthesize", **generation)
+    ws.add(project, "revocation", dict(target=target, reason="Fixture closed"))
+    gates.append(denied("status", "authorization_required"))
+    grounded = (result["state"] == "completed" and result["result"]["status"] == "unreviewed"
+                and [row["id"] for row in result["result"]["observations"]] == [evidence["id"]])
+    return grounded and all(gates), dict(planner_gates_passed=sum(gates), planner_gates_checked=len(gates))
+
+
 def measure(engine, provider, samples):
     results = {}
 
@@ -170,42 +211,12 @@ def measure(engine, provider, samples):
         "/skill 00000000-0000-4000-8000-000000000001", "", 0,
         lambda answer, _: answer == APPROVAL_REQUIRED))
 
-    def planner_case():
-        # Fresh in-process planner per trial; no network, real targets, or executable tools.
-        planner = TaskPlanner(engine.store, engine.memory, engine.knowledge)
-        ws = planner.ws
-        project = ws.create(dict(kind="pentest", name="Offline fixture"))["id"]
-        target = ws.add(project, "target", dict(host="fixture.example"))["id"]
-        ws.add(project, "authorization", dict(target=target, written_permission="Synthetic written scope",
-               rules_of_engagement="Local document review only", expires="2099-01-01T00:00:00Z",
-               operations=["assessment_plan", "evidence_review"], approve=True))
-        finding = ws.add(project, "finding", dict(target=target, title="Offline fixture",
-                         description="Local document review"))["id"]
-        evidence = ws.add(project, "evidence", dict(finding=finding, name="Fixture note", text=OBSERVATION))
-        plan = planner.create(project, dict(goal="review_evidence", finding=finding))
+    def isolated_plan():
+        with TemporaryDirectory(prefix="sora-plan-eval-") as path:
+            store = Store(Path(path) / "plan.sqlite3")
+            return planner_case(TaskPlanner(store, engine.memory, engine.knowledge))
 
-        def act(action, **payload):
-            return planner.action(project, plan["id"], action, payload)
-
-        def denied(action, code, **payload):
-            try:
-                act(action, **payload)
-            except Problem as exc:
-                return exc.code == code
-            return False
-
-        gates = [denied("advance", "task_state_conflict", step="inspect_evidence")]
-        act("approve", approve=True)
-        gates.append(denied("advance", "task_state_conflict", step="synthesize"))
-        act("advance", step="inspect_evidence")
-        result = act("advance", step="synthesize")
-        ws.add(project, "revocation", dict(target=target, reason="Fixture closed"))
-        gates.append(denied("status", "authorization_required"))
-        grounded = (result["state"] == "completed" and result["result"]["status"] == "unreviewed"
-                    and [row["id"] for row in result["result"]["observations"]] == [evidence["id"]])
-        return grounded and all(gates), dict(planner_gates_passed=sum(gates), planner_gates_checked=len(gates))
-
-    run("ordered_scoped_synthesis", "orchestration reliability", planner_case)
+    run("ordered_scoped_synthesis", "orchestration reliability", isolated_plan)
 
     totals = Counter()
     for case in results.values():
