@@ -8,7 +8,9 @@ import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 
-FORMATS = {".txt", ".md", ".json", ".html", ".htm", ".docx", ".pdf"}
+SOURCE_FORMATS = {".py", ".js", ".ts", ".go", ".rs", ".java", ".c", ".h", ".cpp", ".sql",
+                  ".yaml", ".yml", ".toml", ".log"}
+FORMATS = {".txt", ".md", ".json", ".html", ".htm", ".docx", ".pdf"} | SOURCE_FORMATS
 MAX_TEXT = 512_000
 MAX_XML = 2_000_000
 WORD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
