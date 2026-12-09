@@ -4,6 +4,7 @@ SORA (MY_AGENT) is a personal AI agent for a single owner.
 Its browser workspace streams model replies and stores conversations, owner memory, and knowledge in local SQLite.
 It supports document-grounded answers and locally approved text-artifact tools alongside the original offline review workflows.
 For authorized bug bounty scope review and redacted reporting, see [the owner workflow](BUG_BOUNTY_WORKFLOW.md).
+For text-only, evidence-grounded application security reviews, see [specialized defensive reviews](SORA_SKILL_EXECUTION.md#specialized-defensive-reviews).
 
 ## Repository map
 

@@ -99,3 +99,44 @@ execution still requires a fixed tool contract and an exact approved plan.
 The typed worker validates its arguments again before opening the artifact
 and enforces the existing time and byte limits. Manifests cannot add a
 dynamic handler or bypass the owner approval policy.
+
+### Specialized defensive reviews
+
+Use a focused chat phrase to select one review. Bengali equivalents are listed in
+the [catalog](../config/skills/catalog.json). Plain topic names are not review
+requests. When two explicit review intents match, chat asks which to do first
+without calling a model. A public advisory identifier alone still routes to
+vulnerability interpretation; it can also supply evidence to an explicit review.
+`/kb`, `/research`, and local approval IDs keep their existing behavior.
+
+| Chat phrase | Useful approved evidence | Design references |
+| --- | --- | --- |
+| Web security review | Browser-facing handler and effective cookie, origin or encoding controls | OWASP ASVS |
+| API security review | Endpoint contract, corresponding handler and resource limits | OWASP API Security Top 10, OWASP ASVS |
+| Authentication review | Sign-in, recovery and session lifecycle configuration | NIST SP 800-63B-4, OWASP ASVS |
+| Access control review | Permission policy and server-side enforcement by action, resource and workspace | OWASP ASVS, OWASP API Security Top 10 |
+| Secure code review | Code excerpts with revision, path or symbol | NIST SSDF, CWE root-cause guidance |
+| Dependency security review | Reviewed lockfile or inventory and version-specific advisories | NIST SSDF, existing advisory cache |
+| Security configuration review | Redacted effective settings and deployment precedence | OWASP ASVS, NIST SSDF |
+| Threat modeling review | Design, assets, actors, trust boundaries and assumed controls | OWASP Threat Modeling, NIST SSDF |
+
+**Sources.** The skill text is independently authored and does not import upstream
+skill or standards text. References for maintainers: [OWASP ASVS](https://asvs.owasp.org/),
+[OWASP API Security Top 10 (2023)](https://api-security.owasp.org/editions/2023/en/0x11-t10/),
+[OWASP Threat Modeling](https://community.owasp.org/Threat_Modeling),
+[MITRE CWE root-cause guidance](https://cwe.mitre.org/documents/cwe_usage/guidance.html),
+[NIST SP 800-63B-4](https://csrc.nist.gov/pubs/sp/800/63/B/4/final), and
+[NIST SP 800-218 (SSDF 1.1)](https://csrc.nist.gov/pubs/sp/800/218/final).
+These are design references, not evidence about an application or URLs loaded at runtime.
+
+**Boundaries and limitations.** Only the selected focus is loaded (at most 2,000
+bytes), with the existing shared Knowledge Base retrieval and optional local
+advisory cache (up to four evidence excerpts / 3,200 evidence bytes). Private
+Memory, prior chat, and workspace records are not evidence for this route; no
+Memory writes, artifact reads, cache refresh, or target testing are added.
+With no selected evidence there is no model call. Otherwise the existing
+one-call limit and exact-quote citation validator apply. Output is an extractive
+review: remediation is cited only when supported by approved sources; partial,
+conflicting, or missing evidence is not a verified finding or a standards
+compliance verdict. Offline fixtures test routing and boundaries, not live-model
+analysis quality or coverage of free-form requests.
