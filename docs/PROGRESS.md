@@ -106,3 +106,6 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 
 - Open for review · Add [local provider recommendations and model budgets](SORA_PROVIDER_ROUTING.md).
   Preserve manual selection and require destination-bound cloud context approval.
+
+- PR #63 CI follow-up · Exercise report redaction through the real provider router
+  with and without a model profile; keep provider transport scripted and offline.

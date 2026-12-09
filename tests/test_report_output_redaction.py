@@ -5,12 +5,13 @@ from types import SimpleNamespace
 import pytest
 
 from app.conversation.engine import Engine
-from app.conversation.providers import Control, ProviderFailure
+from app.conversation.providers import Control, ProviderFailure, ProviderRouter
 from app.conversation.server import Handler
 from app.conversation.store import Store
 from app.conversation.usage import monotonic
 
 
+@pytest.mark.parametrize("profiled", [False, True], ids=["unprofiled", "profiled"])
 @pytest.mark.parametrize(
     "query,error,state",
     [
@@ -22,7 +23,13 @@ from app.conversation.usage import monotonic
         ("Evidence report and rules of engagement", None, "completed"),
     ],
 )
-def test_report_output_boundary(tmp_path, query, error, state):
+def test_report_output_boundary(tmp_path, monkeypatch, query, error, state, profiled):
+    profiles = [{
+        "provider": "Gemini", "model": "gemini-fixture",
+        "capabilities": ["chat", "structured"], "context_bytes": 16000,
+        "turn_bytes": 16000, "output_tokens": 1024, "calls": 1, "priority": 0,
+    }] if profiled else []
+    monkeypatch.setenv("SORA_MODEL_PROFILES", json.dumps(profiles))
     chunks = [
         "The service returned an ordinary response. Key sk-1234",
         "567890abcdef; Authorization: Bea",
@@ -33,9 +40,11 @@ def test_report_output_boundary(tmp_path, query, error, state):
     report = query == "Evidence report"
     store = Store(tmp_path / "test.sqlite3")
     cid = store.create()["id"]
-    mid, _ = store.reserve(cid, "fixture-request", query, "mock", "fixture")
+    mid, _ = store.reserve(cid, "fixture-request", query, "Gemini", "gemini-fixture")
+    streamed_with = []
 
     def stream(history, control):
+        streamed_with.append((control.budgeted, control.max_output_tokens))
         for chunk in chunks:
             yield chunk
             if report:
@@ -45,9 +54,11 @@ def test_report_output_boundary(tmp_path, query, error, state):
         if error:
             raise error(secrets[0])
 
-    provider = SimpleNamespace(timeout=5, stream=stream)
-    engine = Engine(store, SimpleNamespace(provider=provider, record=lambda _provider, _success: None))
+    provider = SimpleNamespace(name="Gemini", model="gemini-fixture", timeout=5,
+                               configured=True, demo=True, stream=stream)
+    engine = Engine(store, ProviderRouter(provider))
     engine.run(cid, "fixture-request", mid, provider, Control(), monotonic())
+    assert streamed_with == [(profiled, 1024 if profiled else None)]
 
     handler = Handler.__new__(Handler)
     handler.check = lambda: None
