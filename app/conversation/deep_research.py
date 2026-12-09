@@ -173,23 +173,39 @@ def run(provider, control, knowledge, plan, question, limits, *, prompt_budget,
     evidence = []
     payload = {"question": question, "subquestions": queries, "evidence": evidence}
     seen = set()
+    used = None
+    ceiling = min(prompt_budget, remaining)
 
     def add_rows(rows, prefix):
+        nonlocal used
         for row in rows:
             control.check()
             key = (prefix, row["document"], row["chunk_id"])
             if key in seen:
                 continue
+            if used is None:
+                # Only the evidence array changes. Measure the empty wire
+                # prompt once, in this turn, and keep no cached context.
+                try:
+                    used = 1 + sum(map(message_bytes, prompt(synthesis, payload).messages))
+                except ValueError:
+                    used = ceiling + 1
+            if used >= ceiling:
+                continue
             item = dict(row, citation=f"{prefix}{len(evidence) + 1}")
-            evidence.append(item)
             try:
-                fits = 1 + sum(map(message_bytes, prompt(synthesis, payload).messages)) <= remaining
+                # Evidence is JSON nested inside a JSON message string. Count
+                # the escaped UTF-8 contribution, without its outer quotes.
+                encoded = json.dumps(item, ensure_ascii=False)
+                additional = len(json.dumps(encoded, ensure_ascii=False).encode("utf-8")) - 2
             except ValueError:
-                fits = False
-            if fits:
+                continue
+            if evidence:
+                additional += 2  # The evidence array uses the default ", " separator.
+            if used + additional <= ceiling:
+                used += additional
+                evidence.append(item)
                 seen.add(key)
-            else:
-                evidence.pop()
 
     for step, query in enumerate(queries, 1):
         control.check()

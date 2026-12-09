@@ -248,3 +248,45 @@ class DeepResearch(TestCase):
                     self.assertEqual([cap for _, cap in starting.calls], [256, 1280])
                     self.assertEqual(len(deadlines), 2)
                     self.assertEqual(deadlines[0], deadlines[1])
+
+
+def test_incremental_budget_matches_the_wire_for_escaped_multilingual_evidence():
+    from types import SimpleNamespace
+
+    from app.conversation.deep_research import SYNTHESIZE, run
+    from app.conversation.providers import Control
+    from app.conversation.reasoning import assemble
+
+    question = 'পর্যালোচনা "লক" \\ rotation'
+    plan = classify("/research " + question)
+    first = dict(document="a", chunk_id=1, body='প্রথম লাইন "ক" \\ পথ\n\tদ্বিতীয়')
+    second = dict(document="b", chunk_id=2, body='পরের "উদ্ধৃতি"\nEmoji 😀')
+    too_large = dict(document="c", chunk_id=3, body="দীর্ঘ" * 5000)
+    fetched = json.dumps([too_large, first, first, second, too_large], ensure_ascii=False)
+    narrow = [dict(first, citation="K1")]
+    full = [*narrow, dict(second, citation="K2")]
+
+    def expected(evidence):
+        text = SYNTHESIZE + "\n" + json.dumps(
+            {"question": question, "subquestions": [question], "evidence": evidence},
+            ensure_ascii=False,
+        )
+        return assemble([{"role": "user", "text": text}], plan, budget=32768)
+
+    whole = expected(full)
+    wire_size = 1 + sum(map(message_bytes, whole.messages))
+    for provider_limit, turn_limit, expected_evidence in (
+        (wire_size, 32768, full), (32768, wire_size, full),
+        (wire_size - 1, 32768, narrow), (32768, wire_size - 1, narrow),
+    ):
+        captured = []
+
+        def stream(_history, control):
+            captured.append(control.prompt.messages)
+            yield answer(section(quote=first["body"]))
+
+        run(SimpleNamespace(configured=True, stream=stream), Control(5),
+            SimpleNamespace(context=lambda *_: fetched), plan, question,
+            Limits(steps=1, input_bytes=turn_limit), prompt_budget=provider_limit,
+            knowledge_limit=5, progress=lambda *_: None)
+        assert captured == [expected(expected_evidence).messages]
