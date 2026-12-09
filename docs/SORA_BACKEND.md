@@ -30,10 +30,13 @@ The profiles in `config/prompt_profiles/` are local reviewed files with a
 missing versus conflicting evidence. They do not count as sources. Only
 allowlisted profile names can load a system profile. Restart the server
 after editing profiles. A follow-up such as “summarize this finding” can
-reuse the engagement profile from the latest eligible owner turn in the
-same scope. Assistant history, evidence, and memory cannot select a
-profile, confer scope, or authorize a tool. Exact registry matches have
-priority over engagement-based advisory reference selection.
+reuse an unambiguous engagement profile from an eligible owner turn in the
+same scope, across up to two intervening eligible report references. An
+explicit current coding, debugging, or research objective takes precedence
+over an inherited engagement profile. Assistant history, evidence, and
+memory cannot select a profile, confer scope, or authorize a tool. Exact
+registry matches have priority over engagement-based advisory reference
+selection.
 
 The `sora.turn.v1` prompt puts the core and selected profile in one system
 message. Scoped memory, working excerpts, selected history, advisory
@@ -47,6 +50,49 @@ checks, input and output budgets, and optional web setting. Profiles add
 no model calls and leave execution policy in the backend.
 
 `SORA_PROMPT_BYTES` caps the compact UTF-8 JSON message array at 65,536 bytes by default, configurable from 32,768 to 131,072. This is a deterministic payload bound, not a provider token count. The current request and required instruction block are preserved. Older turns compete for the remaining budget and duplicate historical pairs are dropped. `SORA_CONTEXT_CHARS` continues to provide the optional earlier history-selection pass.
+
+### Continuing or changing the topic
+
+For recognized short references such as “fix it”, “summarize that”, and
+“এটা সংক্ষেপে বলো”, SORA requires a usable recent turn in the same scope.
+A greeting or thanks is not a referent. Context-dependent turns cannot
+jump across a scope change, an isolated evidence/tool turn, or a prior
+clarification. If the latest pair cannot fit the prompt budget, SORA asks
+locally instead of selecting an older substitute. The existing redactor
+masks reused excerpts even if the current route is not a security route.
+
+Start a request with `New topic:`, `Switch topics:`, `নতুন বিষয়:`, or
+`প্রসঙ্গ বদলাই:` to fence off earlier chat context on that turn and later
+turns. This is not memory deletion or a grant: saved chat stays intact,
+and Memory still uses the current query and existing sharing and scope
+rules. Explicit knowledge, research, and inspection routes keep their
+existing isolation. These are bounded English/Bengali cues over completed
+turns, not general pronoun resolution or automatic detection of every topic
+change. Restate an ambiguous reference or choose the new-topic prefix.
+
+#### Offline continuity check
+
+Run `python -m pytest -q -s tests/test_context_continuity.py`. To compare,
+copy the unchanged test into a separate checkout of the merged PR #68
+(`974e1d8`); it prints the metrics before asserting the expected results.
+The scenarios use synthetic completed chat pairs and a scripted provider,
+with a 32,768-byte per-turn cap. A case passes only when the dispatch,
+clarification, expected context markers, and route/citation checks agree.
+
+| Metric | Merged PR #68 | Revised |
+| --- | ---: | ---: |
+| Correct context decisions | 3/22 | 22/22 |
+| Needed local clarifications | 0/9 | 9/9 |
+| Unnecessary clarifications | 0 | 0 |
+| Scripted model calls | 22 | 13 |
+| Total UTF-8 prompt bytes | 74,375 | 46,843 |
+| Prompt bytes in 13 cases expected to dispatch | 46,609 | 46,843 |
+| Prompt bytes in 11 dispatch cases without an expected skill | 40,162 | 35,732 |
+
+The overall saving is mostly from avoiding unsupported dispatches. On
+answerable cases, restored report references offset smaller history windows.
+The fixture evaluates context selection, not model answer quality, live
+provider behavior, latency, or token billing.
 
 ## Skills and permissions
 

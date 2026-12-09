@@ -11,6 +11,7 @@ from .context import WORKING_ITEMS, WORKING_LIMIT, plan_task, select_history, wo
 from .instructions import SKILLS, wire_messages
 from .defensive_intelligence import prompt_inputs
 from .memory import PROJECT_SCOPE, prompt_scope
+from .routing import local_reply
 from .skill_execution import ExecutionError, execute, operation_id
 from .task_language import bengali_hints, fold_intent
 from .tokenizer import contains_phrase
@@ -47,8 +48,12 @@ def is_research_request(query):
     return query == "/research" or query.startswith("/research ")
 
 
+def is_knowledge_request(query):
+    return query == "/kb" or query.startswith("/kb ")
+
+
 def is_grounded_history(query):
-    text = fold_intent(query)
+    text = TOPIC_RESET.sub("", fold_intent(query), count=1)
     selected, ambiguous = chat_selection(query, text, has_bengali(text))
     return ambiguous or bool(selected and SKILLS.entries[selected].get("grounded"))
 
@@ -58,34 +63,97 @@ ENGAGEMENT = (
     ("penetration-testing", re.compile(r"(?<!\w)(?:pen[ -]?test(?:ing|s)?|penetration tests?|"
                                        r"penetration testing|rules of engagement|scope review)(?!\w)", re.I)),
 )
-FOLLOW_UP = re.compile(r"\b(?:this|that|same) (?:finding|report|advisory|assessment|engagement|patch|fix|research)\b",
-                       re.I)
+ENGAGEMENT_REFERENCE = re.compile(
+    r"\b(?:this|that|same) (?:finding|report|advisory|assessment|engagement)\b"
+)
+BENGALI_REPORT_REFERENCES = tuple(map(fold_intent, (
+    "এই প্রতিবেদনটা", "ওই প্রতিবেদনটা", "এই প্রতিবেদনটি", "ওই প্রতিবেদনটি",
+    "এই ফাইন্ডিংটা", "ওই ফাইন্ডিংটা",
+)))
+BENGALI_ENGAGEMENT_REFERENCES = BENGALI_REPORT_REFERENCES + tuple(map(fold_intent, (
+    "এই মূল্যায়নটা", "ওই মূল্যায়নটা",
+)))
+BENGALI_REFERENCE_ACTIONS = tuple(map(fold_intent, ("সংক্ষেপে বলো", "সংক্ষেপে দাও", "সংক্ষিপ্ত করো")))
+TOPIC_RESET = re.compile(r"^(?:new topic|switch topics|নতুন বিষয়|প্রসঙ্গ বদলাই)\s*:\s*")
+VAGUE_ENGLISH = re.compile(
+    r"(?:please )?(?:(?:fix|debug|do|summarize|shorten) (?:it|this|that)"
+    r"|help with this|compare them"
+    r"|(?:summarize|shorten|revise) (?:this|that) (?:finding|report|assessment))"
+)
+GREETINGS = frozenset(map(fold_intent, ("hi", "hello", "হাই", "হ্যালো")))
 
 
-def engagement_domain(text):
-    return next((name for name, pattern in ENGAGEMENT if pattern.search(text)), None)
+def engagement_domains(text):
+    return (name for name, pattern in ENGAGEMENT if pattern.search(text))
 
 
-def recent_engagement(query, prior):
-    if not FOLLOW_UP.search(query):
-        return None
+def engagement_reference(text):
+    return bool(ENGAGEMENT_REFERENCE.search(text)) or any(
+        contains_phrase(text, phrase) for phrase in BENGALI_ENGAGEMENT_REFERENCES)
+
+
+def reference_only(text):
+    # Scope tags qualify access to context; they do not supply an antecedent.
+    text = fold_intent(re.sub(PROJECT_SCOPE, " ", text, flags=re.I)).rstrip(".!?।")
+    if reset := TOPIC_RESET.match(text):
+        text = text[reset.end():]
+        if not text:
+            return True
+    return (bool(VAGUE_ENGLISH.fullmatch(text)) or text in VAGUE_BENGALI
+            or any(text.startswith(phrase + " ") and text[len(phrase) + 1:] in BENGALI_REFERENCE_ACTIONS
+                   for phrase in BENGALI_ENGAGEMENT_REFERENCES))
+
+
+def history_for(query, prior, *, follow_up):
+    """Select eligible same-scope turns; a reference cannot jump a boundary."""
     scope = prompt_scope(query)
-    if scope is None:
-        return None
-    for row in reversed(prior[-6:]):
-        if row["role"] != "user":
+    if scope is None or TOPIC_RESET.match(fold_intent(query)):
+        return []
+    selected = []
+    for index, owner in enumerate(prior):
+        if owner["role"] != "user":
             continue
-        previous = row["text"]
-        if prompt_scope(previous) != scope or previous.lstrip().startswith("/"):
-            return None
-        return engagement_domain(previous)
+        answer = (prior[index + 1] if index + 1 < len(prior)
+                  and prior[index + 1]["role"] == "assistant" else None)
+        previous = owner["text"]
+        text = fold_intent(previous)
+        if reset := TOPIC_RESET.match(text):
+            selected.clear()
+            text = text[reset.end():]
+        if follow_up and (local_reply(previous) or text.rstrip(".!?।") in GREETINGS):
+            continue
+        if (prompt_scope(previous) == scope and not is_skill_request(previous)
+                and not is_research_request(previous) and not is_knowledge_request(previous)
+                and not is_grounded_history(previous)
+                and not (editorial_request(text, has_bengali(text)) and next(engagement_domains(text), None))
+                and not (follow_up and (answer is None or answer["text"] in {CLARIFY, CLARIFY_SKILL}))
+                and not (follow_up and not selected and reference_only(previous))):
+            selected.append(owner)
+            if answer is not None:
+                selected.append(answer)
+        elif follow_up:
+            selected.clear()
+    return selected
+
+
+def recent_engagement(prior):
+    # Reuse an explicit owner objective across at most two references.
+    for row in reversed(prior[::2][-3:]):
+        previous = fold_intent(row["text"])
+        domains = tuple(engagement_domains(previous))
+        if domains:
+            return domains[0] if len(domains) == 1 else None
+        if TOPIC_RESET.match(previous) or not engagement_reference(previous):
+            break
     return None
 
 
 def scoped_reference(domain, text):
     if domain == "penetration-testing" and re.search(r"\b(?:scope|authorization|rules)\b", text):
         return "scope-roe"
-    if domain == "bug-bounty" and re.search(r"\b(?:report|triage|finding|submission)\b", text):
+    if domain == "bug-bounty" and (re.search(r"\b(?:report|triage|finding|submission)\b", text)
+                                  or any(contains_phrase(text, phrase)
+                                         for phrase in BENGALI_REPORT_REFERENCES)):
         return "evidence-report"
     return None
 
@@ -106,6 +174,7 @@ EDITORIAL_SOURCE_BENGALI = tuple(fold_intent(phrase) + " " for phrase in (
 VAGUE_BENGALI = frozenset(map(fold_intent, (
     "এটা ঠিক করো", "এটা ঠিক করে দাও", "ওটা ঠিক করো", "ওটা ঠিক করে দাও",
     "এটা ডিবাগ করো", "ওটা ডিবাগ করো", "এটা করে দাও", "ওটা করে দাও",
+    "এটা সংক্ষেপে বলো", "ওটা সংক্ষেপে বলো", "এগুলোর তুলনা করো",
 )))
 BENGALI_ADVISORY = tuple((fold_intent(phrase), skill) for phrase, skill in (
     ("প্রমাণ যাচাই", "evidence-assessment"),
@@ -168,20 +237,21 @@ def has_bengali(text):
     return any("\u0980" <= char <= "\u09ff" for char in text)
 
 
-def classify(query, has_history=False, *, prior=()):
+def classify(query, *, prior=()):
     if is_research_request(query):
         return RequestPlan("deep-research", "deep research", domain="deep-research")
-    if query == "/kb" or query.startswith("/kb "):
+    if is_knowledge_request(query):
         return RequestPlan("knowledge", "external research")
     if is_skill_request(query):
         return RequestPlan("approved-skill", "explicit tool")
-    text = fold_intent(query)
+    text = TOPIC_RESET.sub("", fold_intent(query), count=1)
     bengali = has_bengali(text)
-    if not has_history and (re.fullmatch(
-        r"(?:please )?(?:fix it|fix this|debug this|do it|help with this|compare them)[.!?]?", text
-    ) or (bengali and text.rstrip(".!?।") in VAGUE_BENGALI)):
+    referential = reference_only(query)
+    named_reference = engagement_reference(text)
+    recent = history_for(query, prior, follow_up=True) if referential or named_reference else ()
+    if referential and not recent:
         return RequestPlan("clarify", "conversation")
-    domain = engagement_domain(text) or recent_engagement(query, prior)
+    domain = next(engagement_domains(text), None)
     skill, ambiguous = chat_selection(query, text, bengali)
     if (skill or ambiguous or domain) and editorial_request(text, bengali):
         return RequestPlan("direct", "conversation", isolated=True)
@@ -190,8 +260,6 @@ def classify(query, has_history=False, *, prior=()):
     if skill and SKILLS.entries[skill].get("grounded"):
         return RequestPlan("defensive-advisory", "security analysis", skill=skill,
                            domain=domain or "defensive-security")
-    skill = skill or scoped_reference(domain, text)
-
     hints = bengali_hints(query)
     category = plan_task(query, hints=hints).category
     if "debugging" in hints or re.search(r"\b(debug|traceback|stack trace|why (?:does|is) .{1,80}(?:fail|crash))\b", text):
@@ -206,6 +274,9 @@ def classify(query, has_history=False, *, prior=()):
         kind = "multi-step"
     else:
         kind = "direct"
+    if domain is None and named_reference and kind not in {"coding", "debugging", "research"}:
+        domain = recent_engagement(recent)
+    skill = skill or scoped_reference(domain, text)
     if domain is None:
         if kind in {"coding", "debugging"}:
             domain = "software-engineering"
@@ -302,7 +373,7 @@ def assemble(history, plan, *, memory="", knowledge="", references=(), budget):
 
 
 def prepare(history, plan, memory, knowledge, *, history_chars, budget, memory_limit,
-            memory_budget, knowledge_limit, artifact=None):
+            memory_budget, knowledge_limit, artifact=None) -> TurnPrompt | None:
     query = history[-1]["text"]
     if plan.isolated:
         # Text transforms must not broaden a misclassified advisory's context.
@@ -314,22 +385,20 @@ def prepare(history, plan, memory, knowledge, *, history_chars, budget, memory_l
     if plan.kind == "knowledge":
         evidence = knowledge.context(query[4:], knowledge_limit, compact=True)
         return assemble(history[-1:], plan, knowledge=evidence, budget=budget)
-    scope = prompt_scope(query)
-    prior = []
-    allowed = False
-    for row in history[:-1]:
-        if row["role"] == "user":
-            previous = row["text"]
-            allowed = (scope is not None and prompt_scope(previous) == scope
-                       and not is_skill_request(previous) and not is_research_request(previous)
-                       and previous != "/kb" and not previous.startswith("/kb ")
-                       and not is_grounded_history(previous))
-        if allowed:
-            prior.append(row)
+    referential = reference_only(query)
+    follow_up = referential or engagement_reference(fold_intent(query))
+    prior = history_for(query, history[:-1], follow_up=follow_up)
+    # A benign current route must not unmask retained history from an older
+    # security turn. Redact saved excerpts without changing stored messages.
+    prior = [dict(row, text=redact_evidence(row["text"])) for row in prior]
     selected = select_history([*prior, history[-1]], history_chars)
     records = memory.context(query, selected, memory_limit, memory_budget) if memory_limit and memory_budget else ""
     references = tuple(dict.fromkeys(SKILLS.references_for(plan.skill)))
-    return assemble(selected, plan, memory=records, references=references, budget=budget)
+    prompt = assemble(selected, plan, memory=records, references=references, budget=budget)
+    # The budget may keep older anecdotes but not the latest referent pair.
+    if referential and (not prior or not any(row is prior[-1] for row in prompt.history)):
+        return None
+    return prompt
 
 
 @dataclass(frozen=True)

@@ -91,7 +91,7 @@ def measure(root, server, provider, samples):
     history = [{"role": role, "text": f"Turn {index}: " + ("fixture context " * 15)}
                for index in range(HISTORY_PAIRS) for role in ("user", "assistant")]
     history.append({"role": "user", "text": REPORT})
-    plan = classify(REPORT, has_history=True)
+    plan = classify(REPORT)
     references = tuple(registry.references(REPORT))
     memory = engine.memory.context(REPORT, history, 3, 1200)
     values, sizes = defaultdict(list), defaultdict(list)
