@@ -16,6 +16,7 @@ app/conversation/__init__.py
 app/conversation/advisory_versions.py
 app/conversation/artifact_adapters.py
 app/conversation/artifact_imports.py
+app/conversation/artifact_inspection.py
 app/conversation/auth.py
 app/conversation/backup.py
 app/conversation/context.py
@@ -89,6 +90,7 @@ config/skills/remediation-guidance/SKILL.md
 config/skills/scope-roe/LICENSE
 config/skills/scope-roe/SKILL.md
 config/skills/secure-code-review/SKILL.md
+config/skills/security-log-review/SKILL.md
 config/skills/threat-modeling/SKILL.md
 config/skills/vulnerability-interpretation/SKILL.md
 config/skills/web-security-review/SKILL.md

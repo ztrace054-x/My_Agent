@@ -14,7 +14,7 @@ from .memory import PROJECT_SCOPE, prompt_scope
 from .skill_execution import ExecutionError, execute, operation_id
 from .task_language import bengali_hints, fold_intent
 from .tokenizer import contains_phrase
-from .workspace_tools import metadata, valid_output
+from .workspace_tools import ARTIFACT_NAMES, metadata, valid_output
 
 PROMPT_VERSION = "sora.turn.v1"
 CLARIFY = "What should I work on? Please share the goal and the relevant text, options, or error."
@@ -302,14 +302,14 @@ def assemble(history, plan, *, memory="", knowledge="", references=(), budget):
 
 
 def prepare(history, plan, memory, knowledge, *, history_chars, budget, memory_limit,
-            memory_budget, knowledge_limit):
+            memory_budget, knowledge_limit, artifact=None):
     query = history[-1]["text"]
     if plan.isolated:
         # Text transforms must not broaden a misclassified advisory's context.
         row = {"role": "user", "text": redact_evidence(re.sub(PROJECT_SCOPE, " ", query, flags=re.I))}
         return assemble([row], plan, budget=budget)
     if plan.kind == "defensive-advisory":
-        row, evidence = prompt_inputs(SKILLS, plan.skill, query, knowledge, knowledge_limit)
+        row, evidence = prompt_inputs(SKILLS, plan.skill, query, knowledge, knowledge_limit, artifact=artifact)
         return assemble([row], plan, knowledge=evidence, budget=budget)
     if plan.kind == "knowledge":
         evidence = knowledge.context(query[4:], knowledge_limit, compact=True)
@@ -332,8 +332,18 @@ def prepare(history, plan, memory, knowledge, *, history_chars, budget, memory_l
     return assemble(selected, plan, memory=records, references=references, budget=budget)
 
 
+@dataclass(frozen=True)
+class ArtifactReview:
+    skill: str
+    question: str
+    evidence: dict
+
+
 def skill_answer(journal, conversation, query, control):
-    value = query.removeprefix("/skill ")
+    value, _, question = query.removeprefix("/skill ").partition(" review ")
+    question = question.strip()
+    if value != query.removeprefix("/skill ") and not question:
+        return "Add a review question after the approved operation ID."
     try:
         operation = operation_id(value)
     except ExecutionError:
@@ -345,6 +355,8 @@ def skill_answer(journal, conversation, query, control):
         if grant is None:
             return APPROVAL_REQUIRED
         plan, approval = grant
+        if question and not all(tool in ARTIFACT_NAMES for tool in plan.steps):
+            return "This operation provides a local result without a grounded review."
         control.check()
         result = execute(plan, approval, journal, stop_requested=control.event.is_set)
     except (ExecutionError, OSError, sqlite3.Error, ValueError, TypeError, KeyError):
@@ -368,6 +380,17 @@ def skill_answer(journal, conversation, query, control):
         output = step["output"]
         if name == "file-sha256":
             lines.append(f"- SHA-256: `{output['sha256']}`")
+        elif name in ARTIFACT_NAMES:
+            if output["sha256"] != plan.artifact_sha256:
+                return TOOL_FAILED
+            summary = "\n".join(f"{key.replace('_', ' ').capitalize()}: {value}"
+                                for key, value in sorted(output.items()) if key != "sha256")
+            if question:
+                evidence = {"name": "Approved local inspection", "heading": name, "version": output["sha256"],
+                            "document": operation, "chunk_id": name, "url": None, "body": summary}
+                return ArtifactReview(plan.skill, question, evidence)
+            lines.extend((f"- Operation: `{operation}`", f"- SHA-256: `{output['sha256']}`",
+                          *(f"- {line}" for line in summary.splitlines())))
         else:
             unit = "line" if output["lines"] == 1 else "lines"
             lines.append(f"- Text size: {output['bytes']} bytes, {output['lines']} {unit}")

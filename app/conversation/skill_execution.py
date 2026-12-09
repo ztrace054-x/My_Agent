@@ -19,8 +19,8 @@ from .auth import private_directory, private_file
 from .skills import Registry
 from .tool_policy import ToolPolicy
 from .workspace_tools import (
-    MAX_OUTPUT, PROFILES, READ_PERMISSION, TOOLS, TOOL_SECONDS, private_dir,
-    valid_arguments, valid_output, valid_path,
+    ARTIFACT_NAMES, MAX_OUTPUT, PROFILES, READ_PERMISSION, TOOLS, TOOL_SECONDS, private_dir,
+    valid_arguments, valid_output,
 )
 
 WORKER = Path(__file__).with_name("workspace_tools.py").resolve()
@@ -52,9 +52,13 @@ class Plan:
     path: str
     steps: tuple[str, ...]
     version: int = 1
+    artifact_sha256: str | None = None
 
     def digest(self):
-        return hashlib.sha256(json.dumps(asdict(self), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        fields = asdict(self)
+        if self.artifact_sha256 is None:
+            del fields["artifact_sha256"]
+        return hashlib.sha256(json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 @contextmanager
@@ -67,7 +71,7 @@ def workspace_fd(path):
         os.close(fd)
 
 
-def plan_task(registry, intent, workspace, path, operation):
+def plan_task(registry, intent, workspace, path, operation, *, artifact_sha256=None):
     if os.getuid() == 0:
         raise ExecutionError("non_root_owner_required")
     skill = registry.select(intent)
@@ -75,13 +79,13 @@ def plan_task(registry, intent, workspace, path, operation):
     steps = tuple(entry.get("execution", ()))
     if not steps or steps != PROFILES.get(skill):
         raise ExecutionError("no_supported_execution_profile")
-    if not valid_path(path):
-        raise ExecutionError("invalid_workspace_path")
+    if not valid_plan_input(steps, path, artifact_sha256):
+        raise ExecutionError("invalid_workspace_path_or_checksum")
     root = Path(workspace).resolve(strict=True)
     with workspace_fd(root) as fd:
         info = os.fstat(fd)
     return Plan(operation_id(operation), os.getuid(), skill, str(root),
-                info.st_dev, info.st_ino, path, steps)
+                info.st_dev, info.st_ino, path, steps, artifact_sha256=artifact_sha256)
 
 
 @dataclass(frozen=True)
@@ -252,10 +256,15 @@ def invoke(tool, fd, path, cancelled, *, expected_sha256=None, timeout=TOOL_SECO
                     pass
 
 
+def valid_plan_input(steps, path, sha256):
+    args = {"path": path, "expected_sha256": sha256}
+    return all(valid_arguments(tool, args) for tool in steps)
+
+
 def check_approval(plan, approval):
     operation_id(plan.operation)
     if (plan.version != 1 or plan.steps != PROFILES.get(plan.skill)
-            or not valid_path(plan.path) or approval.plan != plan
+            or not valid_plan_input(plan.steps, plan.path, plan.artifact_sha256) or approval.plan != plan
             or not all(POLICY.authorize(tool, str(plan.owner), plan.operation, approval).allowed
                        for tool in plan.steps)):
         raise ExecutionError("permission_or_approval_required")
@@ -275,7 +284,7 @@ def execute(plan, approval, journal, *, dispatch=invoke, stop_requested=None):
     def cancelled():
         return (stop_requested is not None and stop_requested()) or journal.cancelled(plan.operation)
 
-    expected = None
+    expected = plan.artifact_sha256
     try:
         with workspace_fd(plan.workspace) as fd:
             info = os.fstat(fd)
@@ -288,7 +297,8 @@ def execute(plan, approval, journal, *, dispatch=invoke, stop_requested=None):
                     raise ExecutionError("permission_or_approval_required")
                 journal.event(plan.operation, "tool_started", tool)
                 output = dispatch(tool, fd, plan.path, cancelled, expected_sha256=expected)
-                if not valid_output(tool, output):
+                if (not valid_output(tool, output)
+                        or (tool in ARTIFACT_NAMES and output["sha256"] != expected)):
                     raise ExecutionError("invalid_tool_output")
                 expected = output.get("sha256")
                 result["steps"].append({"tool": tool, "output": output})
@@ -321,6 +331,7 @@ def main():
         command.add_argument("workspace", type=Path)
         command.add_argument("path")
         command.add_argument("--operation", required=True)
+        command.add_argument("--artifact-sha256")
         if name in ("run", "grant"):
             command.add_argument("--approve-plan", required=True)
             command.add_argument("--allow-workspace-read", action="store_true")
@@ -338,7 +349,8 @@ def main():
             operation = operation_id(args.operation)
             result = getattr(journal, args.command)(operation)
         else:
-            plan = plan_task(Registry(), args.intent, args.workspace, args.path, args.operation)
+            plan = plan_task(Registry(), args.intent, args.workspace, args.path, args.operation,
+                             artifact_sha256=args.artifact_sha256)
             if args.command == "plan":
                 result = asdict(plan) | {"approval_digest": plan.digest(), "permissions": [READ_PERMISSION]}
             else:

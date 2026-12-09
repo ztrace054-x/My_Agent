@@ -235,7 +235,7 @@ def zap_json(obj):
             yield zap_issue(host, issue.get("alert"), risk, description, str(rule), cwe)
 
 
-def har(obj):
+def har_transactions(obj):
     log = mapping(obj.get("log"))
     if log.get("version") != "1.2":
         raise InvalidArtifact
@@ -249,6 +249,11 @@ def har(obj):
         status = integer(mapping(entry.get("response")).get("status"), 0, 599)
         if 0 < status < 100:
             raise InvalidArtifact
+        yield host, method, status
+
+
+def har(obj):
+    for host, method, status in har_transactions(obj):
         yield observation(host, "Recorded HTTP traffic",
                           "An owner-supplied HAR recorded HTTP traffic for this target.",
                           f"Recorded method: {method}\nRecorded response status: {status or 'Unavailable'}")

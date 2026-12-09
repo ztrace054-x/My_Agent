@@ -107,6 +107,7 @@
   },
   {
     "name": "web-security-review",
+    "execution": ["inspect-http"],
     "description": "Review browser-facing application controls.",
     "triggers": [
       "web security review",
@@ -171,6 +172,7 @@
   },
   {
     "name": "secure-code-review",
+    "execution": ["inspect-source"],
     "description": "Review supplied code excerpts for defensive fixes with precise provenance.",
     "triggers": [
       "secure code review",
@@ -187,6 +189,7 @@
   },
   {
     "name": "dependency-security-review",
+    "execution": ["inspect-manifest"],
     "description": "Compare installed dependency evidence with versioned advisories.",
     "triggers": [
       "dependency security review",
@@ -203,6 +206,7 @@
   },
   {
     "name": "configuration-review",
+    "execution": ["inspect-configuration"],
     "description": "Review effective security configuration and boundary assumptions.",
     "triggers": [
       "security configuration review",
@@ -231,6 +235,19 @@
     "version": "1.0",
     "compatibility": "text-only-v1",
     "grounded": true,
+    "identifiers": []
+  },
+  {
+    "name": "security-log-review",
+    "description": "Review recorded security event classifications and evidence gaps.",
+    "triggers": ["security log review", "review security logs"],
+    "dependencies": [],
+    "source": "SORA project, independently authored",
+    "license": "Local project use; no upstream material",
+    "version": "1.0",
+    "compatibility": "text-only-v1",
+    "grounded": true,
+    "execution": ["inspect-security-log"],
     "identifiers": []
   }
 ]

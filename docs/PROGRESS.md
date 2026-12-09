@@ -81,3 +81,11 @@ Append one entry per merged PR; newest last. Status lives here and in [HANDOFF.m
 - Open for review · Add a consent-gated owner-run evaluation for live providers and knowledge connectors, grounded retrieval, Deep Research and approved local workflows. See [Optional owner-run live evaluation](SORA_AGENT_EVALUATION.md#optional-owner-run-live-evaluation).
 - Open for review · Restore the release allowlist's canonical order and include the current runtime imports; run the release gate for relevant main changes. Check the same HTTPS origin in service preflight and at startup, require expected startup probe statuses, and document [owner-run production acceptance](SORA_PRODUCTION_ACCEPTANCE.md#owner-run-acceptance-for-the-reviewed-candidate).
 - Open for review · Add eight [specialized defensive reviews](SORA_SKILL_EXECUTION.md#specialized-defensive-reviews) using the bounded shared-evidence route, with English/Bengali cues and no executable authority.
+
+### Controlled local artifact inspection
+
+Added checksum-bound plans for Python source, dependency manifests, JSON settings,
+sanitized HAR and structured security logs. The local worker emits typed counters
+with checksum provenance. Conversation-granted operations can explicitly use
+those summaries in the matching grounded skill alongside shared Knowledge Base
+and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md).
