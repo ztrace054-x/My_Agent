@@ -125,3 +125,8 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - Open for review · Connect scoped assessment guidance to current local task
   checkpoints and existing finding, report, and lesson actions. Reject stale
   checkpoints on both manual and workflow reference retrieval.
+
+- Open for review · Record the [PR #66 practical evaluation](SORA_AGENT_EVALUATION.md#practical-evaluation-after-pr-66).
+  Add bounded multilingual incident and Memory checks to the existing live harness,
+  and count unsupported citations before validation. The offline checks passed.
+  The live Gemini run remains with the owner.
