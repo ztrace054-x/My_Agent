@@ -97,3 +97,9 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - Open for review · Add [local professional report exports](SORA_SECURITY_WORKSPACES.md#local-report-exports) with evidence-linked templates, bounded remediation guidance, and explicit snapshot approval.
 
 - Open for review · Add [private assessment lessons](SORA_SECURITY_WORKSPACES.md#owner-approved-assessment-lessons) with verified-source provenance, correction history, rollback and separately bounded skill-aware retrieval.
+
+
+- Open for review · Integrate installed skills, locally granted inspections,
+  reviewed knowledge packs, scoped assessment guidance, report downloads, and
+  private lesson revisions into the existing SORA views. Use authenticated
+  catalog routes and the existing grant, snapshot, and workspace APIs.

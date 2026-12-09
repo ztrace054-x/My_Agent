@@ -38,8 +38,8 @@ included. The text-only release bundle stores font files in base64. The server
 serves their decoded bytes under the same-origin font content policy.
 
 For the browser integration check, run `python3.12 web/qa/fixture_server.py`
-from the repository root with the Python test environment. Start a separate
+from the repository root as a non-root user with the Python test environment. Start a separate
 Chromium profile with local remote debugging enabled on port 9222. Run
 `node web/qa/conversation.mjs` from the repository root. Override
 `SORA_QA_PORT` and `SORA_QA_DEBUG_PORT` when using other ports. This runs
-against a temporary database and fixture providers.
+against a temporary database, fixture providers, and a one-file local inspection grant.

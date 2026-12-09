@@ -123,12 +123,19 @@ observation, or owner decision is created, and nothing runs on a target.
   Memory is project-wide context, not evidence about the selected target.
   These reads stay local. There are no model calls or network requests.
 
-Offline checks use synthetic workspace data to exercise priority, duplicate
-evidence, stale decisions, partial windows, context isolation, and changes to
-authorization. The existing UI is unchanged; this is an owner API lookup,
-not a browser feature or an automated assessment.
+In **Workspaces**, open **Assessment guidance and reports**, select a
+registered target, and choose **Load assessment guidance**. Background
+references and private lessons have separate opt-in controls and require a focus.
+Coverage describes the stored record window. Finding links open the existing
+Analysis view. The lookup runs locally without a model or target connection.
 
 ## Owner-approved assessment lessons
+
+In **Findings**, open **Analyze** and expand **Private assessment lessons**.
+Review the revision history, then explicitly approve a new lesson, correction,
+or restored wording against the current verified finding. Enter an expiry in
+UTC. Use **Include matching private lessons for this target** in Workspaces
+to review relevant lessons alongside assessment guidance.
 
 Lessons record an owner's reusable **defensive process guidance**, not facts
 about a system. The owner supplies the wording and reason. Nothing is learned
@@ -182,8 +189,14 @@ correction, rollback, expiry, evidence changes, and target isolation.
 
 ## Local report exports
 
-Use the existing owner session and API headers. Both operations require a
-current, exact-target grant for `assessment_plan` and `evidence_review`.
+In **Workspaces**, open **Assessment guidance and reports** and select a target
+under **Assessment report**. Generate and review the full Markdown draft.
+Explicitly approve its snapshot to unlock the Markdown and JSON downloads,
+which save the finalized report and receipt locally. Changing the form clears
+the displayed draft. A stale snapshot or revoked grant requires a fresh draft.
+
+Both operations require a current, exact-target grant for `assessment_plan`
+and `evidence_review`. API clients use the existing owner session and headers.
 
 1. POST `{}` to `/{project}/targets/{target}/report/draft`. The response has
    `report` (structured JSON), `markdown` (marked draft), `snapshot`, and
@@ -224,7 +237,7 @@ entry is eligible or submit it.
   valid evidence records per finding; caps and incomplete windows are
   disclosed. Raw authorization text and artifacts are excluded. Redaction is
   best effort: the owner must still review every export before sharing it.
-  There is no UI change or automatic submission.
+  Downloads stay on the owner's device. Submission is a separate owner action.
 
 ## Import security artifacts
 

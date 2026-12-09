@@ -11,6 +11,11 @@ Use [defensive assessment guidance](SORA_SECURITY_WORKSPACES.md#defensive-assess
 Use [local report exports](SORA_SECURITY_WORKSPACES.md#local-report-exports) for owner-approved Markdown and JSON.
 Use [owner-approved assessment lessons](SORA_SECURITY_WORKSPACES.md#owner-approved-assessment-lessons) to retrieve private guidance from reviewed evidence.
 
+The custom UI exposes skills and previously granted inspections in chat help,
+pack previews and indexing in Knowledge Base, target guidance and exports in
+Workspaces, and private lesson revisions in finding Analysis. Local inspection
+plans and grants remain CLI operations.
+
 ## Repository map
 
 - `.github/` — backend CI and release validation.

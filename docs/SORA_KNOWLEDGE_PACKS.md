@@ -17,7 +17,14 @@ shared, refreshed, downloaded, or executed.
 
 ## Owner workflow
 
-Run from the reviewed checkout or release with the same database as SORA.
+In **Knowledge Base**, expand **Cybersecurity knowledge packs**. Select a
+pack and preview its complete note, source, revision, review dates, rights and
+checksum. Approve indexing for local search. Sharing quoted excerpts with the
+model and replacing an indexed copy are separate choices. To change sharing
+on an existing copy, preview it again and explicitly select replacement and
+the desired sharing setting.
+
+The CLI is available from the reviewed checkout or release with the same database as SORA.
 Inspect `config/knowledge-packs/<id>.md` and its catalog entry before import.
 
 ```sh

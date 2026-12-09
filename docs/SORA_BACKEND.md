@@ -50,9 +50,19 @@ no model calls and leave execution policy in the backend.
 
 ## Skills and permissions
 
-config/skills/catalog.json records descriptions, triggers, dependencies, compatibility, authorship, license and version. The loader validates metadata and cycles and reads only the activated text and its dependencies. Longest matching trigger wins, with a deterministic name tie-break. References have lower precedence than the system message. The installed evidence-report skill is independently authored for analysis of supplied material and remediation. The file format follows the metadata-plus-Markdown convention described at https://agentskills.io/specification. Imported executable packages are unsupported. The loader logs selected names and versions. No executable tools are registered on the conversation path.
+config/skills/catalog.json records descriptions, triggers, dependencies, compatibility, authorship, license and version. The loader validates metadata and cycles and reads only the activated text and its dependencies. Longest matching trigger wins, with a deterministic name tie-break. References have lower precedence than the system message. The installed evidence-report skill is independently authored for analysis of supplied material and remediation. The file format follows the metadata-plus-Markdown convention described at https://agentskills.io/specification. Imported executable packages are unsupported. The loader logs selected names and versions. Explicit conversation grants are required for the fixed local inspection profiles.
 
 Chat skill selection cannot authorize execution. When enabled, an exact `/skill` command can dispatch a fixed text artifact operation after the owner issues a local, expiring approval for the conversation. The executor revalidates the exact plan, and the conversation validates and formats the allowlisted tool output locally. Provider prompts contain neither tool definitions nor local command history. See [SORA skill execution](SORA_SKILL_EXECUTION.md).
+
+Owner-authenticated browser discovery uses `GET /api/v1/skills` for
+installed skill metadata, fixed tool contracts, and the conversation inspection
+enabled flag. Knowledge pack discovery
+uses `GET /api/v1/kb/packs`. A reviewed pack's metadata and text are available at
+`GET /api/v1/kb/packs/{id}`. Index that exact preview with
+`POST /api/v1/kb/packs/{id}` using `sha256`, `approve: true`, and explicit boolean
+`share` and `replace` choices. This uses the normal owner session and POST
+origin checks. The HTTP routes have no filesystem-path, download, or local
+grant inputs.
 
 ## Verification and remaining work
 
