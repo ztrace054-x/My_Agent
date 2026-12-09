@@ -104,5 +104,133 @@
     "compatibility": "text-only-v1",
     "grounded": true,
     "identifiers": []
+  },
+  {
+    "name": "web-security-review",
+    "description": "Review browser-facing application controls.",
+    "triggers": [
+      "web security review",
+      "review web security",
+      "ওয়েব নিরাপত্তা পর্যালোচনা"
+    ],
+    "dependencies": [],
+    "source": "SORA project, independently authored",
+    "license": "Local project use; no upstream material",
+    "version": "1.0",
+    "compatibility": "text-only-v1",
+    "grounded": true,
+    "identifiers": []
+  },
+  {
+    "name": "api-security-review",
+    "description": "Review documented API contracts and server-side enforcement.",
+    "triggers": [
+      "api security review",
+      "review api security",
+      "এপিআই নিরাপত্তা পর্যালোচনা"
+    ],
+    "dependencies": [],
+    "source": "SORA project, independently authored",
+    "license": "Local project use; no upstream material",
+    "version": "1.0",
+    "compatibility": "text-only-v1",
+    "grounded": true,
+    "identifiers": []
+  },
+  {
+    "name": "authentication-review",
+    "description": "Review authentication, account recovery, and session lifecycle.",
+    "triggers": [
+      "authentication review",
+      "review authentication",
+      "প্রমাণীকরণ পর্যালোচনা"
+    ],
+    "dependencies": [],
+    "source": "SORA project, independently authored",
+    "license": "Local project use; no upstream material",
+    "version": "1.0",
+    "compatibility": "text-only-v1",
+    "grounded": true,
+    "identifiers": []
+  },
+  {
+    "name": "access-control-review",
+    "description": "Review server-side permission boundaries and tenant separation.",
+    "triggers": [
+      "access control review",
+      "review access control",
+      "প্রবেশাধিকার পর্যালোচনা"
+    ],
+    "dependencies": [],
+    "source": "SORA project, independently authored",
+    "license": "Local project use; no upstream material",
+    "version": "1.0",
+    "compatibility": "text-only-v1",
+    "grounded": true,
+    "identifiers": []
+  },
+  {
+    "name": "secure-code-review",
+    "description": "Review supplied code excerpts for defensive fixes with precise provenance.",
+    "triggers": [
+      "secure code review",
+      "review code for security",
+      "নিরাপদ কোড পর্যালোচনা"
+    ],
+    "dependencies": [],
+    "source": "SORA project, independently authored",
+    "license": "Local project use; no upstream material",
+    "version": "1.0",
+    "compatibility": "text-only-v1",
+    "grounded": true,
+    "identifiers": []
+  },
+  {
+    "name": "dependency-security-review",
+    "description": "Compare installed dependency evidence with versioned advisories.",
+    "triggers": [
+      "dependency security review",
+      "review dependency security",
+      "নির্ভরতা নিরাপত্তা পর্যালোচনা"
+    ],
+    "dependencies": [],
+    "source": "SORA project, independently authored",
+    "license": "Local project use; no upstream material",
+    "version": "1.0",
+    "compatibility": "text-only-v1",
+    "grounded": true,
+    "identifiers": []
+  },
+  {
+    "name": "configuration-review",
+    "description": "Review effective security configuration and boundary assumptions.",
+    "triggers": [
+      "security configuration review",
+      "review security configuration",
+      "নিরাপত্তা কনফিগারেশন পর্যালোচনা"
+    ],
+    "dependencies": [],
+    "source": "SORA project, independently authored",
+    "license": "Local project use; no upstream material",
+    "version": "1.0",
+    "compatibility": "text-only-v1",
+    "grounded": true,
+    "identifiers": []
+  },
+  {
+    "name": "threat-modeling",
+    "description": "Build a defensive, evidence-first picture of assets and trust boundaries.",
+    "triggers": [
+      "threat modeling review",
+      "model threats",
+      "হুমকি মডেলিং পর্যালোচনা"
+    ],
+    "dependencies": [],
+    "source": "SORA project, independently authored",
+    "license": "Local project use; no upstream material",
+    "version": "1.0",
+    "compatibility": "text-only-v1",
+    "grounded": true,
+    "identifiers": []
   }
 ]

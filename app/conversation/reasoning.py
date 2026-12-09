@@ -119,6 +119,12 @@ EXPLICIT_ADVISORY_CUES = (
     "cve analysis", "cwe analysis", "remediation guidance", "security remediation",
     "mitigation guidance",
 )
+# Catalog cues for these specializations are review requests, not broad topics.
+# Treat them like explicit advisory cues, including the Bengali catalog phrases.
+DEFENSIVE_REVIEW_SKILLS = frozenset({
+    "web-security-review", "api-security-review", "authentication-review", "access-control-review",
+    "secure-code-review", "dependency-security-review", "configuration-review", "threat-modeling",
+})
 ADVISORY_ACTION = re.compile(
     r"\b(?:review|analy[sz]e|interpret|assess) (?:an? |the |this |that )?security advisory\b"
 )
@@ -141,7 +147,8 @@ def chat_selection(query, text, bengali):
     matches = SKILLS.trigger_matches(text)
     actionable = {
         name for trigger, name in matches
-        if SKILLS.entries[name].get("grounded") and trigger.startswith(EXPLICIT_ADVISORY_CUES)
+        if SKILLS.entries[name].get("grounded")
+        and (name in DEFENSIVE_REVIEW_SKILLS or trigger.startswith(EXPLICIT_ADVISORY_CUES))
     }
     if bengali:
         actionable.update(skill for phrase, skill in BENGALI_ADVISORY
