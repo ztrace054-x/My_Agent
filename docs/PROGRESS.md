@@ -164,3 +164,7 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   with held dictation, editable drafts, English and Bengali capability checks,
   and cancellable playback through device voices. Keep sending and streaming
   on the existing authenticated chat path.
+
+- Open for review · Add opt-in, workspace-bound MCP discovery and resource reads
+  with exact destination approval, bounded transport, and redacted owner-only
+  output. MCP cannot install servers, run tools, or populate model context.

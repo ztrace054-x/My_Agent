@@ -12,7 +12,7 @@ import re
 
 from . import assessment_lessons, assessment_reporting
 from .artifact_adapters import MAX_ARTIFACT_BODY
-from . import artifact_review
+from . import artifact_review, mcp_readonly
 from .artifact_imports import attach, request_data, valid_evidence
 from .assessment_guidance import FINDING_LIMIT, finding_handoff, finding_progress, methodology, summarize
 from .finding_triage import assess, imported_observation
@@ -678,6 +678,15 @@ def route(handler, engine, path, query):
             return handler.reply(200, workspaces.project(project))
         if method == "GET" and (item := re.fullmatch(r"records/(" + ID + ")", resource or "")):
             return handler.reply(200, workspaces.get(project, item[1]))
+        if resource == "mcp" and method == "GET":
+            workspaces.project(project)
+            return handler.reply(200, {"servers": [server.descriptor() for server in engine.mcp_servers
+                                                   if server.workspace == project]})
+        if resource in ("mcp/discover", "mcp/read") and method == "POST":
+            workspaces.project(project)
+            args = handler.body(mcp_readonly.MAX_REQUEST)
+            return handler.reply(200, mcp_readonly.run(engine, project, resource.split("/")[-1], args,
+                                                       handler.authorize, handler.correlation))
         if resource == "artifacts/review" and method == "POST":
             workspaces.project(project)
             args = handler.body(artifact_review.MAX_BODY)

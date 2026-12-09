@@ -176,6 +176,15 @@ class Control:
         raise error
 
 
+def connect_tls(conn, control):
+    """Track both raw and TLS sockets so cancellation interrupts the handshake."""
+    http.client.HTTPConnection.connect(conn)
+    conn.sock = conn._context.wrap_socket(conn.sock, server_hostname=conn.host,
+                                         do_handshake_on_connect=False)
+    control.track(conn.sock)
+    conn.sock.do_handshake()
+
+
 class PhaseDeadline:
     """Interrupt even a response that keeps its socket active with partial lines."""
     def __init__(self, control):
@@ -296,14 +305,7 @@ class ChatCompletions:
             conn.timeout = min(CONNECT_SECONDS, control.remaining())
             watchdog.set(phase, CONNECT_SECONDS)
             if isinstance(conn, http.client.HTTPConnection) and u.scheme == "https":
-                # Track the SSL socket before the handshake so cancellation can
-                # interrupt TLS setup as well as response reads.
-                http.client.HTTPConnection.connect(conn)
-                sock = conn._context.wrap_socket(conn.sock, server_hostname=u.hostname,
-                                                 do_handshake_on_connect=False)
-                conn.sock = sock
-                control.track(sock)
-                sock.do_handshake()
+                connect_tls(conn, control)
             else:
                 conn.connect()
                 control.track(conn.sock)
