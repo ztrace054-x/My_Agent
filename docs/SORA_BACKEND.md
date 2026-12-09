@@ -156,6 +156,13 @@ all returned content as untrusted data. Offline tests validate the wire
 contract and boundary checks, not a model's visual accuracy or resistance to
 every injection attempt.
 
+## Read-only MCP foundation
+
+The [owner MCP setup](SORA_MCP.md) documents the disabled-by-default
+workspace API for approved resource discovery and reads. MCP is not a chat
+skill or an executable tool source. Server data is never indexed or inserted
+into model context.
+
 ## Verification and remaining work
 
 Current integration results, measured local performance and limitations are recorded in [SORA Phase 21 acceptance](SORA_FINAL_ACCEPTANCE.md).

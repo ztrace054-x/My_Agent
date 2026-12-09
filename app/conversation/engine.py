@@ -1,6 +1,6 @@
 """Conversation orchestration. The review service has no dependency on this module."""
 import threading
-from contextlib import closing
+from contextlib import closing, contextmanager
 import os
 from .task_planner import TaskPlanner
 from .memory import Memory
@@ -24,12 +24,14 @@ from .skill_execution import Journal
 from .routing import VISION_CAPABILITY, TurnBudget, local_reply, prompt_size, requirements
 from .store import Problem, uid
 from .tool_policy import ToolPolicy
+from .mcp_readonly import load_servers
 from .context import context_budget
 
 class Engine:
     def __init__(self,store,router, *, max_workers=8):
         self.store,self.router=store,router
         self.max_workers = max_workers
+        self.mcp_servers = load_servers()
         self.context_chars = context_budget()
         self.prompt_bytes = prompt_budget()
         self.research_limits = ResearchLimits.from_env()
@@ -87,6 +89,23 @@ class Engine:
                     self.persist(mid, "failed", "capacity", correlation, "")
                     raise Problem(503, "capacity") from None
         return mid
+
+    @contextmanager
+    def mcp_control(self, timeout, authorize):
+        # Share the existing per-service worker budget and shutdown signals.
+        with self.lock:
+            if reason := self.readiness(inference=False):
+                raise Problem(503, reason)
+            if len(self.active) >= self.max_workers:
+                raise Problem(429, "capacity")
+            authorize()
+            ident, control = uid(), Control(timeout)
+            self.active[ident] = (control, threading.current_thread())
+        try:
+            yield control
+        finally:
+            with self.lock:
+                self.active.pop(ident)
 
     def review_image(self, image, approval, authorize, policy):
         # This path never assembles chat history, Memory, RAG, or workspace records.
