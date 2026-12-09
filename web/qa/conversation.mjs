@@ -4,14 +4,15 @@ import {mkdtemp, readdir, readFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {checkVoice, installVoiceFixture} from './voice.mjs';
+import {checkModels, checkWorkspaceCapabilities} from './capabilities.mjs';
 const debugPort=process.env.SORA_QA_DEBUG_PORT || '9222';
 const appPort=process.env.SORA_QA_PORT || '8001';
 let pages=[];
 for(let i=0;i<100&&!pages.length;i++){try{pages=(await(await fetch('http://127.0.0.1:'+debugPort+'/json/list')).json()).filter(target=>target.type==='page' && !target.url.startsWith('chrome-extension:'))}catch{} await new Promise(r=>setTimeout(r,200));}
 const ws=new WebSocket(pages[0].webSocketDebuggerUrl);
 await new Promise(r=>ws.onopen=r);
-let id=0,messagePosts=0;const pending=new Map(),urls=new Set(),errors=[],policyErrors=[];
-ws.onmessage=({data})=>{const msg=JSON.parse(data);if(msg.id){pending.get(msg.id)(msg);pending.delete(msg.id)}if(msg.method==='Network.requestWillBeSent'){const {url,method}=msg.params.request;urls.add(url);if(method==='POST'&&/\/conversations\/[^/]+\/messages$/.test(url))messagePosts++;}if(msg.method==='Log.entryAdded' && msg.params.entry.source==='security')policyErrors.push(msg.params.entry.text);if(msg.method==='Runtime.exceptionThrown')errors.push(msg.params.exceptionDetails.text);};
+let id=0,messagePosts=0;const pending=new Map(),urls=new Set(),errors=[],policyErrors=[],capabilityPosts=[];
+ws.onmessage=({data})=>{const msg=JSON.parse(data);if(msg.id){pending.get(msg.id)(msg);pending.delete(msg.id)}if(msg.method==='Network.requestWillBeSent'){const {url,method,postData}=msg.params.request;urls.add(url);if(method==='POST'&&/\/conversations\/[^/]+\/messages$/.test(url))messagePosts++;if(method==='POST'&&/\/workspaces\/[^/]+\/(?:artifacts\/review|mcp\/(?:read|discover))$/.test(url))capabilityPosts.push({url,body:JSON.parse(postData)});}if(msg.method==='Log.entryAdded' && msg.params.entry.source==='security')policyErrors.push(msg.params.entry.text);if(msg.method==='Runtime.exceptionThrown')errors.push(msg.params.exceptionDetails.text);};
 async function cmd(method,params={}){const key=++id;const result=new Promise(r=>pending.set(key,r));ws.send(JSON.stringify({id:key,method,params}));const msg=await result;if(msg.error)throw Error(JSON.stringify(msg.error));return msg.result;}
 async function js(expression){const r=await cmd('Runtime.evaluate',{expression,returnByValue:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);return r.result.value;}
 async function until(e){for(let i=0;i<60;i++){if(await js(e))return;await new Promise(r=>setTimeout(r,80));}throw Error('Timeout '+e+' at '+await js('location.href')+' '+JSON.stringify(errors));}
@@ -87,6 +88,13 @@ try {
   await send('Browser integration');
   await until("document.querySelector('#stream').textContent.includes('Synthetic reply') && document.querySelector('#stop').hidden");
   await checkVoice({cmd,js,until,click,fill,navigate,messagePosts:()=>messagePosts});
+  const beforeStyle = messagePosts;
+  await click('#chat-help');
+  await expand('Revise an earlier answer','#security-skills');
+  await action('Shorter','#security-skills');
+  assert.equal(await js("document.querySelector('#input').value"),'Make it shorter.');
+  assert.equal(messagePosts,beforeStyle);
+  await fill('#input','');
   await until("!!document.querySelector('#list .item')");
   await click('#new');
   await click('#list .item');
@@ -97,7 +105,8 @@ try {
   await until("document.querySelector('#stream').textContent.includes('cancelled') && !document.querySelector('#new').disabled");
 
   await navigate('models');
-  await until("document.querySelector('#provider-select').options.length===2 && !document.querySelector('#mSave').disabled");
+  await until("document.querySelector('#provider-select').options.length===3 && !document.querySelector('#mSave').disabled");
+  await checkModels({js,until,expand,submit});
   await js("document.querySelector('#provider-select').value='Fixture alternate'; document.querySelector('#mSave').click()");
   await until("document.querySelector('#modelName').textContent.includes('fixture-alternate')");
 
@@ -131,7 +140,8 @@ try {
   assert.equal(await js(`document.querySelector('${packAction} [name=approve]').validity.valueMissing`),true);
   await submit(packAction,{approve:true});
   await until("document.querySelector('#knowledge-body').textContent.includes('SORA-reference-api-resource-limits.md')");
-  assert(await js("[...document.querySelectorAll('#knowledge-body article')].some(el=>el.textContent.includes('SORA-reference-api-resource-limits.mdLocal search only'))"));
+  assert(await js("[...document.querySelectorAll('#knowledge-body article')].some(el=>el.textContent.includes('SORA-reference-api-resource-limits.md') && el.textContent.includes('Indexed pack · current') && el.textContent.includes('Local search only'))"));
+  assert(await js("[...document.querySelectorAll('#knowledge-body article')].some(el=>el.textContent.includes('SORA-reference-secure-code-review.md') && el.textContent.includes('Indexed pack · retired') && el.textContent.includes('Excluded from retrieval'))"));
 
   await navigate('chat');
   await click('#chat-help');
@@ -167,12 +177,13 @@ try {
   await navigate('manual');
   await until("!!document.querySelector('#workspace-body [name=kind]')");
   await form('kind',{kind:'pentest',name:'Local assessment'});
+  await until("document.querySelector('#workspace-body select').selectedOptions[0]?.text.includes('Local assessment')");
   await until("!!document.querySelector('#workspace-body [name=host]')");
   await form('host',{host:'example.org'});
   await until("document.querySelector('#workspace-body [name=target]')?.list?.options[0]?.label==='example.org'");
   await expand('Assessment guidance and reports','#workspace-body');
   await submit('#workspace-body form:has([name=include_lessons])');
-  await until("document.querySelector('#workspace-body details [role=status]').textContent.includes('authorization required')");
+  await until("document.querySelector('#workspace-body form:has([name=include_lessons]) [role=status]').textContent.includes('authorization required')");
   await form('notes',{title:'Denied plan',notes:'No grant'});
   await until("document.querySelector('#workspace-body').textContent.includes('authorization required')");
   await form('written_permission',{written_permission:'Fixture grant',rules_of_engagement:'Review supplied records',
@@ -221,7 +232,7 @@ try {
   await until("document.querySelector('#workspace-body').textContent.includes('Compare recorded page size limits.')");
   await until("document.querySelector('#workspace-body').textContent.includes('Recorded assessment coverage')");
   const report = '#workspace-body form:has([name=reference_query])';
-  const finalize = '#workspace-body details form:has([name=approve])';
+  const finalize = '#workspace-body form[data-report-approval]';
   await submit(report);
   await until("document.querySelector('#workspace-body pre')?.textContent.includes('DRAFT')");
   assert(!await js("[...document.querySelectorAll('#workspace-body button')].some(el=>el.textContent==='Download Markdown')"));
@@ -251,6 +262,8 @@ try {
   assert(!await js("document.querySelector('#aBody').textContent.includes('Page size review')"));
 
   assert.equal(await js("document.querySelector('#aBody').textContent.includes('Fixture evidence')"),false);
+  await checkWorkspaceCapabilities({js,until,expand,submit,click,fill,navigate,
+    posts:path=>capabilityPosts.filter(entry=>entry.url.includes(path))});
 
   await size(390,844);
   await navigate('chat');
@@ -267,7 +280,7 @@ try {
   const external = [...urls].filter(url=>!url.startsWith(origin+'/') &&
     !url.startsWith('blob:'+origin+'/') && !url.startsWith('data:image/') && url!=='data:,');
   assert.deepEqual(external,[]);
-  console.log('PASS real owner auth, chat history, SSE and cancellation, controlled local voice, provider switching, Knowledge Base, cited RAG and research, workspace scope, findings, evidence isolation, approved inspections, knowledge packs, assessment guidance, private lesson revisions, approved exports, mobile history, and local assets');
+  console.log('PASS authenticated chat, voice, local provider recommendations, pack lifecycle, private project review, approved artifact and MCP previews, remediation evidence navigation, existing workspace workflows, and mobile layout');
 } catch(error) {
   console.error(await js("[...document.querySelectorAll('#mNote,#chat-status,#stream .msg:last-child,#workspace-body [role=status],#aBody [role=status]')].map(el=>el.textContent).filter(Boolean)"));
   throw error;

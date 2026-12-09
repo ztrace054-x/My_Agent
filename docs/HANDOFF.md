@@ -112,6 +112,11 @@ checks reference provenance and publication-time freshness without a model.
 [Owner Memory](PHASE4_MEMORY.md#owner-interface) documents structured goals,
 preferences, metadata-only revision history, and private hypotheses.
 
+The [custom UI guide](../web/README.md#review-tools-in-workspaces) locates
+private project reviews, artifact previews and approved MCP reads. The
+Models view previews local recommendations, and Knowledge Base shows pack
+eligibility.
+
 ## Workflow
 
 - Fetch the remote that carries `main` and create a branch per task from its current head. Use a separate worktree when the owner's checkout has edits.

@@ -12,22 +12,45 @@ assets run without Node.
   widths. Cloud providers require explicit context approval before sending.
 - **Models** switches among server-configured providers and models for new
   turns. Reasoning adds an instruction to the turn. Independent model slots
-  per mode are unavailable.
+  per mode are unavailable. **Provider recommendation** checks a standalone
+  draft against local profiles and budgets. The preview does not contact a
+  provider or change the selection.
 - **Knowledge Base** uploads, searches, and deletes approved local documents.
   Sharing is opt-in. Use `/kb <question>` for cited answers from shared
   documents and **Deep Research** for bounded, cited research. English
   Wikipedia search depends on the server's `SORA_RESEARCH_WEB` setting.
+  Indexed packs display their revision and eligibility. Retire a pack with
+  the existing local Knowledge Base CLI.
 - **Workspaces** supports Penetration Testing and Bug Bounty records,
   registered targets, written authorization and Rules of Engagement, scope
   checks, plans, findings, and audit history. Choose a suggested target or
   paste its ID from Workspace records. Resolve project context here to
   inspect notes and scoped memory, optionally with shared Knowledge Base
-  matches. Review findings and attach text evidence in **Findings**.
+  matches. Review findings and attach text evidence in **Findings**. Report
+  drafts link exported related observations back to their source findings.
 - Automated finding analysis and active target testing are unavailable.
   Workspace context is resolved separately from chat.
 
 See [Deep Research](../docs/SORA_DEEP_RESEARCH.md) and
 [Security Workspaces](../docs/SORA_SECURITY_WORKSPACES.md) for backend behavior.
+
+## Review tools in Workspaces
+
+- **Private project review** reads recorded progress, next actions or decisions
+  for one exact project slug or workspace ID. It stays outside chat. Record and
+  edit plans through the [owner Memory CLI](../docs/SORA_PERSONAL_PLANNING.md).
+- **Artifact review** previews supported documents, reports and opaque RGB PNGs.
+  Local review is temporary. Import a report separately to attach evidence under
+  a registered target's current scope. If the active model has an approved
+  vision profile, review the selected PNG and destination before separately
+  approving transmission. Model observations and interpretations are unverified.
+- **Read-only MCP resources** lists the approved endpoints and pinned addresses
+  for the selected workspace. Approve discovery and reads separately. Returned
+  resource text is displayed literally. Configuration and revocation use the
+  [existing owner setup](../docs/SORA_MCP.md).
+
+In AI Chat, open chat help for editable response-style drafts. They use the
+same explicit Send and provider consent flow as typed messages.
 
 ## Voice in AI Chat
 
@@ -69,3 +92,5 @@ against a temporary database, fixture providers, and a one-file local inspection
 Voice checks inject browser speech doubles to exercise hold and release, draft
 editing, language and local-service gating, permission denial, and playback
 cancellation. They require neither microphone access nor an installed voice.
+The capability checks use a scripted image provider, a scripted MCP exchange,
+and local fixtures for artifact extraction, Memory, lifecycle and report links.

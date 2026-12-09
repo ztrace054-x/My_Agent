@@ -147,7 +147,7 @@ def test_owner_provider_switch(service, caplog, monkeypatch):
     status, _, data = req("GET", "provider", cookie=cookie)
     assert status == 200
     assert json.loads(data) == {"provider": initial.name, "model": initial.model,
-                                "state": "DISCONNECTED", "available": available}
+                                "state": "DISCONNECTED", "available": available, "vision_available": False}
     assert req("POST", "provider", target, cookie, {"X-MY-Agent": "0"})[0] == 403
     assert req("POST", "provider", {"provider": gemini.name}, cookie)[0] == 400
     assert engine.router.provider is initial
@@ -172,7 +172,8 @@ def test_owner_provider_switch(service, caplog, monkeypatch):
         first = json.loads(data)["id"]
         status, _, data = req("POST", "provider", target, cookie)
         assert status == 200
-        assert json.loads(data) == {**available[0], "state": "DISCONNECTED", "available": available}
+        assert json.loads(data) == {**available[0], "state": "DISCONNECTED", "available": available,
+                                    "vision_available": False}
     finally:
         release.set()
 

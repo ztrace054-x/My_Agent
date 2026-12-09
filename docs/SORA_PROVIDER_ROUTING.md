@@ -104,6 +104,10 @@ quota, visual accuracy, or live provider support.
 
 ## Preview and consent
 
+In Models, open **Provider recommendation** and enter a standalone draft.
+The UI shows the input byte floor, estimated call ceiling and candidate
+exclusions. The existing model picker remains the control for switching.
+
 Use the authenticated owner API `POST /api/v1/provider/recommend`, with
 the normal session, Origin and `X-MY-Agent` checks. Example body:
 

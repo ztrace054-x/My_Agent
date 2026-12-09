@@ -1,6 +1,7 @@
 export type Message = {seq:number, id:string, role:string, text:string, time:string, state:string, error:string|null, provider:string};
 export type Conversation = {id:string, title:string, created?:string, updated?:string, messages:Message[]};
-export type ProviderStatus = {state:string, provider:string, model:string, available?:{provider:string, model:string}[]};
+export type ProviderStatus = {state:string, provider:string, model:string, vision_available?:boolean,
+  available?:{provider:string, model:string}[]};
 
 const workspace = new AbortController();
 export const sessionSignal = workspace.signal;
