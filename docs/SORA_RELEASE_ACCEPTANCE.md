@@ -1,13 +1,113 @@
-# SORA release acceptance
+# SORA release candidate and owner handoff
 
-| Gate | Implemented | Validation and approval scope |
+**Disposition:** Feature frozen. The commit below has a verified CI package
+and local browser acceptance evidence. It is not a published release or an
+approved VPS deployment. Owner checks remain open.
+
+## Candidate and evidence
+
+- Source: [`d19a30c93566e0de7fe3e0574f2927fa7ff55661`](https://github.com/ztrace054-x/My_Agent/commit/d19a30c93566e0de7fe3e0574f2927fa7ff55661)
+  on `main`, the merge of [PR #81](https://github.com/ztrace054-x/My_Agent/pull/81).
+- [Release validation](https://github.com/ztrace054-x/My_Agent/actions/runs/48348034775)
+  passed for that commit: two byte-identical builds, source and archive
+  verification, locked installation and SBOM comparison, loopback TLS,
+  and synthetic install, upgrade, backup, restore and rollback rehearsal.
+- [PR #81 backend and frontend CI](https://github.com/ztrace054-x/My_Agent/actions/runs/48346865113)
+  passed. The tested PR head and merge commit have the same Git file tree.
+  In the [separate post-merge CI run](https://github.com/ztrace054-x/My_Agent/actions/runs/48348034817),
+  the frontend rebuild, committed asset comparison, and regression job
+  passed. Check that run for the final post-merge backend result.
+- [Temporary CI artifact](https://github.com/ztrace054-x/My_Agent/actions/runs/48348034775/artifacts/16306149807):
+  `sora-release-candidate-48348034775-1`. Includes `sora-rc.tar.gz` and its
+  SHA-256 sidecar. GitHub lists expiry at **2026-12-16 16:22 UTC**. The outer
+  Actions ZIP digest is not the inner TAR digest. Record the approved inner
+  digest and the full source SHA. After expiry, follow the documented
+  pinned-source build procedure rather than using an unverified mirror.
+- **Local acceptance**, recorded in [PR #81](https://github.com/ztrace054-x/My_Agent/pull/81):
+  the verified [PR #80](https://github.com/ztrace054-x/My_Agent/pull/80)
+  archive reproduced the Models selection race. The rebuilt #81 candidate
+  passed the delayed-refresh browser regression and authenticated loopback
+  checks for cancellation, provider recommendations, artifact previews and
+  vision consent, private planning, read-only MCP approvals, knowledge pack
+  lifecycle, and defensive reporting. Fixture providers and scripted MCP
+  were used. Headless Chrome confirmed unavailable native voice controls
+  stayed disabled; it did not exercise installed speech.
+
+The evidence above is pinned to the named revisions. For any other candidate
+record its full SHA, artifact digest, workflow results and outstanding gates.
+Do not relabel this artifact as a package of a later commit.
+
+## What is supported
+
+| Area | Supported | Boundary |
 |---|---|---|
-| Pinned source and private-data exclusions | Explicit Git-tree allowlist, credential scan, reviewed full SHA | Locally tested and exercised in CI. Verify the remote SHA and diff for the intended candidate. |
-| Deterministic archive and manifest | Fixed archive metadata, source-derived timestamp, separate SHA-256 | Locally tested. CI builds twice and compares bytes. Download and verify the selected run artifact against independent trusted source and digest. |
-| SBOM and dependency integrity | CycloneDX inventory, PyPI identifiers, recorded wheel hashes, empty npm graph check | Locally tested. CI installs the wheel lock and compares installed versions with the SBOM. A later release needs a fresh advisory review. |
-| Artifact rejection | Digest, canonical TAR, pinned source and full inventory verification before extraction | Locally tested and exercised in CI using tampered and incomplete inputs. |
-| Clean installation | Verified artifact installer and fresh isolated venv | CI uses Ubuntu 24.04 x86-64 with actual package installation and loopback TLS. The target VPS remains unverified. |
-| Upgrade and rollback | Phase 16 baseline, pre-upgrade backup, candidate health and rollback | Synthetic rehearsal runs in CI. Verify the actual release, live data compatibility, and recovery path on the selected VPS before activation. |
-| Production approval | Existing provisioning and acceptance procedures | VPS purchase, network and TLS, secret provisioning, deployment, production publication, and release tags require owner approval. |
+| Local-first workspace | Owner login, saved chats, scoped Memory and project planning, Knowledge Base search and approved knowledge packs | Local search and review work without inference. Model chat, synthesized `/kb` and Deep Research require a provider. Readiness does not test the provider. |
+| Model-assisted work | Gemini and GroqCloud text; optional OpenAI text, and separately opted-in PNG vision for an approved model profile | No automatic switching or retry. External context or image transmission requires its own approval. Recommendations are local previews, not provider connectivity tests. |
+| Defensive review | Written scope and Rules of Engagement, approved local inspection, imported evidence, advisory-cache triage, owner-reviewed findings and report export | No active target testing or report submission. Cached matches and candidate fixes do not establish impact or remediation. |
+| Voice and MCP | On-device English/Bengali dictation and local playback when available; opt-in workspace-bound MCP discovery and read-only resources | No external voice fallback. MCP is disabled by default, does not execute remote tools, and supports only its documented stateless Streamable HTTP subset. |
 
-Record the full commit, artifact SHA-256, completed push and PR workflow URLs, review status, and on-host evidence before accepting a production release. [Release engineering](SORA_RELEASE_ENGINEERING.md) · [Production acceptance](SORA_PRODUCTION_ACCEPTANCE.md)
+See the [workspace UI guide](../web/README.md), [backend guide](SORA_BACKEND.md),
+[security workspaces](SORA_SECURITY_WORKSPACES.md), and
+[offline workflow notes](SORA_OPERATIONS.md#work-without-a-model-provider).
+Use the reviewed source checkout for references not bundled in the archive.
+
+## Install and configure
+
+1. Use a trusted checkout of the reviewed Git object and obtain the approved
+   archive digest independently from trusted CI or the owner. Follow
+   [release verification and extraction](SORA_RELEASE_ENGINEERING.md#integrity-and-authenticity)
+   before running any extracted code. Verify the commit, branch label and
+   archive digest together. A matching sidecar alone does not authenticate
+   the package. The lock-derived SBOM is not a current advisory scan.
+2. For local use, create a Python 3.12 venv and install
+   `requirements-linux-cp312.lock` with
+   `python -m pip install --require-hashes --only-binary=:all: -r requirements-linux-cp312.lock`.
+   Use a private `MY_AGENT_DB` path and an OS account dedicated to the service.
+   For a **new** state directory only, run `python -m app.conversation.auth init`
+   with a password of at least 15 characters. Start
+   `python -m app.conversation.server` and open `http://127.0.0.1:8001`.
+   The bundled UI requires no Node installation. The install target exercised
+   by release CI was Ubuntu 24.04 x86-64.
+3. Keep provider keys and configuration in the private service environment,
+   outside Git, chat, the browser and the archive. Start locally without
+   provider credentials if you only need deterministic workflows. Use
+   [provider setup and budgets](SORA_PROVIDER_ROUTING.md#owner-configuration)
+   for optional inference. OpenAI requires explicit opt-in and confirmation
+   of no-cost use. The supplied **managed VPS preflight is Gemini-only**;
+   ordinary loopback provider support does not imply managed VPS support.
+
+## Backup, recovery, and VPS prerequisites
+
+- Before any approved update or cutover, stop the proxy, service, supervisor
+  restarts and other writers. [Create and verify a quiesced backup](SORA_BACKUP_RESTORE.md#backup-and-verification)
+  of the SQLite database and auth pair in a fresh private path outside Git.
+  Keep verified, encrypted off-host copies. Protect environment, credentials,
+  original source files and other out-of-database state separately.
+- [Restore to a fresh private path](SORA_BACKUP_RESTORE.md#restore-and-cutover)
+  with the original and backup preserved. A restore revokes copied sessions
+  and marks interrupted streams without replaying provider requests. Verify
+  old-session rejection, new owner login, representative history, Memory
+  and Knowledge Base data in isolation. Roll back code and config only
+  after checking database compatibility and accounting for post-cutover writes.
+- Before authorizing [VPS provisioning](SORA_VPS_PROVISIONING.md), check Ubuntu
+  24.04 x86-64, private ingress and trusted TLS, admin key and tested
+  recovery console, dedicated service account, filesystem locking and
+  disk headroom for WAL, backups and a fresh restore. Validate Nginx,
+  systemd, the private socket, CPU/memory limits, off-host backup access
+  and [monitoring and timers](SORA_24_7_OPERATIONS.md). No public listener
+  or production data transfer is approved by this checklist.
+
+## Owner acceptance still pending
+
+| Gate | Evidence to record |
+|---|---|
+| Live providers | Run the [optional live rubric](SORA_AGENT_EVALUATION.md#optional-owner-run-live-evaluation) with synthetic context and separate destination approval. For each provider/model actually intended for use, confirm free quota, text streaming, cancellation and citations. If vision is intended, separately approve one synthetic PNG. Stop on quota or auth errors, without retry or fallback. |
+| Native voice | On the intended browser/OS and trusted origin, verify installed English/Bengali recognition and local playback independently. Review dictation as a draft before sending; verify missing language packs or permission leave only the affected control disabled. |
+| MCP interoperability | If needed, use one explicit [owner-approved server and resource](SORA_MCP.md#use-the-authenticated-workspace-api). Confirm the pinned endpoint's TLS, supported protocol, separate discovery and read approvals, and rejection outside that workspace or resource allowlist. Do not send private workspace data. |
+| VPS acceptance and recovery | Use the [production checklist](SORA_PRODUCTION_ACCEPTANCE.md#owner-run-acceptance-for-the-reviewed-candidate) on the intended host or equivalent staging. Record private ingress, TLS, readiness, browser login/SSE, resource controls, backup verification, isolated restore and rollback. Confirm timers and alert destination. |
+
+Log the tested SHA, approved inner archive SHA-256, date, environment,
+pass/fail or explicitly out-of-scope status, and redacted evidence. Do not
+paste secrets, session cookies, or private logs into a PR. Unavailable
+features stay disabled; synthetic acceptance is not production approval.
+Only the owner can approve activation, tagging, or publication.
