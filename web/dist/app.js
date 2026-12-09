@@ -284,6 +284,7 @@ async function openChat(id        ) {
 }
 
 function chatText(text       ) {
+  if (/^\/skill(?:\s|$)/.test(text)) return text;
   if (document.querySelector('[data-mode=research][aria-pressed=true]') && !/^\/research(?:\s|$)/i.test(text)) {
     return '/research '+text;
   }
@@ -427,7 +428,7 @@ document.querySelector('#welcome h1') .textContent = (hour<5?'Good night':hour<1
   });
   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!pop.hidden)panel(false,true);});
   document.getElementById('log-out').addEventListener('click',()=>signOut());
-  document.getElementById('chat-help').addEventListener('click',()=>notice('Use /kb for shared Knowledge Base sources or enable Deep Research for a cited report.'));
+  document.getElementById('chat-help').addEventListener('click',()=>void showSecuritySkills());
   document.getElementById('attach').addEventListener('click',()=>window.soraShow('knowledge'));
   document.getElementById('voice-info').addEventListener('click',()=>notice('Voice input is unavailable.'));
   // Restore the dashboard label and active rail state at initial load.
@@ -1007,7 +1008,8 @@ function renderWorkspaces() {
   void workspaceDetails();
 }
 
-function showPages                        (host            , route       , draw                          , empty       ) {
+function showPages                        (host            , route       , draw                          , empty       ,
+                                       onPage                               ) {
   const load = async (after       )=>{
     host.querySelector('.page-more')?.remove();
     try {
@@ -1019,6 +1021,7 @@ function showPages                        (host            , route       , draw 
         if (rendered) host.append(rendered);
       }
       if (!host.childElementCount && records.length < 50) host.append(node('p',empty,'empty'));
+      onPage?.(records,records.length === 50);
       if (records.length === 50) {
         host.append(button('Load more',()=>void load(records.at(-1) .seq),'btn ghost page-more'));
       }
@@ -1147,7 +1150,7 @@ async function workspaceDetails() {
       scope,result,
       mutate('plan',[t,field('title','Title'),long('notes','Assessment plan')],'Save assessment plan'),
       mutate('finding',[t,field('title','Title'),long('description','Description')],'Record finding'),
-      ...(targets.length ? [importArtifact,artifactResult] : []),
+      ...(targets.length ? [assessmentTools(project,targets),importArtifact,artifactResult] : []),
       button('Open project findings',()=>window.soraShow('findings'),'btn ghost')
     );
     const browse = node('section');
@@ -1375,7 +1378,7 @@ async function showFinding(project       ,id       ) {
     if (report.review) analysis.append(node('p',report.review.reason));
     if (report.review?.risk) analysis.append(node('p','Owner-reported CVSS '+report.review.risk.version+
       ': '+report.review.risk.score+' ('+report.review.risk.severity+')'));
-    host.append(findingTasks(path,id));
+    host.append(findingTasks(path,id),lessonPanel(endpoint,report));
     if (report.triage) analysis.append(triageSection(report.triage,project));
     analysis.append(makeForm('Owner review',[
       selection('outcome','Decision',[['inconclusive','Inconclusive'],['false_positive','False positive'],['verified','Verify finding']]),
@@ -1393,10 +1396,7 @@ async function showFinding(project       ,id       ) {
       try {
         const result = await api(endpoint+'/references',{});
         references.replaceChildren(node('h3','Background references'));
-        for (const [category,rows] of Object.entries(result)) {
-          for (const row of rows                                    ) references.append(node('p',category+' · '+row.source+' · '+row.excerpt));
-        }
-        if (references.childElementCount === 1) references.append(node('p','No matching references.'));
+        appendReferences(references,result);
       } catch(error) { references.replaceChildren(node('p',describe(error))); }
     },'btn ghost'),references);
   } catch(error) {
@@ -1459,8 +1459,379 @@ async function refreshKnowledge() {
       list.append(row);
     }
     if (!docs.length) list.append(node('p','No approved documents yet.','empty'));
-    host.replaceChildren(search,matches,upload,list);
+    host.replaceChildren(search,matches,upload,list,knowledgePacks());
   } catch(error) {
     if (version === knowledgeVersion) host.replaceChildren(node('p',describe(error),'empty'));
   }
+}
+
+
+
+
+
+
+
+function label(value       ) {
+  return value.replaceAll('_',' ').replaceAll('-',' ');
+}
+
+function draftChat(text       ) {
+  if (busy || switching) { notice('Wait for the current chat turn.'); return; }
+  if (input.value.trim() && !confirm('Replace the current message draft?')) return;
+  document.querySelectorAll                   ('.chip[data-mode][aria-pressed=true]').forEach(mode=>mode.click());
+  input.value = text;
+  window.soraShow('chat');
+  syncChat();
+  input.focus();
+}
+
+async function showSecuritySkills() {
+  if ($('security-skills')) return;
+  const dialog = node('dialog','','card');
+  dialog.id = 'security-skills';
+  const heading = node('h3','Cybersecurity skills');
+  heading.id = 'security-skills-title';
+  dialog.setAttribute('aria-labelledby',heading.id);
+  const content = node('div');
+  const catalog = node('div');
+  const close = button('Close',()=>dialog.close(),'btn ghost');
+  dialog.append(heading,close,node('p','Use /kb for shared documents, or select a skill to draft a focused question.'),catalog,content);
+  dialog.onclose = ()=>dialog.remove();
+  document.body.append(dialog);
+  dialog.showModal();
+
+  const draft = (text       )=>{
+    dialog.close();
+    draftChat(text);
+  };
+  const showInspection = ()=>{
+    content.replaceChildren(node('h3','Approved local inspections'),
+      node('p','Review and grant the exact operation in the local skill CLI before using it here.'));
+    const conversation = current?.id;
+    if (!conversation) {
+      content.append(node('p','Open a saved chat or create a conversation to obtain its ID.'));
+      content.append(button('Create conversation for approval',async ()=>{
+        if (busy || switching) return;
+        busy = true;
+        syncChat();
+        try {
+          current = {...await api('conversations',{}),messages:[]};
+          request = null;
+          renderChat();
+          if (dialog.open) showInspection();
+          await loadHistory();
+        } catch(error) {
+          if (dialog.open) content.append(node('p',describe(error),'empty'));
+        } finally {
+          busy = false;
+          syncChat();
+        }
+      },'btn ghost'));
+      return;
+    }
+    const id = node('input');
+    id.readOnly = true;
+    id.value = conversation;
+    id.setAttribute('aria-label','Conversation ID for local approval');
+    const wrapper = node('label','Conversation ID','field');
+    wrapper.append(id);
+    content.append(wrapper,makeForm('Use a granted operation',[
+      field('operation','Approved operation ID',36),
+      {...field('question','Optional grounded review question',1000),required:false}
+    ],'Draft inspection command',async data=>{
+      const operation = String(data.get('operation')).trim();
+      if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(operation)) {
+        throw new Error('Enter the exact operation UUID printed by the local grant command.');
+      }
+      if (current?.id !== conversation) throw new Error('Reopen the skill picker for the current conversation.');
+      const question = String(data.get('question')).trim();
+      draft('/skill '+operation+(question ? ' review '+question : ''));
+    }));
+  };
+  try {
+    const {skills,inspection_enabled}              = await api('skills');
+    if (!dialog.open) return;
+    catalog.append(makeForm('Choose a skill',[
+      selection('skill','Skill',skills.map(skill=>[skill.name,label(skill.name)]))
+    ],'Draft skill question',async data=>{
+      const skill = skills.find(item=>item.name === data.get('skill'));
+      if (!skill?.grounded) throw new Error('Use this skill through a local approval.');
+      draft(skill.triggers[0]+': ');
+    }));
+    const select = catalog.querySelector('select') ;
+    select.value = skills.find(skill=>skill.grounded)?.name ?? skills[0].name;
+    const description = node('p');
+    const update = ()=>{
+      const skill = skills.find(item=>item.name === select.value) ;
+      description.textContent = skill.description+' · v'+skill.version+
+        (skill.tools.length ? ' · Exact local approval for '+skill.tools.map(tool=>tool.name).join(', ')+'.' : '');
+      catalog.querySelector                   ('button') .disabled = !skill.grounded;
+    };
+    select.onchange = update;
+    catalog.append(description);
+    update();
+    if (inspection_enabled) showInspection();
+    else content.append(node('p','Conversation inspection is disabled on this server. Local CLI approvals remain available.'));
+  } catch(error) {
+    if (dialog.open) catalog.append(node('p',describe(error),'empty'));
+  }
+}
+
+
+
+
+function knowledgePacks() {
+  const panel = node('details','','card');
+  panel.append(node('summary','Cybersecurity knowledge packs'));
+  const body = node('div');
+  panel.append(body);
+  panel.ontoggle = async ()=>{
+    if (!panel.open || body.childElementCount) return;
+    const status = node('p','Loading knowledge packs…','empty');
+    body.append(status);
+    try {
+      const packs        = await api('kb/packs');
+      if (!panel.isConnected) return;
+      const preview = node('div');
+      const browse = makeForm('Bundled references',[
+        selection('pack','Knowledge pack',packs.map(pack=>[pack.id,label(pack.id)+' · '+pack.freshness]))
+      ],'Preview pack',async (data,form)=>{
+        preview.replaceChildren();
+        const id = String(data.get('pack'));
+        const pack      = await api('kb/packs/'+encodeURIComponent(id));
+        if (!panel.isConnected || new FormData(form).get('pack') !== id) return;
+        const details = card(label(pack.id),[
+          pack.publisher+' · '+pack.source_version, pack.url, 'Notes '+pack.revision+' · '+pack.rights,
+          'Reviewed '+pack.reviewed_on+' · Review by '+pack.review_by, 'SHA-256 '+pack.sha256
+        ].join('\n'));
+        details.append(node('p',pack.preview,'record-content'));
+        preview.append(details,makeForm('Index reviewed pack',[
+          check('approve','I approve indexing this reviewed pack',true),
+          check('share','Allow quoted excerpts in model context'),
+          check('replace','Replace the existing indexed copy, if present')
+        ],'Index pack',async data=>{
+          await api('kb/packs/'+encodeURIComponent(pack.id),{
+            approve:data.has('approve'),share:data.has('share'),replace:data.has('replace'),sha256:pack.sha256
+          });
+          notice('Knowledge pack indexed.');
+          if (panel.isConnected) await refreshKnowledge();
+        }));
+      });
+      browse.onchange = ()=>preview.replaceChildren();
+      body.replaceChildren(browse,preview);
+    } catch(error) {
+      status.textContent = describe(error);
+      body.append(button('Retry',()=>{body.replaceChildren();panel.open=false;requestAnimationFrame(()=>panel.open=true);},'btn ghost'));
+    }
+  };
+  return panel;
+}
+
+function assessmentTools(project       ,targets              ) {
+  const path = projectPath(project);
+  const panel = node('details','','card');
+  panel.append(node('summary','Assessment guidance and reports'));
+  const target = selection('target','Registered target',targets.map(row=>[row.id,String(row.data.host)]));
+  const guidance = node('div');
+  const review = makeForm('Assessment guidance',[
+    target,{...field('query','Optional review focus',1000),required:false},
+    check('include_background','Include local project Memory, shared knowledge and cached advisories'),
+    check('include_lessons','Include matching private lessons for this target')
+  ],'Load assessment guidance',async (data,form)=>{
+    guidance.replaceChildren();
+    const query = String(data.get('query')).trim();
+    const background = data.has('include_background');
+    const lessons = data.has('include_lessons');
+    if (!query && (background || lessons)) throw new Error('Enter a review focus to retrieve background or lessons.');
+    const endpoint = path+'/targets/'+data.get('target');
+    const selectionAtRequest = JSON.stringify([...data]);
+    const result = await api(endpoint+'/assessment',{
+      ...(query ? {query} : {}),include_background:background,include_lessons:lessons
+    });
+    if (!form.isConnected || selectionAtRequest !== JSON.stringify([...new FormData(form)])) return;
+    const coverage = result.coverage;
+    const method = result.methodology;
+    const summary = card('Recorded assessment coverage',[
+      method.guidance, coverage.findings_in_window+' recorded findings · '+label(coverage.status),
+      'Authorization '+result.authorization,
+      result.plan.current ? 'Current recorded plan '+result.plan.id : 'No plan for the current authorization.',
+      ...Object.entries(coverage.owner_decisions_in_window).map(([decision,count])=>label(decision)+': '+count)
+    ].join('\n'));
+    if (method.needs_focus) summary.append(node('p','Choose one security review focus to retrieve supporting context.'));
+    else if (method.specialization) summary.append(node('p','Review focus: '+label(method.specialization)));
+    for (const finding of result.findings) {
+      summary.append(node('p',finding.distinct_evidence_in_window+' distinct evidence records · '+
+        (finding.owner_decision ? label(finding.owner_decision) : 'Unreviewed')+
+        (finding.gaps.length ? ' · '+finding.gaps.map(label).join(', ') : '')));
+      summary.append(button('Open finding '+finding.finding,()=>void showFinding(project,finding.finding),'btn ghost'));
+      for (const id of finding.integrity_failures) summary.append(node('p','Integrity check failed: '+id));
+    }
+    for (const item of result.recommendations) {
+      summary.append(node('p','Review priority '+item.priority+' · '+item.advice+(item.finding ? ' · '+item.finding : '')));
+    }
+    guidance.append(summary);
+    if (result.background) {
+      const references = card('Background references');
+      appendReferences(references,result.background);
+      guidance.append(references);
+    }
+    if (result.lessons) {
+      const privateNotes = card('Private assessment lessons');
+      for (const lesson of result.lessons.items) privateNotes.append(card(lesson.title,
+        lesson.guidance+'\n'+label(lesson.skill)+' · Version '+lesson.version+' · Expires '+lesson.expires+
+        '\nFinding '+lesson.finding+' · Lesson '+lesson.id+' · Owner decision '+lesson.review));
+      if (!result.lessons.items.length) privateNotes.append(node('p','No current matching lessons.'));
+      if (result.lessons.candidate_window_truncated) privateNotes.append(node('p','Only recent lessons were considered.'));
+      guidance.append(privateNotes);
+    }
+  });
+  review.oninput = ()=>guidance.replaceChildren();
+  panel.append(review,guidance,reportPanel(path,target));
+  return panel;
+}
+
+
+
+
+
+
+function appendReferences(host            , references                           ) {
+  let found = false;
+  for (const [category, rows] of Object.entries(references)) {
+    for (const row of rows) {
+      const source = [row.citation,row.name,row.topic,row.source,row.id,row.version,row.document,
+        row.chunk_id !== undefined ? 'chunk '+row.chunk_id : '',row.updated,row.url].filter(Boolean).join(' · ');
+      host.append(node('p',label(category)+' · '+source+' · '+(row.excerpt ?? row.body ?? row.content ?? ''),'record-content'));
+      found = true;
+    }
+  }
+  if (!found) host.append(node('p','No matching references.'));
+}
+
+function downloadReport(name       , content       , type       ) {
+  const url = URL.createObjectURL(new Blob([content],{type}));
+  const link = node('a');
+  link.href = url;
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
+function reportPanel(path       ,target      ) {
+  const panel = node('div');
+  const output = node('div');
+  const preview = makeForm('Assessment report',[
+    target,{...field('reference_query','Optional bundled reference query',1000),required:false}
+  ],'Generate report draft',async (data,form)=>{
+    output.replaceChildren();
+    const selected = String(data.get('target'));
+    const query = String(data.get('reference_query')).trim();
+    const options = query ? {reference_query:query} : {};
+    const route = path+'/targets/'+selected+'/report/';
+    const draft = await api(route+'draft',options);
+    if (!form.isConnected || JSON.stringify([...data]) !== JSON.stringify([...new FormData(form)])) return;
+    const preview = card('Report draft','Snapshot '+draft.snapshot);
+    preview.append(node('pre',draft.markdown,'record-content'));
+    const finalize = makeForm('Approve this report snapshot',[
+      check('approve','I reviewed this draft and approve a local export',true)
+    ],'Finalize report',async (approval,action)=>{
+      try {
+        const result = await api(route+'finalize',{...options,snapshot:draft.snapshot,approve:approval.has('approve')});
+        if (!action.isConnected) return;
+        const approved = card('Approved local export','Receipt '+result.approval.id+' · '+result.approval.created);
+        const filename = 'sora-assessment-'+selected;
+        approved.append(button('Download Markdown',()=>downloadReport(filename+'.md',result.markdown,'text/markdown'),'btn ghost'),
+          button('Download JSON',()=>downloadReport(filename+'.json',JSON.stringify(result,null,2)+'\n','application/json'),'btn ghost'));
+        output.replaceChildren(approved);
+      } catch(error) {
+        if (action.isConnected && error instanceof ApiError && [403,409].includes(error.status)) {
+          output.replaceChildren(node('p',describe(error)+'. Generate a new draft before approving.','empty'));
+          return;
+        }
+        throw error;
+      }
+    });
+    output.append(preview,finalize);
+  });
+  preview.oninput = ()=>output.replaceChildren();
+  panel.append(preview,output);
+  return panel;
+}
+
+
+
+
+
+
+function lessonPanel(endpoint       , report
+                                                      ) {
+  const panel = node('details','','card');
+  panel.append(node('summary','Private assessment lessons'));
+  const history = node('div');
+  const controls = node('div');
+  panel.append(history,controls);
+  let versions                = [];
+  const refresh = ()=>{
+    versions = [];
+    controls.replaceChildren();
+    const page = node('div');
+    history.replaceChildren(page);
+    showPages              (page,endpoint+'/lessons',row=>card('Version '+row.data.version+' · '+row.data.title,[
+      row.data.guidance,'Reason: '+row.data.reason,label(row.data.skill)+' · Skill v'+row.data.skill_version,
+      'Approved '+row.created+' · Expires '+row.data.expires,
+      'Owner decision '+row.data.review+' · Authorization '+row.data.authorization+' · Snapshot '+row.data.snapshot,
+      ...(row.data.restored_from ? ['Restored revision '+row.data.restored_from] : [])
+    ].join('\n')),'No private lessons recorded.',(rows,more)=>{
+      versions.push(...rows);
+      if (!more) void editor(page);
+    });
+  };
+  const editor = async (page            )=>{
+    if (report.status !== 'verified' || !report.complete || report.integrity_failures.length || !report.observations.length) {
+      controls.replaceChildren(node('p','Approve a current, complete finding review before saving a lesson.','empty'));
+      return;
+    }
+    try {
+      const {skills}              = await api('skills');
+      if (!page.isConnected) return;
+      const latest = versions.at(-1)?.data;
+      const base_version = latest?.version ?? 0;
+      const approvalFields = [
+        long('reason','Reason for this revision',240),
+        field('expires','Expires in UTC (YYYY-MM-DDTHH:MM:SSZ)',20),
+        check('approve','I approve retaining this defensive process guidance privately',true)
+      ];
+      const save = async (data         ,form                )=>{
+        await api(endpoint+'/lessons',{
+          ...Object.fromEntries(data),approve:data.has('approve'),snapshot:report.snapshot,base_version,
+          ...(data.has('restore_version') ? {restore_version:Number(data.get('restore_version'))} : {})
+        });
+        if (form.isConnected) refresh();
+      };
+      const form = makeForm(latest ? 'Correct private lesson' : 'Create private lesson',[
+        selection('skill','Skill',skills.filter(skill=>skill.lesson_eligible).map(skill=>[skill.name,label(skill.name)])),
+        field('title','Lesson title',120),long('guidance','Reusable defensive guidance',600),...approvalFields
+      ],'Save lesson revision',save);
+      if (latest) {
+        for (const key of ['skill','title','guidance']         ) {
+          const control = form.elements.namedItem(key)                    ;
+          control.value = latest[key];
+        }
+      }
+      controls.replaceChildren(form);
+      if (base_version > 1) controls.append(makeForm('Restore earlier lesson wording',[
+        selection('restore_version','Earlier revision',versions.slice(0,-1).map(row=>[
+          String(row.data.version),row.data.version+' · '+row.data.title
+        ])),...approvalFields
+      ],'Approve restored wording',save));
+    } catch(error) {
+      if (page.isConnected) controls.replaceChildren(node('p',describe(error),'empty'));
+    }
+  };
+  panel.ontoggle = ()=>{
+    if (panel.open && !history.childElementCount) refresh();
+  };
+  return panel;
 }

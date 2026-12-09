@@ -647,3 +647,6 @@ select{color:var(--text);background:var(--bg);border:1px solid var(--line);borde
   .app:not([data-screen=dashboard]) .history.history-open{display:flex;position:fixed;inset:72px 12px 12px auto;width:min(300px,calc(100vw - 24px));z-index:25;background:var(--bg)}
   .history-open .history-close{display:inline-block}
 }
+
+#security-skills{width:min(520px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto;color:var(--text);background:var(--panel);margin:auto}
+#security-skills::backdrop{background:rgba(0,0,0,.55)}

@@ -79,12 +79,14 @@ class Knowledge:
             raw = stream.read(MAX_TEXT + 1)
         return self._index(path.name, str(path), raw, share=share, replace=replace, version=version, url=url)
 
-    def ingest_pack(self, ident, *, approve=False, share=False, replace=False):
+    def ingest_pack(self, ident, *, approve=False, share=False, replace=False, expected_sha256=None):
         if approve is not True:
             raise ValueError("Explicit ingestion approval required")
         if type(share) is not bool or type(replace) is not bool:
             raise ValueError("Sharing and replacement require explicit boolean settings")
         entry, raw = knowledge_packs.load(ident)
+        if expected_sha256 is not None and expected_sha256 != entry["sha256"]:
+            raise ValueError("Knowledge pack preview changed")
         return self._index(f"SORA-reference-{ident}.md", f"sora-pack:{ident}", raw,
                            share=share, replace=replace, version=knowledge_packs.indexed_version(entry),
                            url=entry["url"])

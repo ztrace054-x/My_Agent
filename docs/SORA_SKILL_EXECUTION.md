@@ -36,7 +36,14 @@ python -m app.conversation.skill_execution --state-dir "$SORA_SKILL_STATE_DIR" \
   --conversation "$conversation_id"
 ```
 
-Submit `/skill <operation UUID>` as the whole message. A grant expires after 15 minutes and can authorize only its own operation in that conversation. Tool arguments come from the approved plan. Cancelling the turn also stops its active tool work. Repeating the command during the grant window returns the existing result or status without executing again. If execution fails, inspect local status before creating a fresh approval with a new operation ID. The chat answer is built from the validated local result without a provider call, and the command and result are excluded from later provider context.
+In a saved chat, open **Cybersecurity skills and chat help** to see its conversation
+ID. Use that ID in the local grant command. Paste the approved operation ID
+into **Use a granted operation** to draft the chat command, then review and send
+it. Leave the optional question blank for a local result. A question asks for
+a grounded review using the configured provider and its normal consent flow.
+The browser cannot create local plans or grants.
+
+You can also submit `/skill <operation UUID>` as the whole message. A grant expires after 15 minutes and can authorize only its own operation in that conversation. Tool arguments come from the approved plan. Cancelling the turn also stops its active tool work. Repeating the command during the grant window returns the existing result or status without executing again. If execution fails, inspect local status before creating a fresh approval with a new operation ID. The chat answer is built from the validated local result without a provider call, and the command and result are excluded from later provider context.
 
 ## Execution and recovery
 
@@ -140,7 +147,9 @@ dynamic handler or bypass the owner approval policy.
 
 ### Specialized defensive reviews
 
-Use a focused chat phrase to select one review. Bengali equivalents are listed in
+Use a focused chat phrase to select one review. The chat help control offers
+the installed skill descriptions and inserts the selected grounded review cue
+as an editable message draft. Bengali equivalents are listed in
 the [catalog](../config/skills/catalog.json). Plain topic names are not review
 requests. When two explicit review intents match, chat asks which to do first
 without calling a model. A public advisory identifier alone still routes to

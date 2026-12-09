@@ -22,6 +22,9 @@ from .auth import OwnerAuth, auth_path, private_directory, private_file, session
 from app.core.config import unique_object, reject_constant
 from .store import Store, Problem
 from .engine import Engine
+from .instructions import SKILLS
+from .reasoning import DEFENSIVE_REVIEW_SKILLS
+from . import knowledge_packs
 from .documents import MAX_TEXT
 from .providers import configured_provider, configured_provider_options, ProviderRouter
 from .operations import configure, event
@@ -253,6 +256,23 @@ class Handler(BaseHTTPRequestHandler):
         engine = self.server.engine
         store = engine.store
         if self.command=="GET":
+            if path == "skills":
+                skills = [
+                    {key: item[key] for key in ("name", "description", "triggers", "version", "tools")}
+                    | {"grounded": item.get("grounded", False),
+                       "lesson_eligible": item["name"] in DEFENSIVE_REVIEW_SKILLS}
+                    for item in SKILLS.discover()
+                ]
+                return self.reply(200, {"skills": skills, "inspection_enabled": engine.skill_journal is not None})
+            if path == "kb/packs":
+                return self.reply(200, list(knowledge_packs.catalog().values()))
+            if match := re.fullmatch(r"kb/packs/([a-z0-9-]{1,56})", path):
+                try:
+                    entry, raw = knowledge_packs.load(match[1])
+                    preview = raw.decode("utf-8")
+                except (OSError, ValueError):
+                    raise Problem(400, "knowledge_pack_unavailable") from None
+                return self.reply(200, entry | {"preview": preview})
             if path=="kb":
                 return self.reply(200, [
                     {key: row[key] for key in ("id", "name", "share", "updated")}
@@ -270,6 +290,17 @@ class Handler(BaseHTTPRequestHandler):
             if path=="kb/upload":
                 return self.upload_knowledge(engine.knowledge)
             obj=self.body()
+            if match := re.fullmatch(r"kb/packs/([a-z0-9-]{1,56})", path):
+                if (obj.keys() != {"approve", "share", "replace", "sha256"} or obj["approve"] is not True
+                        or type(obj["share"]) is not bool or type(obj["replace"]) is not bool
+                        or type(obj["sha256"]) is not str or not re.fullmatch(r"[0-9a-f]{64}", obj["sha256"])):
+                    raise Problem(400, "invalid_knowledge_pack_approval")
+                try:
+                    ident = engine.knowledge.ingest_pack(match[1], approve=True, share=obj["share"],
+                                                        replace=obj["replace"], expected_sha256=obj["sha256"])
+                except (OSError, ValueError):
+                    raise Problem(400, "knowledge_pack_import_rejected") from None
+                return self.reply(200 if obj["replace"] else 201, {"id": ident})
             if path=="kb/search":
                 text, limit = obj.get("query"), obj.get("limit", 4)
                 if (set(obj) - {"query", "limit"} or type(text) is not str

@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
+import {mkdtemp, readdir, readFile, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 const debugPort=process.env.SORA_QA_DEBUG_PORT || '9222';
 const appPort=process.env.SORA_QA_PORT || '8001';
 let pages=[];
@@ -16,17 +19,18 @@ async function size(width,height){await cmd('Emulation.setDeviceMetricsOverride'
 
 async function fill(selector,value) {
   await js(`document.querySelector(${JSON.stringify(selector)}).value=${JSON.stringify(value)};
-    document.querySelector(${JSON.stringify(selector)}).dispatchEvent(new Event('input',{bubbles:true}))`);
+    document.querySelector(${JSON.stringify(selector)}).dispatchEvent(new Event('input',{bubbles:true}));
+    document.querySelector(${JSON.stringify(selector)}).dispatchEvent(new Event('change',{bubbles:true}))`);
 }
 async function send(text) {
+  await until("!document.querySelector('#new').disabled");
   await fill('#input',text);
   await click('#send');
 }
 async function navigate(view) {
   await js('window.soraShow('+JSON.stringify(view)+')');
 }
-async function form(name,fields) {
-  const selector = `#workspace-body form:has([name="${name}"])`;
+async function submit(selector,fields={}) {
   for (const [key,value] of Object.entries(fields)) {
     if (typeof value === 'boolean') {
       await js(`document.querySelector(${JSON.stringify(selector+` [name="${key}"]`)}).checked=${value}`);
@@ -34,7 +38,18 @@ async function form(name,fields) {
   }
   await js(`document.querySelector(${JSON.stringify(selector)}).requestSubmit()`);
 }
+async function form(name,fields) {
+  await submit(`#workspace-body form:has([name="${name}"])`,fields);
+}
+async function action(text,within='body') {
+  await js(`[...document.querySelectorAll(${JSON.stringify(within+' button')})].find(el=>el.textContent.trim()===${JSON.stringify(text)}).click()`);
+}
+async function expand(text,within='body') {
+  await js(`[...document.querySelectorAll(${JSON.stringify(within+' summary')})].find(el=>el.textContent===${JSON.stringify(text)}).parentElement.open=true`);
+}
+const operation = 'cc4601a9-3658-4ca3-9e5f-96aae36e7500';
 const origin = 'http://127.0.0.1:'+appPort;
+let downloads;
 
 try {
   await cmd('Network.enable');
@@ -46,6 +61,10 @@ try {
   assert(await js("document.getElementById('sora-app').inert"));
   const denied = await cmd('Runtime.evaluate',{expression:"fetch('/api/v1/workspaces').then(r=>r.status)",awaitPromise:true,returnByValue:true});
   assert.equal(denied.result.value,401);
+  for (const path of ['skills','kb/packs','kb/packs/api-resource-limits']) {
+    const response = await cmd('Runtime.evaluate',{expression:`fetch('/api/v1/${path}').then(r=>r.status)`,awaitPromise:true,returnByValue:true});
+    assert.equal(response.result.value,401);
+  }
   await click('.se-pull');
   await click('.se-enter');
   await until("!document.querySelector('#sora-password').hidden");
@@ -71,12 +90,11 @@ try {
   await send('wait');
   await until("!document.querySelector('#stop').hidden");
   await click('#stop');
-  await until("document.querySelector('#stream').textContent.includes('cancelled') && document.querySelector('#stop').hidden");
+  await until("document.querySelector('#stream').textContent.includes('cancelled') && !document.querySelector('#new').disabled");
 
   await navigate('models');
-  await until("document.querySelector('#provider-select').options.length===2");
-  await fill('#provider-select','Fixture alternate');
-  await click('#mSave');
+  await until("document.querySelector('#provider-select').options.length===2 && !document.querySelector('#mSave').disabled");
+  await js("document.querySelector('#provider-select').value='Fixture alternate'; document.querySelector('#mSave').click()");
   await until("document.querySelector('#modelName').textContent.includes('fixture-alternate')");
 
   await navigate('knowledge');
@@ -90,7 +108,52 @@ try {
   await js("document.querySelector('#knowledge-body [name=approve]').checked=true;document.querySelector('#knowledge-body form:has([type=file])').requestSubmit()");
   await until("document.querySelector('#knowledge-body').textContent.includes('demo-note.txt')");
 
+  await expand('Cybersecurity knowledge packs','#knowledge-body');
+  await until("!!document.querySelector('#knowledge-body [name=pack]')");
+  await submit('#knowledge-body form:has([name=pack])',{pack:'api-resource-limits'});
+  await until("document.querySelector('#knowledge-body').textContent.includes('SHA-256')");
+  const rejectedPack = await cmd('Runtime.evaluate',{expression:`(async()=>{
+    const path='/api/v1/kb/packs/api-resource-limits';
+    const pack=await (await fetch(path)).json();
+    const valid={approve:true,share:false,replace:false,sha256:pack.sha256};
+    const post=(body,guard)=>fetch(path,{method:'POST',headers:{
+      'Content-Type':'application/json',...(guard?{'X-MY-Agent':'1'}:{})
+    },body:JSON.stringify(body)}).then(response=>response.status);
+    return [await post(valid,false),await post({...valid,approve:false},true),await post({...valid,sha256:'0'.repeat(64)},true)];
+  })()`,awaitPromise:true,returnByValue:true});
+  assert.deepEqual(rejectedPack.result.value,[403,400,400]);
+  const packAction = '#knowledge-body details form:has([name=approve])';
+  await submit(packAction);
+  assert.equal(await js(`document.querySelector('${packAction} [name=approve]').validity.valueMissing`),true);
+  await submit(packAction,{approve:true});
+  await until("document.querySelector('#knowledge-body').textContent.includes('SORA-reference-api-resource-limits.md')");
+  assert(await js("[...document.querySelectorAll('#knowledge-body article')].some(el=>el.textContent.includes('SORA-reference-api-resource-limits.mdLocal search only'))"));
+
   await navigate('chat');
+  await click('#chat-help');
+  await until("!!document.querySelector('#security-skills [name=skill]')");
+  await submit('#security-skills form:has([name=skill])',{skill:'api-security-review'});
+  await until("!document.querySelector('#security-skills')");
+  assert.equal(await js("document.querySelector('#input').value"),'api security review: ');
+  await send('api security review: calibration interval');
+  await until("document.querySelector('#stream').textContent.includes('[K1] calibration.txt') && !document.querySelector('#new').disabled");
+  await click('#chat-help');
+  await until("!!document.querySelector('#security-skills [name=operation]')");
+  await submit('#security-skills form:has([name=operation])',{operation});
+  await until("!document.querySelector('#security-skills')");
+  await click('#send');
+  await until("document.querySelector('#stream').textContent.includes('current local approval') && !document.querySelector('#new').disabled");
+  await js("[...document.querySelectorAll('#list .item')].find(el=>el.querySelector('b').textContent==='Locally granted inspection').click()");
+  await until("!document.querySelector('#new').disabled && !document.querySelector('#stream').textContent.includes('current local approval')");
+  await click('#chat-help');
+  await until("!!document.querySelector('#security-skills [name=operation]')");
+  await submit('#security-skills form:has([name=operation])',{operation});
+  await until("!document.querySelector('#security-skills')");
+  await click('#send');
+  await until("document.querySelector('#stream').textContent.includes('Assert statements: 1') && document.querySelector('#stop').hidden");
+  await send(`/skill ${operation} review review assertions`);
+  await until("document.querySelector('#stream').textContent.includes('Approved local inspection') && document.querySelector('#stop').hidden");
+
   await send('/kb calibration');
   await until("document.querySelector('#stream').textContent.includes('synthetic calibration interval') && document.querySelector('#stop').hidden");
   await click('[data-mode=research]');
@@ -103,10 +166,13 @@ try {
   await until("!!document.querySelector('#workspace-body [name=host]')");
   await form('host',{host:'example.org'});
   await until("document.querySelector('#workspace-body [name=target]')?.list?.options[0]?.label==='example.org'");
+  await expand('Assessment guidance and reports','#workspace-body');
+  await submit('#workspace-body form:has([name=include_lessons])');
+  await until("document.querySelector('#workspace-body details [role=status]').textContent.includes('authorization required')");
   await form('notes',{title:'Denied plan',notes:'No grant'});
   await until("document.querySelector('#workspace-body').textContent.includes('authorization required')");
   await form('written_permission',{written_permission:'Fixture grant',rules_of_engagement:'Review supplied records',
-    expires:'2099-01-01T00:00:00Z',assessment_plan:true,approve:true});
+    expires:'2099-01-01T00:00:00Z',assessment_plan:true,evidence_review:true,approve:true});
   await until("[...document.querySelectorAll('#workspace-body h3')].some(el=>el.textContent==='authorization')");
   await form('text',{text:'Workspace note fixture'});
   await until("[...document.querySelectorAll('#workspace-body h3')].some(el=>el.textContent==='context')");
@@ -121,16 +187,65 @@ try {
   await until("document.querySelector('#fList').textContent.includes('Recorded finding')");
   await click('#fList .btn');
   await until("!!document.querySelector('#aBody [name=text]')");
-  await fill('#aBody [name=name]','Fixture evidence');
-  await fill('#aBody [name=text]','<img src=x> literal evidence');
-  await js("document.querySelector('#aBody form').requestSubmit()");
+  await submit('#aBody form:has([name=text])',{name:'Fixture evidence',source:'Browser fixture',
+    text:'<img src=x> literal evidence'});
   await until("document.querySelector('#aBody').textContent.includes('<img src=x> literal evidence')");
   assert.equal(await js("document.querySelector('#aBody img')===null"),true);
+  await expand('Private assessment lessons','#aBody');
+  await until("document.querySelector('#aBody').textContent.includes('Approve a current, complete finding review')");
+  await submit('#aBody form:has([name=outcome])',{outcome:'verified',reason:'Reviewed fixture evidence',approve:true});
+  await until("document.querySelector('#aBody').textContent.includes('Review: verified')");
+  await expand('Private assessment lessons','#aBody');
+  const lesson = '#aBody form:has([name=guidance])';
+  const expires = '2099-01-01T00:00:00Z';
+  await until("!!document.querySelector('#aBody [name=guidance]')");
+  await submit(lesson,{skill:'api-security-review',title:'Page size review',guidance:'Compare recorded page size limits.',
+    reason:'Retain the documented review method',expires,approve:true});
+  await until("document.querySelector('#aBody').textContent.includes('Version 1 · Page size review')");
+  await until("!!document.querySelector('#aBody [name=guidance]')");
+  await submit(lesson,{title:'Page size correction',guidance:'Compare approved page size bounds.',reason:'Clarify wording',expires,approve:true});
+  await until("document.querySelector('#aBody').textContent.includes('Version 2 · Page size correction')");
+  await until("!!document.querySelector('#aBody [name=restore_version]')");
+  await submit('#aBody form:has([name=restore_version])',{restore_version:'1',reason:'Restore the original method',expires,approve:true});
+  await until("document.querySelector('#aBody').textContent.includes('Version 3 · Page size review')");
+
   await navigate('manual');
+  await until("!!document.querySelector('#workspace-body [name=reference_query]')");
+  await expand('Assessment guidance and reports','#workspace-body');
+  const guidance = '#workspace-body form:has([name=include_lessons])';
+  await submit(guidance,{query:'api security review: page size',include_lessons:true,include_background:true});
+  await until("document.querySelector('#workspace-body').textContent.includes('Compare recorded page size limits.')");
+  await until("document.querySelector('#workspace-body').textContent.includes('Recorded assessment coverage')");
+  const report = '#workspace-body form:has([name=reference_query])';
+  const finalize = '#workspace-body details form:has([name=approve])';
+  await submit(report);
+  await until("document.querySelector('#workspace-body pre')?.textContent.includes('DRAFT')");
+  assert(!await js("[...document.querySelectorAll('#workspace-body button')].some(el=>el.textContent==='Download Markdown')"));
+  downloads = await mkdtemp(join(tmpdir(),'sora-report-'));
+  await cmd('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
+  await submit(finalize,{approve:true});
+  await until("document.querySelector('#workspace-body').textContent.includes('Approved local export')");
+  await action('Download Markdown','#workspace-body');
+  await action('Download JSON','#workspace-body');
+  let files = [];
+  for (let attempt=0;attempt<60;attempt++) {
+    files = await readdir(downloads);
+    if (files.some(name=>name.endsWith('.md')) && files.some(name=>name.endsWith('.json'))) break;
+    await new Promise(resolve=>setTimeout(resolve,80));
+  }
+  const markdown = await readFile(join(downloads,files.find(name=>name.endsWith('.md'))),'utf8');
+  const exported = JSON.parse(await readFile(join(downloads,files.find(name=>name.endsWith('.json'))),'utf8'));
+  assert(markdown.includes('Owner approved locally') && markdown.includes('Recorded finding'));
+  assert(!markdown.includes('Compare recorded page size limits.') && !markdown.includes('literal evidence'));
+  assert.equal(exported.markdown,markdown);
+  assert(exported.approval.id);
+
   await form('kind',{kind:'bug_bounty',name:'Separate program'});
   await until("document.querySelector('#workspace-body select').selectedOptions[0]?.text.includes('Separate program')");
   await navigate('findings');
   await until("document.querySelector('#fList').textContent.includes('No findings recorded')");
+  assert(!await js("document.querySelector('#aBody').textContent.includes('Page size review')"));
+
   assert.equal(await js("document.querySelector('#aBody').textContent.includes('Fixture evidence')"),false);
 
   await size(390,844);
@@ -143,8 +258,14 @@ try {
   assert.equal(session.result.value,401);
   assert.deepEqual(errors,[]);
   assert.deepEqual(policyErrors,[]);
-  assert([...urls].every(url=>url.startsWith(origin+'/') || url==='data:,'));
-  console.log('PASS real owner auth, chat history, SSE and cancellation, provider switching, Knowledge Base, cited RAG and research, workspace scope, findings, evidence isolation, mobile history, and local assets');
+  const external = [...urls].filter(url=>!url.startsWith(origin+'/') &&
+    !url.startsWith('blob:'+origin+'/') && !url.startsWith('data:image/') && url!=='data:,');
+  assert.deepEqual(external,[]);
+  console.log('PASS real owner auth, chat history, SSE and cancellation, provider switching, Knowledge Base, cited RAG and research, workspace scope, findings, evidence isolation, approved inspections, knowledge packs, assessment guidance, private lesson revisions, approved exports, mobile history, and local assets');
+} catch(error) {
+  console.error(await js("[...document.querySelectorAll('#mNote,#chat-status,#stream .msg:last-child,#workspace-body [role=status],#aBody [role=status]')].map(el=>el.textContent).filter(Boolean)"));
+  throw error;
 } finally {
   ws.close();
+  if (downloads) await rm(downloads,{recursive:true,force:true});
 }

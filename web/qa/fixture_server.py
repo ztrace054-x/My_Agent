@@ -1,4 +1,5 @@
 """QA only: localhost fixture and temporary SQLite database."""
+from hashlib import sha256
 import json
 import os
 import sys
@@ -10,8 +11,12 @@ root=Path(__file__).resolve().parents[2]
 sys.path[:0]=[str(root),str(root/"tests")]
 from app.conversation.server import make_server, serve
 from app.conversation.auth import auth_path, initialize
+from app.conversation.skill_execution import Approval, Journal, plan_task
+from app.conversation.skills import Registry
+from app.conversation.workspace_tools import READ_PERMISSION
 from test_conversation_engine import Fixture
 
+OPERATION = "cc4601a9-3658-4ca3-9e5f-96aae36e7500"
 EVIDENCE = "The fixture documents a synthetic calibration interval."
 
 
@@ -27,7 +32,9 @@ class BrowserProvider(Fixture):
                     {"citation": "K1", "quote": EVIDENCE}
                 ]}]})
         elif control.knowledge not in ("", "[]"):
-            yield json.dumps({"status": "supported", "passages": [{"citation": "K1", "quote": EVIDENCE}]})
+            first = json.loads(control.knowledge)[0]
+            quote = first["body"].splitlines()[0] if first["name"] == "Approved local inspection" else EVIDENCE
+            yield json.dumps({"status": "supported", "passages": [{"citation": "K1", "quote": quote}]})
         elif history[-1]["text"] == "Reconnect fixture":
             yield "Reconnect prefix "
             end = time.monotonic() + 2.5
@@ -53,4 +60,16 @@ with TemporaryDirectory() as temp:
                          int(os.getenv("SORA_QA_PORT", "8001")),
                          provider_options=(active, AlternateProvider()))
     server.engine.knowledge.ingest_upload("calibration.txt", EVIDENCE.encode(), approve=True, share=True)
+    server.engine.skill_journal = Journal(Path(temp) / "skills")
+    conversation = server.engine.store.create()["id"]
+    server.engine.store.rename(conversation, "Locally granted inspection")
+    workspace = Path(temp) / "artifacts"
+    workspace.mkdir(mode=0o700)
+    source = workspace / "example.py"
+    source.write_text("assert True\n")
+    source.chmod(0o600)
+    plan = plan_task(Registry(), "secure code review", workspace, source.name, OPERATION,
+                     artifact_sha256=sha256(source.read_bytes()).hexdigest())
+    approval = Approval(plan, plan.digest(), frozenset({READ_PERMISSION}), True)
+    server.engine.skill_journal.grant(plan, approval, conversation)
     raise SystemExit(serve(server))
