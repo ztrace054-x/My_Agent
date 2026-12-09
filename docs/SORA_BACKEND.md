@@ -110,6 +110,52 @@ uses `GET /api/v1/kb/packs`. A reviewed pack's metadata and text are available a
 origin checks. The HTTP routes have no filesystem-path, download, or local
 grant inputs.
 
+## Controlled artifact review (owner API)
+
+`POST /api/v1/workspaces/<project>/artifacts/review` needs the existing owner
+cookie, same-origin POST and `X-MY-Agent: 1`. Submit one artifact as a JSON
+object with `approve: true`, a basename in `name`, Base64 `content`, and a
+`kind` from the table below. This is a one-request preview, not a persisted
+upload, task, or evidence record. There is no UI change.
+
+| Kind | Local result |
+| --- | --- |
+| `document` | A bounded, redacted source excerpt; PDFs reuse the local `pdftotext` and `prlimit` path with page labels. No OCR. Existing document types and UTF-8 source/config/log allowlist are supported; code is never executed. |
+| `burp`, `nmap`, `zap`, `har`, `sarif`, `evidence` | Up to eight redacted observations attributed to the uploaded report, not verified findings. Existing parsers normalize the report; raw traffic bodies are not returned. |
+| `image` | Dimensions, PNG format, and SHA-256 of the exact sanitized PNG prepared for transmission. No local visual interpretation. |
+
+Documents and reports stay local on this route. Explicitly ingest approved
+documents separately through `/kb/upload` for RAG and normal citation
+validation. That is owner-wide, not workspace-private storage; leave
+`share` off unless you explicitly intend later model use. To attach a supported
+report, use the existing target-bound `artifacts/import` route. A digest checks
+bytes, not authenticity, scope, or a verified finding.
+
+For optional vision, first preview a flattened, opaque 8-bit RGB PNG
+(non-interlaced, at most 2,048 px per dimension, 1,048,576 pixels and 512,000
+input bytes). Animated, alpha-channel, indexed and malformed PNGs are rejected;
+JPEG, WebP and scanned PDF image processing are not supported. Remove sensitive
+pixels before uploading. Ancillary PNG chunks, including textual metadata and
+color profiles, are removed. That is not screenshot redaction or a guarantee
+against information hidden in pixel values.
+
+After reviewing the image and confirming the selected destination and model,
+resubmit the PNG with a `transmit` object containing all four strings:
+
+```json
+{"workspace":"<same project ID>","sha256":"<preview digest>","provider":"OpenAI","model":"<exact active model ID>"}
+```
+
+Vision requires the [explicit OpenAI model profile](SORA_PROVIDER_ROUTING.md#optional-image-review).
+Only the sanitized PNG and fixed defensive prompt go to the provider; no
+workspace identifiers, filename, chat history, private Memory, KB, tools, or
+other evidence are attached. The API labels visual observations and model
+interpretation separately, both unverified. Neither can execute an action,
+change scope, update a finding, or become stored evidence automatically. Read
+all returned content as untrusted data. Offline tests validate the wire
+contract and boundary checks, not a model's visual accuracy or resistance to
+every injection attempt.
+
 ## Verification and remaining work
 
 Current integration results, measured local performance and limitations are recorded in [SORA Phase 21 acceptance](SORA_FINAL_ACCEPTANCE.md).

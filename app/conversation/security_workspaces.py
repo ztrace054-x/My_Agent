@@ -12,6 +12,7 @@ import re
 
 from . import assessment_lessons, assessment_reporting
 from .artifact_adapters import MAX_ARTIFACT_BODY
+from . import artifact_review
 from .artifact_imports import attach, request_data, valid_evidence
 from .assessment_guidance import FINDING_LIMIT, finding_handoff, finding_progress, methodology, summarize
 from .finding_triage import assess, imported_observation
@@ -677,6 +678,10 @@ def route(handler, engine, path, query):
             return handler.reply(200, workspaces.project(project))
         if method == "GET" and (item := re.fullmatch(r"records/(" + ID + ")", resource or "")):
             return handler.reply(200, workspaces.get(project, item[1]))
+        if resource == "artifacts/review" and method == "POST":
+            workspaces.project(project)
+            args = handler.body(artifact_review.MAX_BODY)
+            return handler.reply(200, artifact_review.review(engine, project, args, handler.authorize))
         if resource == "artifacts/import" and method == "POST":
             result = workspaces.import_artifact(project, handler.body(MAX_ARTIFACT_BODY))
             return handler.reply(200 if result["duplicate"] else 201, result)

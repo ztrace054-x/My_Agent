@@ -1,4 +1,5 @@
-"""OpenAI-compatible text-only streaming. No redirects, tools or provider error bodies."""
+"""OpenAI-compatible streaming. No redirects, tools or provider error bodies."""
+import base64
 import http.client
 import json
 import math
@@ -283,7 +284,9 @@ class ChatCompletions:
             payload = self.request_payload(assembled, control.max_output_tokens)
             body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
             attempt = Attempt(context_messages=len(assembled),
-                              context_chars=sum(len(row["content"]) for row in assembled))
+                              context_chars=sum(len(value) if isinstance(value, str) else len(
+                                  json.dumps(value, separators=(",", ":"), ensure_ascii=False))
+                                  for value in (row["content"] for row in assembled)))
             attempt.category = control.category
             control.attempts.append(attempt)
             if control.on_attempt is not None:
@@ -463,7 +466,7 @@ class Gemini(ChatCompletions):
 
 
 class OpenAI(ChatCompletions):
-    """Opt-in, text-only Chat Completions at the fixed OpenAI API origin."""
+    """Opt-in Chat Completions at the fixed OpenAI API origin."""
 
     # Conservative SORA limits, not claims about model capabilities or quota.
     default_profile = Profile(frozenset(CAPABILITIES), 65536, 2048, 131072, 2, 100)
@@ -484,6 +487,16 @@ class OpenAI(ChatCompletions):
         # The serialized role changes by exactly three ASCII bytes per system row.
         return prompt_size(prompt) + sum(len("developer") - len("system")
                                          for row in prompt.messages if row["role"] == "system")
+
+    @staticmethod
+    def image_messages(image, policy):
+        encoded = base64.b64encode(image).decode("ascii")
+        return ({"role": "system", "content": policy},
+                {"role": "user", "content": [
+                    {"type": "text", "text": "Describe this image."},
+                    {"type": "image_url", "image_url": {
+                        "url": "data:image/png;base64," + encoded, "detail": "low"}},
+                ]})
 
     def request_payload(self, messages, output_tokens):
         # Retain SORA's reviewed instructions in the modern OpenAI instruction role.

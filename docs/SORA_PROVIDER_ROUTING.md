@@ -83,6 +83,25 @@ availability or answer quality. Set an exact `SORA_MODEL_PROFILES` entry for
 different local limits or recommendations. Missing usage on interrupted
 streams is unknown, not zero.
 
+### Optional image review
+
+Vision is disabled even when OpenAI text chat works. Add `"vision"` to the
+capabilities of an exact OpenAI model profile only after confirming that the
+model supports [Chat Completions image input and low-detail mode](https://developers.openai.com/api/docs/guides/images-vision?api-mode=chat)
+and that the approved project can use it without cost. Never add this capability
+for Gemini or GroqCloud. It is not a general chat attachment or automatic routing
+option. The existing free-use opt-in and explicit manual selection still apply.
+
+The [artifact endpoint](SORA_BACKEND.md#controlled-artifact-review-owner-api)
+requires new workspace-, digest-, provider- and model-bound approval on every
+attempt. A provider change or budget mismatch fails before transmission.
+The Base64 data URL counts against the existing message-array byte budgets.
+One request is allowed, with up to 512 output tokens, an 8,000-byte result cap
+and at most eight seconds of provider time. Shutdown cancels it. No retries or
+fallbacks; no chat or model usage rows are written for this ephemeral review.
+Offline fixtures verify the request shape and status handling, not account
+quota, visual accuracy, or live provider support.
+
 ## Preview and consent
 
 Use the authenticated owner API `POST /api/v1/provider/recommend`, with

@@ -7,6 +7,7 @@ import re
 from .task_language import fold_intent
 
 CAPABILITIES = {"chat", "structured", "grounded"}
+VISION_CAPABILITY = "vision"
 CLOUD_PROVIDERS = frozenset({"Gemini", "GroqCloud", "OpenAI"})
 LOCAL_REPLIES = {
     "thanks": "You're welcome.",
@@ -43,11 +44,12 @@ def load_profiles():
             }:
                 raise ValueError
             provider, model, caps = row["provider"], row["model"], row["capabilities"]
+            allowed = CAPABILITIES | {VISION_CAPABILITY} if provider == "OpenAI" else CAPABILITIES
             if (type(provider) is not str or provider not in CLOUD_PROVIDERS
                     or type(model) is not str or not re.fullmatch(r"[\w./:-]{1,160}", model, re.ASCII)
                     or (provider, model) in result
-                    or type(caps) is not list or not 1 <= len(caps) <= len(CAPABILITIES)
-                    or any(type(cap) is not str or cap not in CAPABILITIES for cap in caps)
+                    or type(caps) is not list or not 1 <= len(caps) <= len(allowed)
+                    or any(type(cap) is not str or cap not in allowed for cap in caps)
                     or len(set(caps)) != len(caps)):
                 raise ValueError
             limits = (("context_bytes", 1024, 131072), ("output_tokens", 128, 16384),

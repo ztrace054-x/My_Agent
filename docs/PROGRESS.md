@@ -155,3 +155,7 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - Open for review · Check managed restore capacity before copying private
   databases. Include restore storage in local monitoring and preserve known
   disk alerts when one volume cannot be sampled.
+
+- Open for review · Preview owner-uploaded documents and security reports
+  locally. Add opt-in screenshot review with metadata stripping, exact
+  destination consent and unverified results kept out of stored evidence.

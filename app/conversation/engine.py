@@ -1,5 +1,6 @@
 """Conversation orchestration. The review service has no dependency on this module."""
 import threading
+from contextlib import closing
 import os
 from .task_planner import TaskPlanner
 from .memory import Memory
@@ -13,15 +14,15 @@ import logging
 import sqlite3
 from time import monotonic
 from app.security.redaction import redact_evidence
-from .providers import Control, ProviderFailure, configuration_failure
+from .providers import Control, OpenAI, ProviderFailure, configuration_failure
 from .operations import event
 from .reasoning import (
-    CLARIFY, CLARIFY_SKILL, ArtifactReview, RequestPlan, classify, is_research_request,
+    CLARIFY, CLARIFY_SKILL, ArtifactReview, RequestPlan, TurnPrompt, classify, is_research_request,
     is_skill_request, prepare, prompt_budget, skill_answer,
 )
 from .skill_execution import Journal
-from .routing import TurnBudget, local_reply, prompt_size, requirements
-from .store import Problem
+from .routing import VISION_CAPABILITY, TurnBudget, local_reply, prompt_size, requirements
+from .store import Problem, uid
 from .tool_policy import ToolPolicy
 from .context import context_budget
 
@@ -86,6 +87,59 @@ class Engine:
                     self.persist(mid, "failed", "capacity", correlation, "")
                     raise Problem(503, "capacity") from None
         return mid
+
+    def review_image(self, image, approval, authorize, policy):
+        # This path never assembles chat history, Memory, RAG, or workspace records.
+        with self.lock:
+            provider = self.router.provider
+            if (approval["provider"], approval["model"]) != (provider.name, provider.model):
+                raise Problem(409, "provider_changed")
+            profile = self.router.model_profile(provider) if isinstance(provider, OpenAI) else None
+            if (not profile or VISION_CAPABILITY not in profile.capabilities
+                    or not provider.configured):
+                raise Problem(409, "vision_unavailable")
+            if self.router.availability(provider) != "configured_unprobed":
+                raise Problem(503, "vision_unavailable")
+            if reason := self.readiness(inference=False):
+                raise Problem(503, reason)
+            if len(self.active) >= self.max_workers:
+                raise Problem(429, "capacity")
+            control = Control(min(provider.timeout, 8))
+            control.category = "image review"
+            control.prompt = TurnPrompt("image-review-v1", RequestPlan("direct", control.category),
+                                        (), provider.image_messages(image, policy), "", "", ())
+            size = provider.prompt_size(control.prompt)
+            output_tokens = min(512, profile.output_tokens)
+            if size > self.prompt_bytes or not TurnBudget(profile).allows(size, output_tokens):
+                raise Problem(413, "provider_budget_exceeded")
+            control.max_output_tokens = output_tokens
+            control.budgeted = True
+            authorize()
+            ident = uid()
+            self.active[ident] = (control, threading.current_thread())
+        chunks, size = [], 0
+        try:
+            with closing(provider.stream([], control)) as stream:
+                for delta in stream:
+                    control.check()
+                    size += len(delta.encode("utf-8"))
+                    if size > 8000:
+                        control.stop("output_limit")
+                        raise ProviderFailure("output_limit")
+                    chunks.append(delta)
+            if reason := control.complete():
+                raise ProviderFailure(reason)
+            self.router.record(provider, True)
+            return "".join(chunks)
+        except (ProviderFailure, UnicodeError) as exc:
+            self.router.record(provider, False)
+            code = str(exc)
+            if code in {"server_shutdown", "provider_timeout", "provider_auth", "provider_quota"}:
+                raise Problem(503, code) from None
+            raise Problem(502, "visual_provider_failed") from None
+        finally:
+            with self.lock:
+                self.active.pop(ident)
 
     def recommend_provider(self, query, context_bytes, output_tokens):
         plan = classify(query)
