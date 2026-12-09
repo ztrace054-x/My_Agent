@@ -580,12 +580,26 @@ class Workspaces:
             raise Problem(400, "empty_reference_query")
         refs = self.context(project, {"query": query_text, "include_shared_knowledge": True,
                                    "include_public_intelligence": True}, memory, knowledge)
-        return {
-            category: [dict(source=redact_evidence(str(row.get("citation") or row.get("id", ""))),
+        # Display labels such as K1 are request-local. Keep the exact source
+        # identity and revision so a later capability can check this handoff.
+        fields_by_category = {
+            "memory": ("topic", "version", "updated"),
+            "knowledge": ("document", "chunk_id", "name", "version", "updated"),
+            "notes": ("created",),
+            "intelligence": ("document", "chunk_id", "name", "version"),
+        }
+        packed = {}
+        for category, metadata in fields_by_category.items():
+            packed[category] = []
+            for row in refs[category]:
+                item = dict(source=redact_evidence(str(row.get("citation") or row.get("id", ""))),
                             excerpt=redact_evidence(str(row.get("body") or row.get("content") or
-                                                    row.get("data", {}).get("text", "")))[:320])
-                       for row in refs[category]]
-            for category in ("memory", "knowledge", "notes", "intelligence")}
+                                                       row.get("data", {}).get("text", "")))[:320])
+                for key in metadata:
+                    if (value := row.get(key)) is not None:
+                        item[key] = redact_evidence(value) if isinstance(value, str) else value
+                packed[category].append(item)
+        return packed
 
     @staticmethod
     def _background(project, query, memory, knowledge, *, shared, intelligence):

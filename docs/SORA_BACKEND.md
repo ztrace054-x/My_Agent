@@ -150,8 +150,10 @@ In an authenticated workspace, POST `workspaces/<project>/tasks` with a finding 
 lists the selected skill, ordered capabilities, and prerequisites. Both goals inspect
 the existing finding report. Remediation research additionally retrieves project
 memory, shared Knowledge Base excerpts and cached advisory references. Synthesis
-rechecks the report and returns cited observations, owner review status, and guidance.
-Background material cannot confirm findings.
+returns cited observations, owner review status, and guidance. Background
+material cannot confirm findings. Alongside display labels like `K1`, task
+background preserves the exact Knowledge Base document and chunk identifiers,
+Memory version or note creation time, and cached advisory identity and revision.
 
 Use GET `tasks/<id>` under the same workspace to inspect progress. POST
 `tasks/<id>/approve` with `{"approve":true}`, then POST `tasks/<id>/advance`
@@ -197,8 +199,33 @@ sequence, time, grant and execution mode.
 Incomplete, unverified or integrity-failed evidence pauses automation for owner
 review. Changed evidence prevents automatic reference retrieval. Synthesis
 requires a separate owner advance and records the evidence snapshot with the
-result. POST `tasks/<id>/pause` with the current generation (or an empty object
+result. Immediately before publishing, under the task's SQLite writer
+reservation, it rechecks the evidence and its current review decision. When
+the plan already completed reference retrieval, it also repeats that bounded
+local lookup once to verify the saved handoff. A changed selection, corrected
+Memory record, no-longer-shared document, or expired cached reference returns
+`task_references_changed`; a changed evidence report returns
+`task_evidence_changed`. SORA publishes no partial or substituted result.
+Review the changes and create a new plan under the current approvals. This can
+also affect an unfinished task whose older reference checkpoint lacks source
+identifiers. Previously completed results remain historical records, not
+current source checks. Independent advisory cache storage is sampled at
+verification time, not locked across the workspace commit.
+
+POST `tasks/<id>/pause` with the current generation (or an empty object
 on the initial generation) to pause at a step boundary. An in-flight final
 synthesis can complete. Resume requires explicit approval with the generation
 returned by status. Cancellation discards an in-flight result. Restart recovery
 does not dispatch steps or restore a workflow approval.
+
+#### Offline handoff evaluation
+
+Run `python -m pytest -q tests/test_capability_handoffs.py`. On merged PR #70
+(`917eabb`), 1/8 independent synthetic checks passed; the revised planner
+passed 8/8. The checks cover exact reference identities and scope, a deleted
+document, a same-text replacement with a different ID, withdrawn sharing,
+corrected Memory, expired cache evidence, a write between synthesis and publication, and no
+background fetch for evidence-only plans. Remediation synthesis costs one
+additional bounded local lookup. There are no additional executable
+capabilities, approval shortcuts, or model calls. The evaluation does not
+measure live provider or network behavior.

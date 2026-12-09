@@ -143,3 +143,7 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - Open for review · Add a disabled-by-default OpenAI text-streaming adapter
   with exact destination consent, bounded model profiles, and offline wire
   verification. Preserve manual selection, Gemini, Groq, and local workflows.
+
+- Open for review · Preserve exact background reference provenance across
+  local planner capabilities and reject stale evidence or references at
+  publication. The independent offline handoff check improved from 1/8 to 8/8.

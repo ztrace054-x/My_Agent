@@ -292,7 +292,7 @@ def test_owner_http_handoffs_from_import_to_review_report_and_private_lesson(
     assert completed["result"]["status"] == "verified"
     assert completed["result"]["observations"][0]["id"] == evidence
     assert set(completed["result"]["background"]) == {"memory", "knowledge", "notes", "intelligence"}
-    assert len(references_called) == 1
+    assert len(references_called) == 2  # One retrieval and one publication-time freshness check.
     assert handoff()["code"] == "draft_or_retain"
 
     draft = post(target_url+"/report/draft", {}, 200)
