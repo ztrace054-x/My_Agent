@@ -130,3 +130,7 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   Add bounded multilingual incident and Memory checks to the existing live harness,
   and count unsupported citations before validation. The offline checks passed.
   The live Gemini run remains with the owner.
+
+- Open for review · Keep local service readiness independent of model
+  configuration, warn separately on unavailable inference, and show approved
+  inspection results when model-assisted review cannot start.

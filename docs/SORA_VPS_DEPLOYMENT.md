@@ -66,7 +66,7 @@ sudoedit /etc/sora-proxy/nginx.conf
 sudo install -o root -g root -m 0644 deploy/sora/sora.service deploy/sora/sora-proxy.service /etc/systemd/system/
 ```
 
-Match `SORA_HTTPS_ORIGIN`, the Nginx server name, and the fixed redirect origin. Set the private listen address and client CIDR in Nginx. The environment example has an empty key and reserved hostname. Populate the Gemini key through an approved secret channel or the root-only editor. Avoid shell arguments, shell history, version control, logs, and build artifacts. Use a separate untracked environment and fresh data for development or staging. The production preflight requires a Gemini configuration, initialized owner, private paths, and at least `SORA_MIN_FREE_MIB` of free state space. The application validates the canonical origin and socket path at startup. Readiness checks make no provider request.
+Match `SORA_HTTPS_ORIGIN`, the Nginx server name, and the fixed redirect origin. Set the private listen address and client CIDR in Nginx. The environment example has an empty key and reserved hostname. Populate the Gemini key through an approved secret channel or the root-only editor. Avoid shell arguments, shell history, version control, logs, and build artifacts. Use a separate untracked environment and fresh data for development or staging. The production preflight requires a valid Gemini profile, initialized owner, private paths, and at least `SORA_MIN_FREE_MIB` of free state space. An empty Gemini key permits local-only startup; inference remains unavailable. The application validates the canonical origin and socket path at startup. Readiness checks make no provider request.
 
 ### Certificates
 

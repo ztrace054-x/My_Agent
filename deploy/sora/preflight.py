@@ -25,7 +25,8 @@ def check():
             or ".." in database.parts or ".." in sock.parts):
         return "private_proxy_configuration_required"
     provider = configured_provider()
-    if not provider.configured or provider.name != "Gemini":
+    # A missing Gemini key disables inference, not the local service.
+    if provider.name != "Gemini":
         return "gemini_configuration_required"
     try:
         Limits.load()

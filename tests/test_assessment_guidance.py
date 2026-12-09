@@ -168,10 +168,13 @@ def test_assessment_reads_without_writing_or_reusing_superseded_plan(assessment)
 
 def test_owner_http_handoffs_from_import_to_review_report_and_private_lesson(
         tmp_path, monkeypatch, http_service):
+    from uuid import uuid4
     from test_artifact_imports import upload
-    from test_owner_auth import PASSWORD
+    from test_owner_auth import GeminiFixture, PASSWORD
 
+    monkeypatch.setattr(GeminiFixture, "configured", False)
     server, provider, request = http_service()
+    assert request("GET", "ready")[0] == 200
     status, cookie, _ = request("POST", "auth/login", {"password": PASSWORD})
     assert status == 200
 
@@ -183,6 +186,8 @@ def test_owner_http_handoffs_from_import_to_review_report_and_private_lesson(
     def post(path, body, status=201):
         return call("POST", path, body, status)
 
+    assert call("GET", "provider")["state"] == "NOT CONFIGURED"
+    assert request("GET", "kb")[0] == 401
     focus = "Review access control: missing authorization CWE-862"
     project = post("workspaces", {"kind": "pentest", "name": "Local handoff fixture"})["id"]
     root = f"workspaces/{project}"
@@ -206,6 +211,15 @@ def test_owner_http_handoffs_from_import_to_review_report_and_private_lesson(
                        "Missing authorization project context", confirmed=True)
     engine.knowledge.ingest_upload("shared.txt", b"Missing authorization shared fixture reference.",
                                    approve=True, share=True)
+    rows = post("kb/search", {"query": "Missing authorization"}, 200)
+    assert rows[0]["body"] == "Missing authorization shared fixture reference."
+    chat = post("conversations", {})["id"]
+    message = {"text": "Explain this assessment", "request_id": str(uuid4())}
+    endpoint = f"conversations/{chat}/messages"
+    assert post(endpoint, message, 403)["error"] == "context_approval_required"
+    assert post(endpoint, message | {"approved_context": True, "approved_provider": "Gemini"}, 503)[
+        "error"] == "provider_not_configured"
+    assert call("GET", f"conversations/{chat}")["messages"] == []
     intel_root = tmp_path / "fixture-advisory"
     cache = intel.Cache(intel_root, create=True)
     assert intel.refresh(cache, "CWE-862", ("cwe",), download=lambda *_: {"Weaknesses": [{

@@ -280,7 +280,7 @@ def collect(config, previous, manager, state, *, now=None, get_probe=probe):
         alerts["database_unavailable"] = "critical"
     if reason == "owner_unavailable" or metrics.get("owner_state") == "unavailable":
         alerts["auth_unavailable"] = "critical"
-    if reason == "provider_unavailable" or metrics.get("provider_state") == "ERROR":
+    if reason == "provider_unavailable" or metrics.get("provider_state") in ("ERROR", "NOT CONFIGURED"):
         alerts["provider_error"] = "warning"
 
     def natural(value):

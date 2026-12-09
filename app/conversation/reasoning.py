@@ -339,7 +339,7 @@ class ArtifactReview:
     evidence: dict
 
 
-def skill_answer(journal, conversation, query, control):
+def skill_answer(journal, conversation, query, control, *, model_review_available=True):
     value, _, question = query.removeprefix("/skill ").partition(" review ")
     question = question.strip()
     if value != query.removeprefix("/skill ") and not question:
@@ -385,7 +385,7 @@ def skill_answer(journal, conversation, query, control):
                 return TOOL_FAILED
             summary = "\n".join(f"{key.replace('_', ' ').capitalize()}: {value}"
                                 for key, value in sorted(output.items()) if key != "sha256")
-            if question:
+            if question and model_review_available:
                 evidence = {"name": "Approved local inspection", "heading": name, "version": output["sha256"],
                             "document": operation, "chunk_id": name, "url": None, "body": summary}
                 return ArtifactReview(plan.skill, question, evidence)
@@ -394,4 +394,8 @@ def skill_answer(journal, conversation, query, control):
         else:
             unit = "line" if output["lines"] == 1 else "lines"
             lines.append(f"- Text size: {output['bytes']} bytes, {output['lines']} {unit}")
-    return "Verified local skill result\n\n" + "\n".join(lines)
+    result_text = "Verified local skill result\n\n" + "\n".join(lines)
+    if question and not model_review_available:
+        result_text += ("\n\nModel-assisted review was not run because the selected provider configuration "
+                        "is unavailable. These are inspection results, not findings.")
+    return result_text
