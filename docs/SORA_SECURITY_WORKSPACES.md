@@ -104,7 +104,8 @@ observed services and traffic. All imported claims start unreviewed.
 
 The importers use the [Burp XML export](https://portswigger.net/burp/documentation/desktop/running-scans/reporting/report-settings) and the [ZAP traditional XML format](https://www.zaproxy.org/docs/desktop/addons/report-generation/report-traditional-xml/).
 
-Structured JSON requires exactly these keys and string fields.
+Structured JSON accepts these required keys and string fields. Each finding
+can also include the optional component object described under Finding triage.
 
 ```json
 {
@@ -156,3 +157,74 @@ to retrieve project-local excerpts. In **Analysis**, the existing
 background references from the existing local retrieval and exact-ID
 vulnerability cache. Reported severity and advisory matches leave the review
 decision to the owner.
+
+## Finding triage
+
+Open an imported finding from **Findings** and select **Analyze**. An active
+`evidence_review` grant for that finding's registered target is required.
+The **Finding triage** card shows advisory applicability, priority, related
+observations, and any source-listed fixed version candidates. The owner
+verdict and the evidence snapshot it approves remain in **Owner review**.
+
+- **Potentially affected** means a reported component identity and version
+  matched a current cached advisory. The match is a hypothesis about the
+  deployment.
+- **Outside reported ranges** means comparable cached rules excluded the
+  observed versions in this review. Consider a false-positive review after
+  checking deployment details, vendor backports, and advisory coverage.
+- **Conflicting evidence** flags different versions of the same component
+  or conflicting comparable sources for the same advisory. Missing,
+  unsupported, expired, or withdrawn data can leave applicability
+  **indeterminate**.
+- The **False-positive assessment** flags possible false positives when
+  comparable ranges exclude the observed version or all returned advisories
+  are inactive. Only the owner's recorded decision confirms a false positive.
+- Priority combines matching-version evidence with contextual signals such
+  as CISA KEV membership, reported public exposure with a high advisory
+  score, and an owner-approved CVSS score. An owner false-positive decision
+  closes triage for the reviewed evidence snapshot. Priority and applicability
+  never set a review status or authorize testing.
+
+Import structured JSON to supply an exact package identity and version when
+the scanner report lacks them. Add an optional object to an individual
+`findings` item.
+
+```json
+"component": {
+  "ecosystem": "npm",
+  "name": "@fixture/library",
+  "version": "1.2.3",
+  "exposure": "public"
+}
+```
+
+Use `npm`, `pypi`, or `cpe` (name `part:vendor:product`). Exposure accepts
+`public`, `internal`, or `unknown` and defaults to `unknown`. Treat it as a
+claim from the supplied evidence. Nmap can supply a single exact, unqualified
+service CPE when it is present in the XML. The importer preserves component
+details with the evidence and binds them to its integrity check. Legacy
+imports remain readable.
+
+Triage correlates integrity-checked observations only within the same
+workspace and registered target. It uses exact vulnerability IDs and
+cached aliases, or exact component identity for inventory observations.
+Links show format, import ID, evidence ID, and the basis for correlation.
+A different format can help compare observations. Repeated text or agreement
+between reports still requires owner review.
+
+The finding report API (`GET /{project}/findings/{id}/report` under the
+workspace API prefix) adds a `triage` object. This object includes
+`applicability`, `false_positive`, `priority`, `identifiers`, `advisories`, `observations`,
+`correlations`, `evaluations`, `review_signals`, `recommendations`, and
+`next_step`. Triage checks at most 40 evidence records for the selected
+finding and 10 observations each for up to 20 recent same-target findings.
+It shows up to 12 correlations and compares up to 12 component/version
+groups. A partial view is signaled in the report. Advisory and correlation
+results are computed on read. The local review snapshot continues to
+cover the selected finding's evidence and authorization.
+
+Version comparison uses supported, structured source ranges. Use any
+source-listed fixed version as a candidate for owner planning after
+confirming the deployed build and advisory conditions. Triage suppresses
+version recommendations for conflicting or partial assessments. See
+[Public vulnerability intelligence](SORA_VULNERABILITY_INTELLIGENCE.md#workspace-version-comparison).

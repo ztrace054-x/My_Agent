@@ -1031,12 +1031,22 @@ function showPages<T extends {seq:number}>(host:HTMLElement, route:string, draw:
   void load(0);
 }
 
+type ObservedComponent = {ecosystem:string,name:string,version:string,exposure:string};
+
+function componentLabel(component:ObservedComponent) {
+  return [component.ecosystem,component.name,component.version].join(' ');
+}
+
 function recordCard(record:RecordEntry) {
   const title = record.data.title ?? record.data.name ?? record.data.host ?? record.kind;
   const element = card(String(title));
   for (const [key,value] of Object.entries(record.data)) {
     if (['title','name','host'].includes(key)) continue;
-    if (record.kind === 'artifact_import' && key === 'records') {
+    if (key === 'component' && record.kind === 'evidence') {
+      const component = value as ObservedComponent;
+      element.append(node('p','Observed component · '+componentLabel(component)+
+        ' · Reported exposure '+component.exposure,'record-content'));
+    } else if (record.kind === 'artifact_import' && key === 'records') {
       for (const link of value as {finding:string,evidence:string}[]) {
         element.append(node('p','Finding '+link.finding+' · Evidence '+link.evidence,'record-content'));
       }
@@ -1191,10 +1201,74 @@ function renderFindingPicker() {
   showPages<RecordEntry>(page,projectPath(project)+'/finding',finding=>{
     const row = node('article','','row');
     const text = node('div','','t');
-    text.append(node('b',String(finding.data.title)),node('span',finding.created));
+    const source = finding.data.artifact_format;
+    text.append(node('b',String(finding.data.title)),node('span',
+      (source ? 'Imported '+String(source).toUpperCase()+' · ' : '')+finding.created));
     row.append(text,button('Analyze',()=>void showFinding(project,finding.id),'btn ghost'));
     return row;
   },'No findings recorded in this workspace.');
+}
+
+type TriageObservation = {finding:string,evidence:string,format:string,artifact_import:string,
+  component:ObservedComponent|null};
+type Triage = {
+  applicability:string, false_positive:string, priority:{level:string,reason:string}, review_signals:string[],
+  advisories:{key:string,id:string,source:string,url:string,retrieved:string,active:boolean,kev:boolean}[],
+  observations:TriageObservation[],
+  correlations:(TriageObservation & {shared_identifiers:string[],component_match:boolean,
+    different_format:boolean,repeated_text:boolean})[],
+  evaluations:{advisory:string,status:string,component:ObservedComponent,evidence:string[]}[],
+  recommendations:{advisory:string,fixed_version:string,component:ObservedComponent}[],
+  next_step:string
+};
+
+function triageSection(triage:Triage, project:string) {
+  const section = card('Finding triage');
+  const label = (value:string)=>value.replaceAll('_',' ');
+  const advisories = new Map(triage.advisories.map(advisory=>[advisory.key,advisory]));
+  section.append(node('p','Advisory applicability · '+label(triage.applicability)),
+    node('p','False-positive assessment · '+label(triage.false_positive)),
+    node('p','Triage priority · '+label(triage.priority.level)+' · '+triage.priority.reason));
+  for (const signal of triage.review_signals) section.append(node('p',signal));
+  if (triage.observations.length) section.append(node('h3','Observed components'));
+  for (const row of triage.observations) {
+    if (row.component) section.append(node('p',componentLabel(row.component)+' · '+row.format.toUpperCase()+
+      ' import '+row.artifact_import+' · Evidence '+row.evidence));
+  }
+  if (triage.correlations.length) section.append(node('h3','Related imported evidence'));
+  for (const row of triage.correlations) {
+    const basis = [
+      row.shared_identifiers.length ? 'Shared advisory '+row.shared_identifiers.join(', ') : '',
+      row.component_match ? 'Matching component' : '',
+      row.different_format ? 'Different artifact format' : '',
+      row.repeated_text ? 'Repeated evidence text' : ''
+    ].filter(Boolean).join(' · ');
+    section.append(node('p',basis+' · '+row.format.toUpperCase()+' import '+row.artifact_import+
+      ' · Evidence '+row.evidence),
+      button('Open related finding',()=>void showFinding(project,row.finding),'btn ghost'));
+  }
+  if (triage.advisories.length) section.append(node('h3','Cached advisory sources'));
+  for (const advisory of triage.advisories) {
+    const line = node('p');
+    const link = node('a',advisory.source+' · '+advisory.id);
+    if (advisory.url.startsWith('https://')) link.href = advisory.url;
+    line.append(link,document.createTextNode(' · Retrieved '+advisory.retrieved+
+      (advisory.active ? '' : ' · Withdrawn or rejected')+(advisory.kev ? ' · CISA KEV' : '')));
+    section.append(line);
+  }
+  for (const result of triage.evaluations) {
+    const advisory = advisories.get(result.advisory);
+    section.append(node('p',componentLabel(result.component)+' · '+label(result.status)+
+      ' · '+advisory?.source+' '+advisory?.id+' · Evidence '+result.evidence.join(', ')));
+  }
+  section.append(node('h3','Remediation'));
+  for (const remedy of triage.recommendations) {
+    const advisory = advisories.get(remedy.advisory);
+    section.append(node('p',remedy.component.name+' · Candidate fixed version '+remedy.fixed_version+
+      ' · '+advisory?.source+' '+advisory?.id));
+  }
+  section.append(node('p',triage.next_step));
+  return section;
 }
 
 async function showFinding(project:string,id:string) {
@@ -1242,6 +1316,7 @@ async function showFinding(project:string,id:string) {
     if (report.review) analysis.append(node('p',report.review.reason));
     if (report.review?.risk) analysis.append(node('p','Owner-reported CVSS '+report.review.risk.version+
       ': '+report.review.risk.score+' ('+report.review.risk.severity+')'));
+    if (report.triage) analysis.append(triageSection(report.triage,project));
     analysis.append(makeForm('Owner review',[
       selection('outcome','Decision',[['inconclusive','Inconclusive'],['false_positive','False positive'],['verified','Verify finding']]),
       long('reason','Review rationale',1000),{...field('score','Optional CVSS 3.1 base score'),required:false},

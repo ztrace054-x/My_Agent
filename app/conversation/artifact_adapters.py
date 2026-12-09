@@ -11,6 +11,7 @@ from xml.parsers import expat
 from app.core.config import reject_constant, unique_object
 from app.security.redaction import MASK, redact_evidence
 
+from .advisory_versions import component, cpe_component
 from .vulnerability_records import IDENTIFIERS, identifier
 
 MAX_ARTIFACT_BYTES = 480 * 1024
@@ -44,6 +45,7 @@ class Observation:
     title: str
     description: str
     evidence: str
+    component: dict[str, str] | None = None
 
 
 def clean(value, limit):
@@ -54,13 +56,13 @@ def clean(value, limit):
     return " ".join(value.split())[:limit].strip()
 
 
-def observation(host, title, description, evidence):
+def observation(host, title, description, evidence, *, details=None):
     title, description, evidence = (
         clean(title, 200), clean(description, 8000), clean(evidence, 8000)
     )
     if not all((title, description, evidence)):
         raise InvalidArtifact
-    return Observation(host, title, description, evidence)
+    return Observation(host, title, description, evidence, details)
 
 
 def mapping(value):
@@ -193,10 +195,13 @@ def nmap(root):
             service = port.find("service")
             label = service.get("name", "") if service is not None else ""
             endpoint = f"{number}/{protocol}"
+            cpes = service.findall("cpe") if service is not None else []
+            details = cpe_component(cpes[0].text or "") if len(cpes) == 1 else None
             for address in addresses:
                 yield observation(address, f"Reported open service on {endpoint}",
                                   f"Nmap recorded an open service on {endpoint}.",
-                                  f"Reported port: {endpoint}\nReported service: {label or 'Unspecified'}")
+                                  f"Reported port: {endpoint}\nReported service: {label or 'Unspecified'}",
+                                  details=details)
 
 
 def zap_issue(host, title, risk, description, rule, cwe):
@@ -271,9 +276,14 @@ def structured(obj):
         raise InvalidArtifact
     for item in sequence(obj["findings"]):
         item = mapping(item)
-        if set(item) != {"title", "description", "evidence"}:
+        required = {"title", "description", "evidence"}
+        if not required <= item.keys() <= required | {"component"}:
             raise InvalidArtifact
-        yield observation(None, string(item["title"]), string(item["description"]), string(item["evidence"]))
+        details = component(item["component"]) if "component" in item else None
+        if "component" in item and details is None:
+            raise InvalidArtifact
+        yield observation(None, string(item["title"]), string(item["description"]), string(item["evidence"]),
+                          details=details)
 
 
 def parse_artifact(kind, raw):

@@ -3,6 +3,7 @@ import base64
 from hashlib import sha256
 import json
 
+from .advisory_versions import component
 from .artifact_adapters import (
     ArtifactLimit, InvalidArtifact, LABELS, MAX_ARTIFACT_BYTES, parse_artifact,
 )
@@ -11,6 +12,20 @@ from .store import Problem, now, uid
 
 def digest(value):
     return sha256(value.encode("utf-8")).hexdigest()
+
+
+def component_digest(text, details):
+    return digest(json.dumps([text, details], sort_keys=True))
+
+
+def valid_evidence(data):
+    if digest(data["text"]) != data["sha256"]:
+        return False
+    if "component" not in data and "component_sha256" not in data:
+        return True
+    details = data.get("component")
+    return (details is not None and component(details) == details
+            and component_digest(data["text"], details) == data.get("component_sha256"))
 
 
 def request_data(obj):
@@ -42,8 +57,12 @@ def attach(db, project, target, kind, rows):
                       VALUES(?,?,?,?,?,?)""", (project, ident, record_kind, parent, json.dumps(data), now()))
 
     # Compare only normalized, redacted observations. The digest never covers raw bytes.
-    normalized = sorted({(row.title, row.description, row.evidence) for row in rows})
-    fingerprint = digest(json.dumps([1, kind, normalized]))
+    normalized = sorted({(row.title, row.description, row.evidence, json.dumps(row.component, sort_keys=True))
+                         for row in rows})
+    if all(details == "null" for _, _, _, details in normalized):
+        fingerprint = digest(json.dumps([1, kind, [row[:3] for row in normalized]]))
+    else:
+        fingerprint = digest(json.dumps([2, kind, normalized]))
     existing = db.execute("""SELECT id FROM security_records
                              WHERE project=? AND parent=? AND kind='artifact_import'
                              AND json_extract(data,'$.sha256')=? LIMIT 1""",
@@ -55,7 +74,7 @@ def attach(db, project, target, kind, rows):
     provenance = {"artifact_import": import_id, "artifact_format": kind}
     links = []
     findings_created = evidence_created = 0
-    for title, description, text in normalized:
+    for title, description, text, raw_component in normalized:
         finding = db.execute("""SELECT id FROM security_records
                                 WHERE project=? AND parent=? AND kind='finding'
                                 AND json_extract(data,'$.title')=? AND json_extract(data,'$.description')=?
@@ -69,17 +88,22 @@ def attach(db, project, target, kind, rows):
             findings_created += 1
 
         evidence_hash = digest(text)
+        details = json.loads(raw_component)
+        details_hash = component_digest(text, details) if details else ""
         evidence = db.execute("""SELECT id FROM security_records
                                  WHERE project=? AND parent=? AND kind='evidence'
                                  AND json_extract(data,'$.sha256')=? AND json_extract(data,'$.text')=?
-                                 ORDER BY seq LIMIT 1""", (project, finding_id, evidence_hash, text)).fetchone()
+                                 AND COALESCE(json_extract(data,'$.component_sha256'),'')=?
+                                 ORDER BY seq LIMIT 1""", (project, finding_id, evidence_hash, text, details_hash)).fetchone()
         if evidence:
             evidence_id = evidence["id"]
         else:
             evidence_id = uid()
-            insert(evidence_id, "evidence", finding_id,
-                   dict(finding=finding_id, name=LABELS[kind], source=f"{LABELS[kind]} import {import_id}",
-                        text=text, sha256=evidence_hash, **provenance))
+            data = dict(finding=finding_id, name=LABELS[kind], source=f"{LABELS[kind]} import {import_id}",
+                        text=text, sha256=evidence_hash, **provenance)
+            if details:
+                data.update(component=details, component_sha256=details_hash)
+            insert(evidence_id, "evidence", finding_id, data)
             evidence_created += 1
         links.append({"finding": finding_id, "evidence": evidence_id})
 
