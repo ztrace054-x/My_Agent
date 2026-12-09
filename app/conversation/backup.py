@@ -18,7 +18,7 @@ import time
 from app.core.config import unique_object
 
 from .auth import OwnerAuth, auth_path, private_file
-from .memory import AUDIT_METADATA, MEMORY_TERM_INDEX_VERSION
+from .memory import AUDIT_METADATA, IDENT, MEMORY_TERM_INDEX_VERSION, planning_metadata
 from .store import Problem, Store
 
 CHAT = "conversations.sqlite3"
@@ -115,6 +115,17 @@ def verify_database(path, kind):
                 if (table == "memory_audit" and observed.intersection(AUDIT_METADATA)
                         and not set(AUDIT_METADATA) <= observed):
                     raise RecoveryError("Incomplete memory revision history schema")
+                if table == "owner_memories" and "planning" in observed:
+                    for project, category, share, source, raw in db.execute(
+                            """SELECT project,category,share,source,planning FROM owner_memories
+                               WHERE planning IS NOT NULL"""):
+                        try:
+                            if (not IDENT.fullmatch(project) or category not in {"goal", "task"}
+                                    or share != 0 or source not in {"owner-cli", "owner-feedback"}):
+                                raise ValueError
+                            planning_metadata(raw, None)
+                        except (ValueError, TypeError, RecursionError):
+                            raise RecoveryError("Invalid private planning metadata") from None
             counts = {table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
                       for table in CHAT_TABLES}
             if tables.intersection(WORKSPACE_COLUMNS):

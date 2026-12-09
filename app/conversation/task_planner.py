@@ -107,6 +107,24 @@ class TaskPlanner:
                 """SELECT json_remove(plan,'$.result') FROM agent_tasks WHERE project=? AND finding=?
                    AND grants=? ORDER BY rowid DESC LIMIT 32""", (project, finding, json.dumps(grants)))]
 
+    def productivity_progress(self, db, project, epoch):
+        """Return only safe state metadata for currently authorized durable plans."""
+        rows = db.execute("""SELECT id,grants,json_extract(plan,'$.target') AS target,
+                   json_extract(plan,'$.state') AS state,json_extract(plan,'$.goal') AS goal
+                   FROM agent_tasks WHERE project=? AND expires>?
+                   ORDER BY rowid DESC LIMIT 13""", (project, epoch)).fetchall()
+        tasks = []
+        for row in rows[:12]:
+            try:
+                grants = self._authority(db, project, row["target"])
+            except Problem as error:
+                if error.status not in (403, 404):
+                    raise
+                continue
+            if json.loads(row["grants"]) == grants:
+                tasks.append({key: row[key] for key in ("id", "state", "goal")})
+        return {"records": tasks, "truncated": len(rows) > 12}
+
     def assessment_progress(self, db, project, target, authorization, evidence):
         """One bounded, read-only projection; never load task outputs or mutate expiry."""
         if not evidence:

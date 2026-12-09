@@ -127,3 +127,10 @@ The complete backend suite passed 318 tests and 9 subtests in 46.67 seconds. One
 The migration was rehearsed on a restored copy of the owner database: all 7 chats, 18 messages and 18 events matched before and after, and SQLite integrity_check returned ok. The verified Git bundle and consistent SQLite backup are in work/phase4-backup in the workspace. No production migration, restart, deployment or push was performed.
 
 Changed files: app/conversation/{engine,instructions,providers,store,memory,memory_cli}.py, tests/test_conversation_engine.py, tests/test_owner_memory.py, docs/PHASE4_MEMORY.md.
+
+## Private project planning
+
+Use the [owner project review API](SORA_PERSONAL_PLANNING.md) for current
+project goals, decisions, task progress and advisory next actions. Explicit
+task or goal progress and deadlines are optional metadata on existing private
+Memory records. Records with this metadata cannot be shared with providers.

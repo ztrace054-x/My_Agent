@@ -168,3 +168,7 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - Open for review · Add opt-in, workspace-bound MCP discovery and resource reads
   with exact destination approval, bounded transport, and redacted owner-only
   output. MCP cannot install servers, run tools, or populate model context.
+
+- Open for review · Add private project reviews using existing Memory and
+  read-only assessment task state. Keep deadlines, progress and next-action
+  advice local; require owner confirmation for all retained changes.

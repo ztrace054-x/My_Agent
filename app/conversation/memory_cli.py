@@ -8,7 +8,7 @@ from pathlib import Path
 import sqlite3
 import stat
 
-from .memory import CATEGORIES, Memory, SCHEMA, initialize_memory
+from .memory import CATEGORIES, PLAN_PRIORITIES, PLAN_STATES, Memory, SCHEMA, initialize_memory
 
 
 def local_db(path, schema, *, after_schema=None):
@@ -80,6 +80,11 @@ def main():
         expiry.add_argument("--expires", help="ISO timestamp including timezone")
         expiry.add_argument("--clear-expiry", action="store_true",
                             help="Remove any previous expiry instead of preserving it")
+        cmd.add_argument("--plan-state", choices=PLAN_STATES)
+        cmd.add_argument("--priority", choices=PLAN_PRIORITIES)
+        due = cmd.add_mutually_exclusive_group()
+        due.add_argument("--due", help="ISO deadline including timezone")
+        due.add_argument("--clear-due", action="store_true", help="Remove the previous deadline")
         origin = cmd.add_mutually_exclusive_group()
         origin.add_argument("--inferred", dest="inferred", action="store_true", default=None,
                             help="Keep an owner-reviewed hypothesis private and personal")
@@ -106,10 +111,14 @@ def main():
         fields=memory.view(a.id) if a.action in {"update", "feedback-update"} else vars(a)
         expiration = ({"expires": a.expires} if a.expires is not None else
                       {"expires": None} if a.clear_expiry else {})
+        planning = {key: value for key, value in (("state", a.plan_state), ("priority", a.priority),
+                                                  ("due", a.due)) if value is not None}
+        if a.clear_due:
+            planning["due"] = None
         result=memory.save(fields["category"],fields["project"],fields["topic"],
             getpass.getpass("Confirmed memory content (hidden): "),confirmed=a.confirm,
             share=a.share_with_model,ident=getattr(a,"id",None),version=getattr(a,"version",None),
-            feedback=a.action in {"feedback", "feedback-update"}, inferred=a.inferred, **expiration)
+            feedback=a.action in {"feedback", "feedback-update"}, inferred=a.inferred, planning=planning or None, **expiration)
     print(json.dumps(result,ensure_ascii=False,indent=2))
 
 
