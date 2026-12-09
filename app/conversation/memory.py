@@ -10,11 +10,30 @@ from collections import Counter
 from datetime import datetime, timezone
 
 from .retrieval import CANDIDATES, configured, fused_ranks, json_bytes, semantic_scores
+from .task_language import fold_intent
 from .tokenizer import word_tokens
 
 MEMORY_TERM_INDEX_VERSION = 2
 
-CATEGORIES = {"personal", "project", "decision", "task"}
+PERSONAL_TYPES = {"preference", "goal"}
+CATEGORIES = {"personal", "project", "decision", "task"} | PERSONAL_TYPES
+RECALL_CUES = {
+    "preference": ("what are my preferences", "list my preferences", "আমার পছন্দগুলো কী",
+                   "আমার পছন্দগুলো দেখাও", "cuáles son mis preferencias", "lista mis preferencias"),
+    "goal": ("what are my goals", "list my goals", "আমার লক্ষ্যগুলো কী", "আমার লক্ষ্যগুলো দেখাও",
+             "cuáles son mis metas", "lista mis metas"),
+    "decision": ("what did we decide", "list our decisions", "আমাদের সিদ্ধান্তগুলো কী",
+                 "আমাদের সিদ্ধান্তগুলো দেখাও", "cuáles son nuestras decisiones",
+                 "lista nuestras decisiones"),
+}
+RECALL_CATEGORY = {fold_intent(cue): kind for kind, cues in RECALL_CUES.items() for cue in cues}
+INFERRED_SOURCE = "owner-inference"
+KEEP_EXPIRY = object()
+AUDIT_METADATA = {
+    "memory": "TEXT REFERENCES owner_memories(id) ON DELETE CASCADE",
+    "revision": "INTEGER",
+    "source": "TEXT",
+}
 PROJECT_SCOPE = r"(?<!\w)@project:([a-z0-9_-]+)"
 IDENT = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
 WORKSPACE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
@@ -69,6 +88,16 @@ def rebuild_term_index(db):
     return count
 
 
+def initialize_memory(db):
+    """Add metadata-only revision links; older aggregate events stay unlinked."""
+    columns = {row[1] for row in db.execute("PRAGMA table_info(memory_audit)")}
+    for name, declaration in AUDIT_METADATA.items():
+        if name not in columns:
+            db.execute(f"ALTER TABLE memory_audit ADD COLUMN {name} {declaration}")
+    db.execute("CREATE INDEX IF NOT EXISTS memory_audit_record ON memory_audit(memory,owner,id)")
+    return rebuild_term_index(db)
+
+
 def prompt_scope(query):
     scopes = set(re.findall(PROJECT_SCOPE, query.casefold()))
     if len(scopes) > 1:
@@ -111,13 +140,26 @@ class Memory:
                 raise ValueError("Memory not found")
             return dict(row)
 
+    def history(self, ident, limit=30):
+        if type(limit) is not int or not 1 <= limit <= 30:
+            raise ValueError("Invalid history limit")
+        with self.tx(False) as db:
+            if not db.execute("SELECT 1 FROM owner_memories WHERE owner=? AND id=?",
+                              (self.owner, ident)).fetchone():
+                raise ValueError("Memory not found")
+            return [dict(row) for row in db.execute(
+                """SELECT operation,revision,source,time FROM memory_audit
+                   WHERE owner=? AND memory=? ORDER BY id DESC LIMIT ?""", (self.owner, ident, limit))]
+
     def save(self, category, project, topic, content, *, confirmed=False, share=False,
-             expires=None, ident=None, version=None, feedback=False):
+             expires=KEEP_EXPIRY, ident=None, version=None, feedback=False, inferred=None):
         if confirmed is not True:
             raise ValueError("Owner confirmation required")
-        if type(share) is not bool or type(feedback) is not bool:
-            raise ValueError("Sharing and feedback require explicit boolean settings")
-        if category not in CATEGORIES or (category=="personal") != (project=="") or (project and not IDENT.fullmatch(project)):
+        if (type(share) is not bool or type(feedback) is not bool
+                or (inferred is not None and type(inferred) is not bool)):
+            raise ValueError("Sharing, feedback and inference require explicit boolean settings")
+        if (category not in CATEGORIES or (category not in PERSONAL_TYPES and
+                (category == "personal") != (project == "")) or (project and not IDENT.fullmatch(project))):
             raise ValueError("Invalid category or project")
         # Workspace IDs are UUIDv4 identifiers, which the generic token heuristic flags.
         workspace = WORKSPACE_ID.fullmatch(project)
@@ -129,15 +171,25 @@ class Memory:
         content=validate_text(content)
         if not words(content):
             raise ValueError("Memory must contain meaningful searchable text")
-        if expires:
+        if expires is not KEEP_EXPIRY and expires is not None:
             expiry=datetime.fromisoformat(expires)
             if expiry.tzinfo is None or expiry<=datetime.now(timezone.utc):
                 raise ValueError("Use a future timestamp with timezone")
             expires=expiry.astimezone(timezone.utc).isoformat()
         now=stamp()
-        source = "owner-feedback" if feedback else "owner-cli"
         try:
             with self.tx() as db:
+                old = None
+                if ident is not None and (inferred is None or expires is KEEP_EXPIRY):
+                    old = db.execute("SELECT source,expires FROM owner_memories WHERE owner=? AND id=?",
+                                     (self.owner, ident)).fetchone()
+                if inferred is None:
+                    inferred = bool(old and old["source"] == INFERRED_SOURCE)
+                if expires is KEEP_EXPIRY:
+                    expires = old["expires"] if old else None
+                if inferred and (category != "preference" or project or share):
+                    raise ValueError("Inferred preferences must stay private and personal")
+                source = INFERRED_SOURCE if inferred else "owner-feedback" if feedback else "owner-cli"
                 if workspace and not db.execute(
                         "SELECT 1 FROM security_projects WHERE id=?", (project,)
                 ).fetchone():
@@ -146,23 +198,27 @@ class Memory:
                     ident=str(uuid.uuid4())
                     db.execute("INSERT INTO owner_memories VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (ident,self.owner,project,category,topic,content,content.casefold(),int(share),source,now,now,expires,1))
-                    op="create"
+                    op, revision = "create", 1
                 else:
-                    changed=db.execute("""UPDATE owner_memories SET content=?,normalized=?,share=?,source=?,updated=?,expires=?,version=version+1
-                        WHERE owner=? AND id=? AND version=? AND category=? AND project=? AND topic=?""",
-                        (content,content.casefold(),int(share),source,now,expires,self.owner,ident,version,category,project,topic))
-                    if not changed.rowcount:
+                    changed = db.execute("""UPDATE owner_memories
+                        SET content=?,normalized=?,share=?,source=?,updated=?,expires=?,version=version+1
+                        WHERE owner=? AND id=? AND version=? AND category=? AND project=? AND topic=?
+                        RETURNING version""",
+                        (content,content.casefold(),int(share),source,now,expires,self.owner,ident,
+                         version,category,project,topic)).fetchone()
+                    if not changed:
                         raise ValueError("Missing memory, stale version, or mismatched scope")
                     db.execute("DELETE FROM memory_terms WHERE memory=?",(ident,))
-                    op="update"
+                    op, revision = "update", changed["version"]
                 db.executemany("INSERT INTO memory_terms VALUES(?,?)",[(term,ident) for term in index_terms(content, topic, project)])
-                self.audit(db,("feedback_" if feedback else "") + op,1)
+                self.audit(db, ("feedback_" if feedback else "") + op, 1, ident, revision, source)
             return ident
         except sqlite3.IntegrityError:
             raise ValueError("Duplicate content or conflicting topic; inspect and update the existing entry") from None
 
-    def audit(self,db,op,count):
-        db.execute("INSERT INTO memory_audit(owner,operation,affected,time) VALUES(?,?,?,?)",(self.owner,op,count,stamp()))
+    def audit(self, db, op, count, memory=None, revision=None, source=None):
+        db.execute("INSERT INTO memory_audit(owner,operation,affected,time,memory,revision,source) VALUES(?,?,?,?,?,?,?)",
+                   (self.owner, op, count, stamp(), memory, revision, source))
 
     def delete(self, *, confirmed=False, ident=None, category=None, project=None):
         if confirmed is not True or not any((ident,category,project)):
@@ -177,19 +233,29 @@ class Memory:
             self.audit(db,"delete",count)
             return count
 
-    def search(self,query,project,limit=5,shared=False,category=None):
-        terms=sorted(words(query))[:64]
-        if not terms or not 1<=limit<=30 or (shared and WORKSPACE_ID.fullmatch(project)):
+    def search(self, query, project, limit=5, shared=False, category=None, *, ignore_scope_terms=False):
+        query_terms = words(query)
+        if ignore_scope_terms:
+            query_terms -= words(project)
+        terms = sorted(query_terms)[:64]
+        typed_recall = not query.strip() and category in RECALL_CUES
+        if ((not terms and not typed_recall) or not 1 <= limit <= 30
+                or (shared and WORKSPACE_ID.fullmatch(project))):
             return []
         marks = ",".join("?" for _ in terms)
         scope = "owner=? AND project=? AND (expires IS NULL OR expires>?)"
         args = [self.owner, project, stamp()]
         if shared:
-            scope += " AND share=1"
+            # Defense in depth for inconsistent rows and unrecognized provenance.
+            scope += " AND share=1 AND source IN ('owner-cli','owner-feedback')"
         if category:
             scope += " AND category=?"
             args.append(category)
         with self.tx(False) as db:
+            if typed_recall:
+                return [dict(row) for row in db.execute(
+                    "SELECT * FROM owner_memories WHERE " + scope + " ORDER BY updated DESC,id LIMIT ?",
+                    (*args, limit))]
             literal = [dict(row) for row in db.execute(
                 f"""SELECT m.*,count(*) AS relevance FROM memory_terms t JOIN owner_memories m ON m.id=t.memory
                     WHERE t.term IN ({marks}) AND {scope}
@@ -220,9 +286,11 @@ class Memory:
             query = re.sub(r"\bmy_agent\b", " ", query, flags=re.I)
         if not 1 <= limit <= 30:
             return ""
-        rows=self.search(query,project,min(30,2*limit),shared=True)
+        category = RECALL_CATEGORY.get(fold_intent(query).lstrip("¿¡").rstrip(".!?।"))
+        rows = self.search("" if category else query, project, min(30, 2 * limit),
+                           shared=True, category=category, ignore_scope_terms=True)
         seen={" ".join(r["text"].casefold().split()) for r in history}
-        query_terms = words(query)
+        query_terms = words(query) - words(project)
         topics = Counter(row["topic"] for row in rows)
         covered = set()
         entries=[]

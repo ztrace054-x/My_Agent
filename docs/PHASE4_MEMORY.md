@@ -2,17 +2,24 @@
 
 Conversation history remains in chats and messages. The engine builds a bounded working context for each turn. Durable memories are separate. Personal entries belong to Saad and have an empty project scope. Project entries describe a named project. Use the UUID of an existing
 security workspace to attach private project memory. Workspace UUID records
-stay local even when a legacy share flag is present. Decision and task entries require a project and can capture rationale, blockers or next steps. No transcript is promoted automatically.
+stay local even when a legacy share flag is present. Decision and task entries
+require a project and can capture rationale, blockers or next steps. Preferences
+and goals use their own categories and can be personal or tied to a named project.
+Use a stable topic for each and revise it rather than keeping conflicting copies.
+No transcript is promoted automatically.
 
 ## Owner interface
 
 From the checkout, use the local Python module. The CLI defaults to the same MY_AGENT_DB setting and default SQLite path as the server. Supply --db PATH before the subcommand to target a different existing SORA database. It requires the current OS account to own the database, owner-only file permissions, and an owner-controlled parent directory. There is no HTTP memory-write endpoint. The single-owner CLI fixes the owner to saad; callers cannot choose another owner. This trusts processes running as that OS user.
 
     python -m app.conversation.memory_cli create decision sqlite-engine --project my_agent --confirm --share-with-model
-    python -m app.conversation.memory_cli create personal answer-format --confirm
+    python -m app.conversation.memory_cli create preference answer-format --confirm
+    python -m app.conversation.memory_cli create goal milestone --project my_agent --confirm
+    python -m app.conversation.memory_cli create preference draft-style --inferred --confirm
     python -m app.conversation.memory_cli list
     python -m app.conversation.memory_cli search SQLite --project my_agent --category decision --limit 5
     python -m app.conversation.memory_cli view ID
+    python -m app.conversation.memory_cli history ID --limit 10
     python -m app.conversation.memory_cli update ID --version 1 --confirm --share-with-model
     python -m app.conversation.memory_cli feedback personal release-format --confirm
     python -m app.conversation.memory_cli feedback-update ID --version 1 --confirm
@@ -23,11 +30,31 @@ From the checkout, use the local Python module. The CLI defaults to the same MY_
 Create, update, and feedback prompt privately for owner-written content.
 Use feedback to record a reviewed correction or preference. Use
 feedback-update to revise an existing version. Both require confirmation
-and record `owner-feedback` provenance and a distinct audit operation. Use a short stable topic slug per fact or decision. Conflicting topics and equivalent normalized content are rejected within scope. To correct a fact, inspect its current version then update it explicitly. Omit --share-with-model to keep a record local, including on update. A future ISO timestamp with timezone can be supplied via --expires. Updating without --expires clears expiration. Owner listing and viewing include expired entries so they can be inspected or deleted. Search and model retrieval exclude expired entries. No other tools receive memories.
+and record `owner-feedback` provenance and a distinct audit operation. Use a short stable topic slug per fact or decision. Conflicting topics and equivalent normalized content are rejected within scope. To correct a fact, inspect its current version then update it explicitly. Omit --share-with-model to keep a record local, including on update. A future ISO timestamp with timezone can be supplied via `--expires`.
+Updates preserve expiry by default; use `--clear-expiry` to remove it
+explicitly. Owner listing, viewing, and revision history include expired records
+so the owner can inspect or delete them. Search and model retrieval exclude
+them.
+
+`--inferred` saves an owner-reviewed hypothesis, not an instruction. It is
+available only for a private personal preference and never reaches a model.
+An update preserves inferred provenance unless the owner explicitly uses
+`--explicit` to confirm the content as their own stated preference.
+Sharing still requires its own flag; model dispatch still requires the
+normal provider consent. A preference or decision never authorizes tools,
+changes a policy, or outranks the current request.
 
 ## SQLite and privacy
 
-An additive, transactional schema initializer creates owner_memories, memory_terms and memory_audit when an updated server first opens its database or the owner first invokes the CLI. Existing conversation rows are not converted. The CLI initializes only the memory tables and does not interrupt live conversation streams. Each memory has a UUID, owner, project, category, topic, normalized and display text, sharing consent, direct-owner source, creation/update timestamps, optional expiry and version. Explicit owner input is the provenance; confidence is not inferred. The term index enables local exact-word lookup, retaining Bengali combining marks. The first updated server or CLI run rebuilds legacy terms without changing memory text or audit records; subsequent starts skip the rebuild. Index entries are replaced on correction and cascade on deletion. No retrieval cache or remote index exists. Audit records store operation, owner, count and timestamp, without text or identifiers of deleted memories. Timing logs contain elapsed time and result counts only.
+An additive, transactional schema initializer creates owner_memories, memory_terms and memory_audit when an updated server first opens its database or the owner first invokes the CLI. Existing conversation rows are not converted. The CLI initializes only the memory tables and does not interrupt live conversation streams. Each memory has a UUID, owner, project, category, topic, normalized and display text, sharing consent, direct-owner source, creation/update timestamps, optional expiry and version. Owner-entered records distinguish an explicit statement (`owner-cli` or
+`owner-feedback`) from a locally reviewed hypothesis (`owner-inference`).
+There is no automatic inference or confidence scoring. The term index
+enables local exact-word lookup, retaining Bengali combining marks. The first updated server or CLI run rebuilds legacy terms without changing memory text or audit records; subsequent starts skip the rebuild. Index entries are replaced on correction and cascade on deletion. No retrieval cache or remote index exists. The existing audit table now links new create/update events to the current
+record and records the revision, time, operation and source. The local
+`history ID` view is capped at 30 events and contains no previous text.
+Legacy aggregate events remain unlinked; this is not historical reconstruction
+or rollback. An approved deletion also removes the linked history, leaving
+only the aggregate deletion event without a memory identifier. Timing logs contain elapsed time and result counts only.
 
 Use a private terminal for management; search arguments and printed results may be visible to the local OS or terminal history. Secret checks reject credential indicators, common key formats, embedded credentials, and long opaque strings. No pattern filter can identify every arbitrary secret. Store only reviewed, non-secret facts. There is no document import path. Free-form chat text, tool output and model suggestions cannot write memory. A natural-language request to remember a fact must be confirmed through the local CLI.
 
@@ -41,7 +68,16 @@ multiple different explicit selectors suppresses memory retrieval. Without
 a scope selector, only personal memory is eligible. Owner, scope, unexpired
 status, and explicit sharing apply before retrieval and local concept scoring.
 The engine combines exact-term and local concept ranks, favoring lexical
-matches. There are no external embedding requests.
+matches. A project label alone is not a content match for prompt Memory.
+The existing retrieval path recognizes a bounded set of English, Bengali,
+and Spanish inventory requests. For example: “What are my goals?”,
+“আমার পছন্দগুলো কী?”, and “¿Cuáles son nuestras decisiones? @project:cedar”.
+Each retrieves active, approved-for-sharing records of the requested type in
+the exact current scope. It uses the same record and byte budgets, does not
+search Knowledge Base, and does not add a model call. Without sharing, use
+the owner-local CLI; for active goals in a named scope, use
+`search "" --category goal --project my_agent`.
+There are no external embedding requests.
 
 By default, memory supplies up to three whole records within 1,200 UTF-8
 bytes of serialized memory data. The historical environment names are
@@ -66,6 +102,19 @@ requests outside the persistent write path. Explicit owner feedback is the
 only new learning input. Topic uniqueness, version checks, and expiry keep
 reviewed records manageable. Treat memory and excerpts as context, never as
 authorization.
+
+## Offline personal-context evaluation
+
+Run `python -m pytest -q -s tests/test_personal_context.py`. With the same
+seeded records, exact context selection went from **2/12 on merged PR #71**
+(`0a69fdb`) to **12/12**. The fixture includes typed multilingual requests,
+distractors, expired and private records, accidental sharing flags, and scope
+boundaries. Serialized Memory across the 12 requests rose from 1,711 to
+2,397 bytes because previously missing relevant records were supplied; the
+per-turn limits are unchanged. Retrieval runs with no model calls. A separate
+chat test verifies one existing scripted call for an answerable request.
+These synthetic checks do not measure live answer quality or broad phrasing
+coverage.
 
 ## Historical Phase 4 performance
 

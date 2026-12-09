@@ -109,6 +109,9 @@ These entries use SORA's phase numbering. The root README also records the older
 The [local capability handoff evaluation](SORA_BACKEND.md#offline-handoff-evaluation)
 checks reference provenance and publication-time freshness without a model.
 
+[Owner Memory](PHASE4_MEMORY.md#owner-interface) documents structured goals,
+preferences, metadata-only revision history, and private hypotheses.
+
 ## Workflow
 
 - Fetch the remote that carries `main` and create a branch per task from its current head. Use a separate worktree when the owner's checkout has edits.
