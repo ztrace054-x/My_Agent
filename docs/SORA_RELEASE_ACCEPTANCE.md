@@ -15,8 +15,8 @@ approved VPS deployment. Owner checks remain open.
 - [PR #81 backend and frontend CI](https://github.com/ztrace054-x/My_Agent/actions/runs/48346865113)
   passed. The tested PR head and merge commit have the same Git file tree.
   In the [separate post-merge CI run](https://github.com/ztrace054-x/My_Agent/actions/runs/48348034817),
-  the frontend rebuild, committed asset comparison, and regression job
-  passed. Check that run for the final post-merge backend result.
+  backend regression and frontend regression passed, including the
+  frontend rebuild and committed asset comparison.
 - [Temporary CI artifact](https://github.com/ztrace054-x/My_Agent/actions/runs/48348034775/artifacts/16306149807):
   `sora-release-candidate-48348034775-1`. Includes `sora-rc.tar.gz` and its
   SHA-256 sidecar. GitHub lists expiry at **2026-12-16 16:22 UTC**. The outer
