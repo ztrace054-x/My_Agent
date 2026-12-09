@@ -1,6 +1,6 @@
 # SORA release engineering
 
-The Phase 17 workflow produces a temporary release candidate from the reviewed Git commit. It checks out the pull-request head for PR runs and the push SHA for branch runs. The required inputs are a full commit SHA, the source branch label, and the reviewed repository containing that object. A branch label in an archive is descriptive. Independently verify the branch tip and reviewed commit before approval.
+The release validation workflow runs for relevant changes on main and produces a temporary release candidate from the reviewed Git commit. It checks out the pull-request head for PR runs and the push SHA for branch runs. The required inputs are a full commit SHA, the source branch label, and the reviewed repository containing that object. A branch label in an archive is descriptive. Independently verify the branch tip and reviewed commit before approval.
 
 ## Build and inspect
 

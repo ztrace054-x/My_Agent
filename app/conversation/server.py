@@ -567,6 +567,16 @@ def exclusive_lock(path):
     return lock
 
 
+def parse_https_origin(value):
+    origin = urlsplit(value)
+    if (origin.scheme != "https" or not origin.hostname or origin.username is not None
+            or origin.password is not None or value != f"https://{origin.netloc}"
+            or not re.fullmatch(r"[a-zA-Z0-9.-]+(?::[0-9]+)?", origin.netloc)
+            or origin.port == 443):
+        raise ValueError("Expected a canonical HTTPS origin")
+    return origin
+
+
 def make_server(path, provider, port=8001, *, https_origin=None, proxy_socket=None, provider_options=()):
     if proxy_socket is not None and https_origin is None:
         raise ValueError("A proxy socket requires an HTTPS origin")
@@ -578,12 +588,7 @@ def make_server(path, provider, port=8001, *, https_origin=None, proxy_socket=No
     server = None
     try:
         if https_origin is not None:
-            origin = urlsplit(https_origin)
-            if (origin.scheme != "https" or not origin.hostname or origin.username is not None
-                    or origin.password is not None or https_origin != f"https://{origin.netloc}"
-                    or not re.fullmatch(r"[a-zA-Z0-9.-]+(?::[0-9]+)?", origin.netloc)
-                    or origin.port == 443):
-                raise ValueError("Expected a canonical HTTPS origin")
+            origin = parse_https_origin(https_origin)
             socket_path = Path(proxy_socket) if proxy_socket is not None else auth.path.parent / "proxy.sock"
             if proxy_socket is not None and (not socket_path.is_absolute()
                     or ".." in socket_path.parts or socket_path.suffix != ".sock"):

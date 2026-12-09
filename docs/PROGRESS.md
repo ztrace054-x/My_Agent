@@ -79,3 +79,4 @@ Append one entry per merged PR; newest last. Status lives here and in [HANDOFF.m
 - Open for review · Add owner-approved bounded automation for local task reads with pause, uncertainty checkpoints and synthesis provenance. See [Local agent plans](SORA_BACKEND.md#local-agent-plans).
 
 - Open for review · Add a consent-gated owner-run evaluation for live providers and knowledge connectors, grounded retrieval, Deep Research and approved local workflows. See [Optional owner-run live evaluation](SORA_AGENT_EVALUATION.md#optional-owner-run-live-evaluation).
+- Open for review · Restore the release allowlist's canonical order and include the current runtime imports; run the release gate for relevant main changes. Check the same HTTPS origin in service preflight and at startup, require expected startup probe statuses, and document [owner-run production acceptance](SORA_PRODUCTION_ACCEPTANCE.md#owner-run-acceptance-for-the-reviewed-candidate).

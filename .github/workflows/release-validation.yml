@@ -2,9 +2,36 @@ name: Release validation
 
 on:
   pull_request:
-    branches: [feat/sora-phase16-vps-provisioning, feat/sora-phase17-release-engineering]
+    branches: [main, feat/sora-phase16-vps-provisioning, feat/sora-phase17-release-engineering]
+    paths:
+      - '.github/workflows/release-validation.yml'
+      - 'app/**'
+      - 'config/**'
+      - 'deploy/sora/**'
+      - 'docs/SORA_*.md'
+      - 'requirements*.txt'
+      - 'requirements*.lock'
+      - 'scripts/check_committed_secrets.py'
+      - 'tests/test_vps_deployment.py'
+      - 'tests/test_provisioning.py'
+      - 'tests/test_sora_release.py'
+      - 'web/**'
   push:
-    branches: [feat/sora-phase17-release-engineering]
+    branches: [main, feat/sora-phase17-release-engineering]
+
+    paths:
+      - '.github/workflows/release-validation.yml'
+      - 'app/**'
+      - 'config/**'
+      - 'deploy/sora/**'
+      - 'docs/SORA_*.md'
+      - 'requirements*.txt'
+      - 'requirements*.lock'
+      - 'scripts/check_committed_secrets.py'
+      - 'tests/test_vps_deployment.py'
+      - 'tests/test_provisioning.py'
+      - 'tests/test_sora_release.py'
+      - 'web/**'
 
 permissions:
   contents: read

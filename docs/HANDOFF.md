@@ -104,5 +104,5 @@ These entries use SORA's phase numbering. The root README also records the older
 - Knowledge Base workflow hints in the web UI ([PR #16](https://github.com/ztrace054-x/My_Agent/pull/16)); document management is already available.
 - Voice.
 - Live Gemini quality, latency, and quota checks.
-- VPS drills for monitoring, backup/restore, and rollback.
+- VPS drills for monitoring, backup/restore, and rollback. See [owner-run production acceptance](SORA_PRODUCTION_ACCEPTANCE.md#owner-run-acceptance-for-the-reviewed-candidate).
 - Broader multilingual QA with representative Bengali and English prompts and documents.
