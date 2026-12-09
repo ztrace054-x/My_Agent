@@ -50,9 +50,9 @@ sudo systemctl start sora-proxy.service
 
 ## Future VPS monitoring, resource controls, and alerts
 
-The internal timer checks the private origin and samples service/PID state, restart counters, app uptime, cgroup CPU interval and current RAM, disk free space on the state and archive volumes, active origin connections/SSE/workers, owner-store readiness, and observed provider state. It records SQLite accessibility from readiness and integrity from a verified archive. It avoids running a full integrity scan against an active database. The provider status reflects the last observed application outcome. Monitoring spends no provider tokens. A new process with no observed outcome can report disconnected until an authorized turn completes.
+The internal timer checks the private origin and samples service/PID state, restart counters, app uptime, cgroup CPU interval and current RAM, disk free space on the state, archive, and restore volumes, active origin connections/SSE/workers, owner-store readiness, and observed provider state. It records SQLite accessibility from readiness and integrity from a verified archive. It avoids running a full integrity scan against an active database. The provider status reflects the last observed application outcome. Monitoring spends no provider tokens. A new process with no observed outcome can report disconnected until an authorized turn completes.
 
-`/api/v1/operations` requires a local marker header on the owner-only Unix socket. Nginx explicitly blocks the route and strips the marker from upstream requests. The report contains no key, session data, prompt, response, or provider model. The internal timer writes a bounded JSONL diagnostics history and a current summary in root-only `/var/lib/sora-ops`. Application and lifecycle logs go to the Journal.
+`/api/v1/operations` requires a local marker header on the owner-only Unix socket. Nginx explicitly blocks the route and strips the marker from upstream requests. The report contains no key, session data, prompt, response, or provider model. If a disk probe fails, the report preserves readiness and any low-space alerts from the remaining volumes, sets `disk_free_mib` to null, and emits the path-free `disk_probe_failed` warning. The internal timer writes a bounded JSONL diagnostics history and a current summary in root-only `/var/lib/sora-ops`. Application and lifecycle logs go to the Journal.
 
 ```sh
 sudo systemctl start sora-ops@monitor.service
@@ -106,7 +106,23 @@ sudo systemctl start sora-ops@restore.service
 sudo cat /var/lib/sora-ops/backup.json
 ```
 
-This task selects the latest recorded verified archive. Use the [Phase 11 restore commands](SORA_BACKUP_RESTORE.md) to select another generation. Keep the live database unchanged while validating the copy. Any cutover requires explicit approval, matching `MY_AGENT_DB` and operations TOML, a stop window, and fresh sign-in verification.
+This task selects the latest recorded verified archive. Before launching the
+private restore worker, it checks the restore volume's `minimum_free_mib`
+reserve and a separate `restore_maximum_mib` budget (defaults to
+`maximum_mib` when omitted). The check counts managed restore copies and
+abandoned staging files without following symlinks. It reserves twice the
+source database bytes plus 1 MiB for the new copy and SQLite working space.
+This is an admission estimate, not a filesystem quota: concurrent disk use,
+large schema migrations, inode exhaustion, and writes outside managed restore
+directories can still cause a failure. Size the volume accordingly.
+
+A refusal records `restore_failed` without replacing the prior restore
+reference, touching the live database, or removing any copy. For
+`restore_capacity`, review free space and existing copies under the owner's
+retention policy, then retry explicitly. An inventory larger than 10,000
+entries or an unexpected file type stops the restore rather than guessing at
+available capacity. The worker still re-verifies integrity and revokes
+sessions on a fresh copy. Use the [Phase 11 restore commands](SORA_BACKUP_RESTORE.md) to select another generation. Keep the live database unchanged while validating the copy. Any cutover requires explicit approval, matching `MY_AGENT_DB` and operations TOML, a stop window, and fresh sign-in verification.
 
 ## Future VPS upgrades, rollback, and incidents
 

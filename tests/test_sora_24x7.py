@@ -345,3 +345,108 @@ def test_backup_capacity_rejects_before_stop(tmp_path):
     with pytest.raises(ops.OpsError, match="backup_capacity"):
         ops.maintenance(config, root, "backup", None, sink)
     assert sink.events[-1]["event"] == "backup_failed"
+
+
+@pytest.mark.parametrize("fault", ["low_volume", "retained_copies", "interrupted_staging", "unsafe_entry", "inventory_limit"])
+def test_restore_capacity_failure_keeps_prior_restore_and_never_dispatches(tmp_path, monkeypatch, fault):
+    config, root = settings(tmp_path)
+    cfg = config["backup"]
+    cfg["restore_maximum_mib"] = 5
+    archives = Path(cfg["archive_root"])
+    restores = Path(cfg["restore_root"])
+    archive = archives / "backup-20260101T000000Z-abcdefgh"
+    archive.mkdir()
+    for name in ("conversations.sqlite3", "owner.sqlite3"):
+        # Use lengths only: the existing private worker still verifies the actual archive.
+        (archive / name).touch()
+        with (archive / name).open("r+b") as stream:
+            stream.truncate(ops.MIB // 2)
+    prior = restores / "restore-20260101T000000Z-abcdefgh"
+    prior.mkdir()
+    (prior / "conversations.sqlite3").write_bytes(b"synthetic prior copy")
+    ops.save_state(root / "backup.json", {"archive": archive.name, "restore": prior.name})
+    disk = shutil.disk_usage(tmp_path)
+    monkeypatch.setattr(ops.shutil, "disk_usage", lambda path: disk._replace(free=(
+        3 * ops.MIB if path == restores and fault == "low_volume" else 20 * ops.MIB)))
+    if fault == "retained_copies":
+        owner = auth_path(prior / "conversations.sqlite3")
+        owner.parent.mkdir()
+        with owner.open("wb") as stream:
+            stream.truncate(3 * ops.MIB)
+    if fault == "interrupted_staging":
+        staged = restores / ".sora-staging-abcd"
+        staged.mkdir()
+        (staged / "conversations.sqlite3-journal").write_bytes(b"x" * (3 * ops.MIB))
+    if fault == "unsafe_entry":
+        (prior / "link").symlink_to(archives, target_is_directory=True)
+    if fault == "inventory_limit":
+        monkeypatch.setattr(ops, "INVENTORY_LIMIT", 1)
+    before = sorted(path.relative_to(restores) for path in restores.rglob("*"))
+    sink = Notifications()
+    dispatched = []
+
+    def dispatch(*args):
+        dispatched.append(args)
+
+    reason = {"unsafe_entry": "unexpected_restore_entry",
+              "inventory_limit": "restore_inventory_limit"}.get(fault, "restore_capacity")
+    with pytest.raises(ops.OpsError, match=reason):
+        ops.maintenance(config, root, "restore", None, sink, dispatch=dispatch)
+    assert not dispatched
+    assert sorted(path.relative_to(restores) for path in restores.rglob("*")) == before
+    assert (prior / "conversations.sqlite3").read_bytes() == b"synthetic prior copy"
+    state = ops.read_state(root / "backup.json")
+    assert (state["archive"], state["restore"], state["restore_failed"]) == (archive.name, prior.name, True)
+    assert [report["event"] for report in sink.events] == ["restore_failed"]
+
+    # After space is available (or the owner has removed the unsafe entry),
+    # the same archive may be restored by an explicit new request.
+    if fault == "unsafe_entry":
+        (prior / "link").unlink()
+    monkeypatch.setattr(ops, "INVENTORY_LIMIT", 10_000)
+    cfg["restore_maximum_mib"] = 20
+    monkeypatch.setattr(ops.shutil, "disk_usage", lambda _: disk._replace(free=20 * ops.MIB))
+    ops.maintenance(config, root, "restore", None, sink, dispatch=dispatch)
+    assert len(dispatched) == 1
+    assert dispatched[0][1:3] == ("restore", archive)
+    assert dispatched[0][3].parent == restores
+    assert dispatched[0][3] != prior
+    assert ops.read_state(root / "backup.json")["restore_failed"] is False
+
+
+@pytest.mark.parametrize("probe_fault", [False, True])
+def test_monitor_covers_restore_volume_without_masking_local_readiness(tmp_path, monkeypatch, probe_fault):
+    config, _ = settings(tmp_path)
+    restores = Path(config["backup"]["restore_root"])
+    disk = shutil.disk_usage(tmp_path)
+
+    def disk_usage(path):
+        if path == restores and probe_fault:
+            raise PermissionError("synthetic-private-volume-detail")
+        return disk._replace(free=(100 if path == restores else 20_000) * ops.MIB)
+
+    class Manager:
+        def show(self, _unit):
+            return {"ActiveState": "active"}
+
+    monkeypatch.setattr(ops.shutil, "disk_usage", disk_usage)
+    report = ops.collect(config, {}, Manager(), {}, get_probe=lambda *_: (200, {}))
+    assert report["readiness"] is True
+    assert "synthetic-private-volume-detail" not in json.dumps(report)
+    if probe_fault:
+        assert report["alerts"]["disk_probe_failed"] == "warning"
+        assert report["disk_free_mib"] is None
+    else:
+        assert report["alerts"]["disk_low"] == "critical"
+        assert report["disk_free_mib"] == 100
+
+
+def test_restore_capacity_config_accepts_legacy_but_rejects_invalid_limit(tmp_path):
+    config = tmp_path / "operations.toml"
+    example = (TEMPLATES / "operations.toml.example").read_text()
+    config.write_text(example.replace("restore_maximum_mib = 8192\n", ""))
+    backup = ops.parse_config(config)["backup"]
+    assert backup["restore_maximum_mib"] == backup["maximum_mib"]
+    config.write_text(example.replace("restore_maximum_mib = 8192", "restore_maximum_mib = 0"))
+    with pytest.raises(ValueError, match="Invalid operations threshold"):
+        ops.parse_config(config)
