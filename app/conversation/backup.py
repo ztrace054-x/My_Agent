@@ -120,6 +120,11 @@ def verify_database(path, kind):
                     if not set(columns.split(",")) <= observed:
                         raise RecoveryError("Incomplete workspace schema")
                     counts[table] = db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+            if "agent_tasks" in tables:
+                columns = {row[1] for row in db.execute("PRAGMA table_info(agent_tasks)")}
+                if not {"id", "project", "finding", "owner", "expires", "plan", "grants", "checkpoints", "active"} <= columns:
+                    raise RecoveryError("Incomplete task schema")
+                counts["agent_tasks"] = db.execute("SELECT count(*) FROM agent_tasks").fetchone()[0]
             # Old backups do not contain a marker; their original manifest still verifies.
             if "memory_term_index" in tables:
                 if db.execute("SELECT singleton, version FROM memory_term_index").fetchall() != [
@@ -292,7 +297,7 @@ def restore(backup, destination):
         expected = dict(manifest["databases"][CHAT]["rows"])
         expected["events"] += expected["streaming"]
         expected["streaming"] = 0
-        for table in WORKSPACE_COLUMNS:
+        for table in (*WORKSPACE_COLUMNS, "agent_tasks"):
             expected.setdefault(table, 0)
         if store.memory_terms_rebuilt is not None:
             expected["memory_terms"] = store.memory_terms_rebuilt

@@ -71,6 +71,7 @@ def test_backup_restore_preserves_data_and_requires_fresh_login(tmp_path, legacy
         db.execute("INSERT INTO sessions VALUES (?,0)", (bytes(32),))
     if legacy_workspaces:
         with closing(sqlite3.connect(source)) as db, db:
+            db.execute("DROP TABLE agent_tasks")
             db.execute("DROP TABLE security_records")
             db.execute("DROP TABLE security_projects")
     original = {item: item.read_bytes() for item in (source, auth_path(source))}

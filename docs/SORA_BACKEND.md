@@ -104,6 +104,27 @@ return a conflict. Each step requires the original written grant for both assess
 planning and evidence review. POST `tasks/<id>/cancel` with `{}` to stop the plan.
 An in-flight local read may finish, but its result is discarded after cancellation.
 
-Plans expire ten minutes after creation and are cleared on restart. The process
-admits 32 plans and four simultaneous steps. A plan runs at most three steps with
-a 32 KiB output ceiling per step. Failure is terminal. Start a fresh plan to retry.
+Open **Findings**, analyze a finding, and use **Agent tasks** to create a plan,
+approve it, run one pending step, refresh progress, cancel, or view a completed
+result. GET `findings/<finding>/tasks` under the same workspace returns up to
+32 recent summaries under the current grants. Individual status includes step
+dependencies and states, the wall-clock deadline, attempts used, output bytes,
+budgets, and any terminal result or error.
+
+A plan has ten minutes from creation to finish. Up to 32 plans can be created
+in that window and four steps can run concurrently in the service. The fixed
+goal allows two or three attempts and each step has a 32 KiB output ceiling.
+SQLite commits each attempt before execution and commits its output and step
+completion together. Cancellation and expiration discard intermediate outputs.
+Terminal task records remain available for review under the original grants.
+
+After startup or backup restoration, an unfinished plan at a step boundary
+has state `interrupted`. Read status, then POST `tasks/<id>/resume` with
+`{"approve":true,"generation":"<current generation>"}`. Include that generation
+in subsequent advances alongside `step`. Each restart invalidates the previous
+generation. The owner must still hold both original written grants. Resumption
+retains completed steps, checkpoints, consumed budget, and the original deadline.
+If the service stopped during a reserved step, its outcome is unknown. The plan
+ends with `task_step_outcome_unknown`; the owner can start a new plan after
+review. Startup performs recovery bookkeeping only. Execution always requires
+an explicit advance and uses the existing local read-only capabilities.

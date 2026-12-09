@@ -14,4 +14,13 @@ SCHEMA = (
     """CREATE INDEX IF NOT EXISTS security_records_lookup
        ON security_records(project,kind,parent,seq)""",
     """CREATE INDEX IF NOT EXISTS security_records_history ON security_records(project,seq)""",
+    """CREATE TABLE IF NOT EXISTS agent_tasks(
+        id TEXT PRIMARY KEY, project TEXT NOT NULL, finding TEXT NOT NULL,
+        owner TEXT NOT NULL, expires REAL NOT NULL, plan TEXT NOT NULL,
+        grants TEXT NOT NULL, checkpoints TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1,
+        FOREIGN KEY(project,finding) REFERENCES security_records(project,id)
+    )""",
+    """CREATE INDEX IF NOT EXISTS agent_tasks_finding ON agent_tasks(project,finding)""",
+    """CREATE INDEX IF NOT EXISTS agent_tasks_active ON agent_tasks(expires) WHERE active=1""",
+    """CREATE INDEX IF NOT EXISTS agent_tasks_deadline ON agent_tasks(expires)""",
 )
