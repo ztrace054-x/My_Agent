@@ -24,6 +24,7 @@ lookups return 200. Lists return up to 50 items.
 | GET | `/{project}/history` | Append-only history with record ID, kind, parent, sequence and UTC timestamp. The project metadata supplies its creation timestamp. |
 | POST | `/{project}/scope` | Look up `target` ID and `operation`. Returns `allowed`, `reason` and the applicable authorization ID when allowed. |
 | POST | `/{project}/targets/{target}/report/{draft or finalize}` | [Local report exports](#local-report-exports), with explicit snapshot approval for finalization. |
+| GET/POST | `/{project}/findings/{finding}/lessons` | Read correction history or append an explicitly approved [assessment lesson](#owner-approved-assessment-lessons). |
 | POST | `/{project}/targets/{target}/assessment` | Read-only [defensive assessment guidance](#defensive-assessment-guidance). Body may be `{}`. |
 | POST | `/{project}/context/resolve` | Look up a `query` with the explicit boolean `include_shared_knowledge`. Returns notes and project memory. Set `include_evidence` or `include_public_intelligence` to opt into those sections. |
 
@@ -126,6 +127,58 @@ Offline checks use synthetic workspace data to exercise priority, duplicate
 evidence, stale decisions, partial windows, context isolation, and changes to
 authorization. The existing UI is unchanged; this is an owner API lookup,
 not a browser feature or an automated assessment.
+
+## Owner-approved assessment lessons
+
+Lessons record an owner's reusable **defensive process guidance**, not facts
+about a system. The owner supplies the wording and reason. Nothing is learned
+automatically from a model, report, upload, advisory, or free-form conversation.
+
+Use `POST /{project}/findings/{finding}/lessons` with `approve: true`,
+the current finding-review `snapshot`, and `base_version: 0` for an initial
+lesson. Supply `skill` (one existing defensive review specialization),
+`title`, `guidance`, `reason`, and a future UTC `expires` value in
+`YYYY-MM-DDTHH:MM:SSZ` format. A current evidence-review grant and matching
+owner-verified finding are required. Report approval by itself is insufficient.
+Each revision records the finding, owner decision ID, evidence snapshot,
+authorization, skill version, expiry, and approval time.
+
+To correct a lesson, send the replacement fields with the latest
+`base_version` and new approval. To roll back wording, send the current
+`base_version`, earlier `restore_version`, current finding `snapshot`,
+`reason`, new `expires`, and `approve: true`. Rollback appends a new
+revision tied to the current verified source; it doesn't restore an old
+grant. A stale base returns 409. Read the append-only history through
+`GET /{project}/findings/{finding}/lessons?after=<seq>` (up to 50 records).
+Expired or superseded versions remain in history and don't silently
+return to active retrieval. Re-review a changed finding before approving
+a new lesson version.
+
+To use prior experiences, set `include_lessons: true` and provide a
+`query` in the existing assessment lookup. It returns up to three
+relevant lessons within 2,600 UTF-8 bytes, separately from existing
+project Memory, shared Knowledge Base, and advisory background. Lesson
+lookup only considers the latest version on the same authorized target
+and workspace. It omits expired lessons, changed skill versions, and any
+lesson whose reviewed evidence, decision, or authorization no longer
+matches. It reruns the existing evidence-integrity check. The recent
+candidate window is capped at 32 and reports when it is truncated.
+Explicit competing review focuses load no lesson context.
+
+Lesson text is validated like local Memory and stays untrusted, private
+owner advice. There is no sharing flag, provider context, RAG indexing,
+prompt or policy mutation, or execution. Lessons aren't exported in
+assessment reports and don't alter findings, coverage, or risk decisions.
+
+The offline ranking fixture compares the same candidates with and without
+the existing skill-focus signal. On 12 synthetic lessons and 11 English
+and Bengali queries, top-1 improved from 3/9 to 9/9 for labeled
+queries; recall@3 stayed 9/9, and both unrelated queries returned no results.
+Median ranking plus routing was about 2.6 ms per 11 queries versus about
+1.5 ms for lexical ranking alone on the test runner. This small adversarial
+fixture exercises near matches; it isn't a prediction of production quality
+or end-to-end latency. Separate offline integration tests cover approval,
+correction, rollback, expiry, evidence changes, and target isolation.
 
 ## Local report exports
 
