@@ -91,3 +91,5 @@ those summaries in the matching grounded skill alongside shared Knowledge Base
 and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md).
 
 - Open for review · Add seven owner-approved [cybersecurity knowledge packs](SORA_KNOWLEDGE_PACKS.md) with source, rights, review dates, and bounded shared retrieval.
+
+- Open for review · Add a [read-only defensive assessment summary](SORA_SECURITY_WORKSPACES.md#defensive-assessment-guidance) for authorized target records, evidence gaps, review status, and optional local background.

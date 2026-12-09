@@ -118,10 +118,13 @@ def test_owner_api_and_isolated_context(tmp_path):
         assert isolated["memory"] == isolated["notes"] == []
         assert [row["body"] for row in isolated["knowledge"]] == ["Shared notes"]
         endpoint = root + "/findings/" + finding["id"]
+        assessment = root + "/targets/" + target["id"] + "/assessment"
+        assert send("POST", assessment, {})[0] == 403
         assert send("GET", endpoint + "/report")[0] == 403
         assert send("POST", root + "/authorization", grant(target["id"], operations=["evidence_review"]))[0] == 201
         status, report, _ = send("GET", endpoint + "/report")
         assert status == 200 and report["observations"][0]["id"] == item["id"]
+        assert send("POST", assessment, {})[0] == 403  # Evidence-only grant.
         assert send("GET", other + "/findings/" + finding["id"] + "/report")[0] == 404
         status, refs, _ = send("POST", endpoint + "/references", {})
         assert status == 200 and set(refs) == {"memory", "knowledge", "notes", "intelligence"}
@@ -133,6 +136,16 @@ def test_owner_api_and_isolated_context(tmp_path):
         assert send("POST", root + "/tasks", body)[0] == 403
         assert send("POST", root + "/authorization", grant(target["id"], operations=[
             "assessment_plan", "evidence_review"]))[0] == 201
+        status, progress, _ = send("POST", assessment, {"query": "Review API security"})
+        assert status == 200 and progress["advisory_only"]
+        assert progress["methodology"]["specialization"] == "api-security-review"
+        assert progress["findings"][0]["owner_decision"] is None
+        assert "stale_decision" in progress["findings"][0]["gaps"] and "background" not in progress
+        assert send("POST", other + "/targets/" + target["id"] + "/assessment", {})[0] == 404
+        assert send("GET", assessment)[0] == 404
+        saved_cookie = headers.pop("Cookie")
+        assert send("POST", assessment, {})[0] == 401
+        headers["Cookie"] = saved_cookie
         status, task, _ = send("POST", root + "/tasks", body)
         assert status == 201
         task_path = root + "/tasks/" + task["id"]

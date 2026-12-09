@@ -7,6 +7,8 @@ For authorized bug bounty scope review and redacted reporting, see [the owner wo
 For text-only, evidence-grounded application security reviews, see [specialized defensive reviews](SORA_SKILL_EXECUTION.md#specialized-defensive-reviews).
 For opt-in background notes, see [cybersecurity knowledge packs](SORA_KNOWLEDGE_PACKS.md).
 
+Use [defensive assessment guidance](SORA_SECURITY_WORKSPACES.md#defensive-assessment-guidance) to review recorded coverage for an authorized target.
+
 ## Repository map
 
 - `.github/` — backend CI and release validation.

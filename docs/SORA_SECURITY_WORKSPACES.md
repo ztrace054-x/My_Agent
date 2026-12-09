@@ -23,6 +23,7 @@ lookups return 200. Lists return up to 50 items.
 | GET | `/{project}/records/{id}` | Read one record in the project. |
 | GET | `/{project}/history` | Append-only history with record ID, kind, parent, sequence and UTC timestamp. The project metadata supplies its creation timestamp. |
 | POST | `/{project}/scope` | Look up `target` ID and `operation`. Returns `allowed`, `reason` and the applicable authorization ID when allowed. |
+| POST | `/{project}/targets/{target}/assessment` | Read-only [defensive assessment guidance](#defensive-assessment-guidance). Body may be `{}`. |
 | POST | `/{project}/context/resolve` | Look up a `query` with the explicit boolean `include_shared_knowledge`. Returns notes and project memory. Set `include_evidence` or `include_public_intelligence` to opt into those sections. |
 
 Record lists and history accept `?after=<seq>`. Use the last returned sequence
@@ -84,6 +85,46 @@ endpoint. Optional public intelligence comes from exact-ID cache matches.
 All sections have separate UTF-8 context caps. Context resolution stays local,
 and the HTTP route cannot write owner memory or send project context to a
 provider.
+
+## Defensive assessment guidance
+
+Use the owner-authenticated `POST /api/v1/workspaces/{project}/targets/{target}/assessment`
+lookup for a summary of recorded work on one target. It requires the current
+written authorization to allow both `assessment_plan` and `evidence_review`.
+Revoked, expired, or partial grants are denied. No plan, task, approval,
+observation, or owner decision is created, and nothing runs on a target.
+
+- Send `{}` for the local summary only. The workspace type selects a written
+  engagement review or a program-rules review. An optional `query` such as
+  `API security review: page-size bounds` selects a defensive specialization
+  through existing English/Bengali skill routing. Competing focus cues are
+  flagged for clarification. This does not activate tool operations.
+- The response associates the latest plan with its recorded authorization
+  and summarizes up to 12 most recent registered findings in one read
+  transaction. Per finding it checks up to 40 attached evidence records
+  (41st detects truncation), deduplicates valid evidence, and reuses the
+  snapshot checked by the existing finding-review flow. Changed evidence
+  or a new grant invalidates old decisions. Only a current owner decision
+  counts as reviewed. An integrity failure, missing evidence, inconclusive
+  decision, or incomplete window is visible, not treated as verified.
+- Up to five recommendations prioritize evidence integrity and coverage
+  gaps, then planning or owner review. Priority is **review order**, not
+  vulnerability severity. Snapshot IDs, finding IDs, and failed-evidence
+  IDs let the owner inspect the original records. Counts describe the
+  sampled records, not target coverage, control effectiveness, or a
+  compliance score. An empty window does not mean the target is safe.
+- Set `include_background: true` with a focused `query` to get separate,
+  bounded excerpts from that project's Memory, shared Knowledge Base
+  (including approved [knowledge packs](SORA_KNOWLEDGE_PACKS.md)), and the
+  local public advisory cache. Exact identifiers are needed for advisory
+  matches. Background never changes evidence status or authorizes work;
+  Memory is project-wide context, not evidence about the selected target.
+  These reads stay local. There are no model calls or network requests.
+
+Offline checks use synthetic workspace data to exercise priority, duplicate
+evidence, stale decisions, partial windows, context isolation, and changes to
+authorization. The existing UI is unchanged; this is an owner API lookup,
+not a browser feature or an automated assessment.
 
 ## Import security artifacts
 
