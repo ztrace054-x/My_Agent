@@ -8,7 +8,7 @@ import sqlite3
 from app.security.redaction import redact_evidence
 
 from .context import WORKING_ITEMS, WORKING_LIMIT, plan_task, select_history, working_facts
-from .instructions import SKILLS, wire_messages
+from .instructions import SECURITY_PROFILES, SKILLS, wire_messages
 from .defensive_intelligence import prompt_inputs
 from .memory import PROJECT_SCOPE, prompt_scope
 from .routing import local_reply
@@ -83,6 +83,42 @@ VAGUE_ENGLISH = re.compile(
 GREETINGS = frozenset(map(fold_intent, ("hi", "hello", "হাই", "হ্যালো")))
 
 
+# Presentation only. Map whole owner directives to fixed hints, never arbitrary
+# owner text, assistant messages, saved records, or extracted evidence.
+STYLE_CUES = {
+    "Reply in English.": ("in english", "reply in english", "ইংরেজিতে বলো", "en inglés"),
+    "Reply in Bangla.": ("in bangla", "reply in bangla", "বাংলায় বলো", "en bengalí"),
+    "Reply in Spanish.": ("in spanish", "reply in spanish", "স্প্যানিশে বলো", "en español",
+                          "en español, por favor"),
+    "Be concise without omitting essential facts or caveats.": (
+        "keep it brief", "make it shorter", "a little shorter", "a little shorter, please",
+        "আরও ছোট করে বলো", "সংক্ষেপে বলো", "más breve", "hazlo más corto",
+    ),
+    "Add relevant detail, not unsupported claims.": (
+        "more detail", "explain in more detail", "আরও বিস্তারিত বলো", "con más detalle",
+    ),
+    "Use plain language.": (
+        "use plain language", "explain simply", "সহজ ভাষায় বলো", "en palabras sencillas",
+    ),
+}
+STYLE_HINTS = {fold_intent(cue): hint for hint, cues in STYLE_CUES.items() for cue in cues}
+STYLE_CORRECTION = re.compile(r"^(?:actually|no|বরং|না|mejor),\s*")
+
+
+def response_style(query):
+    """Only an exact short directive, alone or in its own opening paragraph."""
+    head, *body = re.split(r"\r?\n[ \t]*\r?\n", query.strip(), maxsplit=1)
+    standalone = not body
+    if len(head) > 160:
+        return None, False
+    text = TOPIC_RESET.sub("", fold_intent(head), count=1)
+    if standalone:
+        text = re.sub(PROJECT_SCOPE, " ", text).strip()
+    text = STYLE_CORRECTION.sub("", text.lstrip("¿¡")).rstrip(".!?।").strip()
+    hint = STYLE_HINTS.get(text)
+    return hint, bool(hint and standalone)
+
+
 def engagement_domains(text):
     return (name for name, pattern in ENGAGEMENT if pattern.search(text))
 
@@ -93,6 +129,8 @@ def engagement_reference(text):
 
 
 def reference_only(text):
+    if response_style(text)[1]:
+        return True
     # Scope tags qualify access to context; they do not supply an antecedent.
     text = fold_intent(re.sub(PROJECT_SCOPE, " ", text, flags=re.I)).rstrip(".!?।")
     if reset := TOPIC_RESET.match(text):
@@ -133,6 +171,23 @@ def history_for(query, prior, *, follow_up):
                 selected.append(answer)
         elif follow_up:
             selected.clear()
+    if follow_up and response_style(query)[1]:
+        # Bind only to the latest eligible answer. Trace style-only chains
+        # back to their originating turn; a revision cannot change the output
+        # contract of a security report or reuse a grounded/tool result.
+        for owner in reversed(selected[::2]):
+            previous = owner["text"]
+            if response_style(previous)[1]:
+                continue
+            if engagement_reference(fold_intent(previous)):
+                return []
+            plan = classify(previous)
+            if (plan.kind not in {"direct", "coding", "debugging", "multi-step"}
+                    or plan.domain in SECURITY_PROFILES or plan.skill
+                    or plan.category == "explicit tool"):
+                return []
+            return selected[-2:]
+        return []
     return selected
 
 
@@ -251,6 +306,8 @@ def classify(query, *, prior=()):
     recent = history_for(query, prior, follow_up=True) if referential or named_reference else ()
     if referential and not recent:
         return RequestPlan("clarify", "conversation")
+    if referential and response_style(query)[1]:
+        return RequestPlan("direct", "conversation")
     domain = next(engagement_domains(text), None)
     skill, ambiguous = chat_selection(query, text, bengali)
     if (skill or ambiguous or domain) and editorial_request(text, bengali):
@@ -317,7 +374,11 @@ def assemble(history, plan, *, memory="", knowledge="", references=(), budget):
         raise ValueError("invalid current request")
     if knowledge:
         memory, references = "", ()
-    rows = wire_messages(history, memory, knowledge, references=references,
+    hint, revision = response_style(history[-1]["text"]) if not knowledge else (None, False)
+    if revision:
+        hint += (" Revise only that answer. Preserve facts and uncertainty; "
+                 "keep its language unless explicitly changed.")
+    rows = wire_messages(history, memory, knowledge, references=references, style=hint,
                          workflow=(PROMPT_VERSION, plan.steps) if plan.steps else None,
                          domain=plan.domain)
     prefix_size = len(rows) - len(history)
@@ -392,7 +453,8 @@ def prepare(history, plan, memory, knowledge, *, history_chars, budget, memory_l
     # security turn. Redact saved excerpts without changing stored messages.
     prior = [dict(row, text=redact_evidence(row["text"])) for row in prior]
     selected = select_history([*prior, history[-1]], history_chars)
-    records = memory.context(query, selected, memory_limit, memory_budget) if memory_limit and memory_budget else ""
+    records = (memory.context(query, selected, memory_limit, memory_budget)
+               if memory_limit and memory_budget and not response_style(query)[1] else "")
     references = tuple(dict.fromkeys(SKILLS.references_for(plan.skill)))
     prompt = assemble(selected, plan, memory=records, references=references, budget=budget)
     # The budget may keep older anecdotes but not the latest referent pair.
