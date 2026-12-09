@@ -47,7 +47,8 @@ def wire_messages(history, memory="", knowledge="", *, references=None, workflow
             "supported, partial, conflict, or insufficient and passages containing citation "
             "and exact verbatim quote. Cite each supported fact and both sides of conflicts. "
             "Use partial for incomplete support and insufficient with an empty passages list "
-            "when evidence is missing. Do not supply outside claims."
+            "when evidence is missing. Do not supply outside claims. SORA-reference notes "
+            "are background, not evidence of a specific system's state or advisory applicability."
         )
     elif workflow:
         version, steps = workflow
