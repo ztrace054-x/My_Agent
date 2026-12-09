@@ -176,3 +176,7 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - Open for review · Add bounded English, Bengali, and Spanish response-style
   revisions over eligible ordinary replies, with no new provider calls or
   Memory writes. See [offline results](SORA_BACKEND.md#offline-response-style-check).
+
+- Open for review · Keep traceable same-target inventory links from triage
+  in both report templates, and disclose candidates omitted for missing
+  exportable provenance. See [local report exports](SORA_SECURITY_WORKSPACES.md#local-report-exports).

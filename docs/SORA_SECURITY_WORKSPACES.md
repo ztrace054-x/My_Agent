@@ -221,7 +221,8 @@ and `evidence_review`. API clients use the existing owner session and headers.
    `{"snapshot":"<draft snapshot>","approve":true}` to the corresponding
    `/report/finalize` path. Repeat the same `reference_query`, if supplied.
    If the rendered content, coverage, or authorization changes, preview again;
-   mismatched snapshots return 409 and revoked scope returns 403.
+   mismatched snapshots return 409 and revoked scope returns 403. Refresh
+   drafts generated before a report format update.
 3. Save the whole JSON response or extract the `markdown` string into a
    Markdown file. The server records the SHA-256 of canonical JSON plus the
    Markdown body, with the template, authorization, and approval timestamp
@@ -243,10 +244,19 @@ entry is eligible or submit it.
   owner decision on the exact evidence snapshot; report approval does not
   verify a finding. False-positive and inconclusive decisions remain distinct.
 - Contextual priority and candidate fixes reuse existing triage, owner CVSS,
-  and cached advisory version checks. A fix candidate lists both an included
-  evidence ID and an advisory key; no fix is applied. Knowledge packs are
-  background references, not observations. The report uses no provider,
-  remote lookup, target action, or new execution permission.
+  and cached advisory version checks. A candidate requires an exported
+  advisory and at least one exported evidence ID. Inventory recorded under
+  a related finding on the **same registered target** can support the
+  candidate if its evidence window is complete and intact and the owner
+  has not marked that finding false positive. JSON `related_evidence`
+  identifies the originating finding and observation; the Markdown roadmap
+  names the same source. This does not attach evidence to another finding
+  or change either finding's owner decision. Candidates that lack exportable
+  provenance are counted in `remediation_candidates_without_export_links`.
+  Review owner-approved post-change build or inventory evidence against
+  the observed component and advisory; a candidate version does not verify
+  remediation. Knowledge packs remain background, not observations.
+  No fix is applied, provider called, or target action taken.
 - The report summarizes up to 12 recent findings and links up to six distinct
   valid evidence records per finding; caps and incomplete windows are
   disclosed. Raw authorization text and artifacts are excluded. Redaction is
