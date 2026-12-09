@@ -117,3 +117,7 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - Open for review · Reuse the request-local synthesis byte count to reduce
   [offline research resource consumption](SORA_DEEP_RESEARCH.md#offline-resource-profile)
   without changing selected evidence, prompt bytes or model-call counts.
+
+- Open for review · Enforce bundled knowledge freshness at retrieval, avoid
+  chunk reindexing for unchanged pack bytes, preserve changed-content citation
+  identity, and support snapshot-approved owner-local retirement.

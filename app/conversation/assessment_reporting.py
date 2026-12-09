@@ -6,6 +6,7 @@ import re
 
 from app.security.redaction import redact_evidence
 from . import knowledge_packs
+from .knowledge import pack_catalog
 
 TEMPLATES = {
     "pentest": ("Penetration testing assessment report", "Executive summary",
@@ -35,7 +36,9 @@ def published_link(value, allowed):
 
 
 def pack_sources(rows):
-    catalog = list(knowledge_packs.catalog().values())
+    if not rows:
+        return []
+    catalog = [entry for entry in pack_catalog().values() if entry["freshness"] == "reviewed"]
     result = []
     for row in rows:
         for entry in catalog:

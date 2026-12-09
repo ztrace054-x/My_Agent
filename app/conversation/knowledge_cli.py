@@ -28,6 +28,10 @@ def main():
     pack.add_argument("--approve", action="store_true", required=True)
     pack.add_argument("--share-with-model", action="store_true")
     pack.add_argument("--replace", action="store_true")
+    retire = commands.add_parser("retire-pack", help="Retain a pack's records but remove it from retrieval")
+    retire.add_argument("id", help="Indexed document ID from list")
+    retire.add_argument("--snapshot", required=True, help="Current retirement_snapshot from list")
+    retire.add_argument("--approve", action="store_true", required=True)
     delete = commands.add_parser("delete")
     delete.add_argument("id")
     delete.add_argument("--approve", action="store_true", required=True)
@@ -47,6 +51,8 @@ def main():
         elif args.command == "ingest-pack":
             result = kb.ingest_pack(args.id, approve=args.approve, share=args.share_with_model,
                                     replace=args.replace)
+        elif args.command == "retire-pack":
+            result = kb.retire_pack(args.id, approve=args.approve, expected_snapshot=args.snapshot)
         elif args.command == "delete":
             result = kb.delete(args.id, approve=args.approve)
         elif args.command == "search":

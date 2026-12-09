@@ -29,6 +29,10 @@ The server and conversation engine write through `app.conversation.store`. Chat 
 
 - `knowledge_documents` — `id`, `name`, unique `source`, `url`, `version`, unique `digest`, `share`, `updated`.
 - `knowledge_chunks` — `id`, `document`, `ordinal`, `heading`, `body`.
+- `knowledge_pack_retirements` — `document`, `retired_at`. Owner-approved
+  suppression for indexed bundled packs; chunks are retained until separately
+  deleted. New backup manifests count the table when present; older backups
+  without it still verify and the table is created on the next startup.
 - `knowledge_index` — FTS5 virtual table indexing `body` and `heading` from chunks, keyed by chunk row ID. Insert and delete triggers maintain it.
 
 `app.conversation.knowledge` owns the schema and writes. `app.conversation.knowledge_cli` invokes approved ingestion, replacement, and deletion, and ensures the schema through the shared local database helper. Deletion cascades to chunks and removes search entries. Automatic expiry is unclear. The conversation backup includes the indexed data. Source files are outside the SQLite snapshot.
