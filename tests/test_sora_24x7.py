@@ -88,6 +88,26 @@ def test_monitor_thresholds_and_redacted_alerts(tmp_path, monkeypatch):
         ops.notify(sink, secret, "critical")
 
 
+def test_unconfigured_provider_warns_without_marking_local_service_unready(tmp_path):
+    config, _ = settings(tmp_path)
+
+    class Manager:
+        def show(self, unit):
+            return {"ActiveState": "active"}
+
+    def probe(_path, _origin, route):
+        if route == "operations":
+            return 200, {"owner_state": "available", "provider_state": "NOT CONFIGURED"}
+        return 200, {"status": "ready" if route == "ready" else "ok"}
+
+    report = ops.collect(config, {}, Manager(), {}, get_probe=probe)
+    assert report["readiness"] is True
+    assert report["database_access"] == "available"
+    assert report["provider_state"] == "NOT CONFIGURED"
+    assert report["alerts"]["provider_error"] == "warning"
+    assert "not_ready" not in report["alerts"]
+
+
 def test_optional_notification_adapters_receive_same_safe_event():
     email, webhook, telegram, local = (Notifications() for _ in range(4))
     ops.notify(ops.Fanout(email, webhook, telegram, local), "backup_failed", "critical")

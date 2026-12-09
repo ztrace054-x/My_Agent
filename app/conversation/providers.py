@@ -20,6 +20,12 @@ from .routing import load_profiles, prompt_size
 class ProviderFailure(Exception):
     pass
 
+def configuration_failure(provider):
+    if getattr(provider, "configuration_error", False):
+        return "invalid_provider_configuration"
+    return None if provider.configured else "provider_not_configured"
+
+
 class AIProvider(Protocol):
     name: str
     model: str

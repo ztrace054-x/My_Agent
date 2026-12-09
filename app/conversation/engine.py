@@ -13,7 +13,7 @@ import logging
 import sqlite3
 from time import monotonic
 from app.security.redaction import redact_evidence
-from .providers import Control, ProviderFailure
+from .providers import Control, ProviderFailure, configuration_failure
 from .operations import event
 from .reasoning import (
     CLARIFY, CLARIFY_SKILL, ArtifactReview, RequestPlan, classify, is_research_request,
@@ -61,10 +61,8 @@ class Engine:
             if self.pending:
                 raise Problem(503, "storage_recovery")
             if not (is_skill_request(text) or local_reply(text) or text in {"/kb", "/research"}):
-                if getattr(p, "configuration_error", False):
-                    raise Problem(503, "invalid_provider_configuration")
-                if not p.configured:
-                    raise Problem(503, "provider_not_configured")
+                if reason := configuration_failure(p):
+                    raise Problem(503, reason)
             if len(self.active) >= self.max_workers:
                 raise Problem(429, "capacity")
             mid, new = self.store.reserve(cid, request, text, p.name, p.model)
@@ -235,7 +233,8 @@ class Engine:
 
             artifact = None
             if plan.kind == "approved-skill":
-                result = skill_answer(self.skill_journal, cid, query, control)
+                result = skill_answer(self.skill_journal, cid, query, control,
+                                      model_review_available=configuration_failure(p) is None)
                 if not isinstance(result, ArtifactReview):
                     terminal_text = result
                     return

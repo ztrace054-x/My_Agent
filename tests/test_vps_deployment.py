@@ -53,12 +53,15 @@ def test_deployment_preflight_requires_private_state_and_config(tmp_path, monkey
     assert check() == "owner_initialization_required"
     initialize(auth_path(database), PASSWORD)
     assert check() is None
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    assert check() is None
+    monkeypatch.setenv("MY_AGENT_MODEL", "invalid-model")
+    assert check() == "gemini_configuration_required"
+    monkeypatch.setenv("MY_AGENT_MODEL", "gemini-2.5-flash")
     monkeypatch.setenv("SORA_MIN_FREE_MIB", "1048576")
     usage = shutil.disk_usage(database.parent)
     monkeypatch.setattr(shutil, "disk_usage", lambda _: usage._replace(free=0))
     assert check() == "insufficient_state_disk_space"
-    monkeypatch.setenv("GEMINI_API_KEY", "")
-    assert check() == "gemini_configuration_required"
 
 
 @pytest.mark.parametrize("origin", [

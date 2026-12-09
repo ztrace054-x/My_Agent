@@ -41,6 +41,7 @@ python -m pip install --require-hashes --only-binary=:all: -r requirements-linux
 For a fresh local instance, choose an unused database path in an owner-private directory and set `MY_AGENT_DB` to it. Initialize the owner once with `python -m app.conversation.auth init` in the same environment. See [owner authentication](SORA_OWNER_AUTH.md) and the [SQLite data model](DATA_MODEL.md).
 
 - Backend and bundled web UI — run `python3 -m app.conversation.server` from the repo root and open <http://127.0.0.1:8001>.
+- With no provider key, see [offline workflows](SORA_OPERATIONS.md#work-without-a-model-provider). Owner authentication and normal operation approvals still apply.
 - Web launcher — `python3 web/serve.py` starts the same server. Use one launcher per instance. The bundled UI needs no Node installation.
 - Quick frontend build after editing UI source — `(cd web && npm run build)` with Node 24.22.3. It regenerates `web/dist/`.
 

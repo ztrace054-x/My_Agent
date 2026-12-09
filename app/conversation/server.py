@@ -547,7 +547,8 @@ class ConversationServer(ThreadingHTTPServer):
             return "storage_unavailable"
         except (OSError, ValueError, Problem):
             return "storage_unavailable"
-        return self.engine.readiness()
+        # Service readiness covers the local owner and state, not inference.
+        return self.engine.readiness(inference=False)
 
     def drain_connections(self, deadline):
         with self.connection_lock:

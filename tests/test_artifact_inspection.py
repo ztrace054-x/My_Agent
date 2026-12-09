@@ -128,3 +128,22 @@ def test_review_requires_conversation_grant_and_packs_local_kb_and_cached_eviden
     prompt, = provider.prompts
     assert prompt.plan.skill == "dependency-security-review"
     assert PRIVATE not in prompt.knowledge and "requirements.txt" not in prompt.knowledge
+
+
+def test_approved_review_retains_local_result_without_provider(service, tmp_path):
+    engine, provider = service
+    provider.configured = False
+    cid = engine.store.create()["id"]
+    other = engine.store.create()["id"]
+    plan, approval, _ = planned(tmp_path / "workspace", "dependency security review",
+                                "requirements.txt", f"example==1.2.3\n# {PRIVATE}".encode())
+    engine.skill_journal.grant(plan, approval, cid)
+    review = f"/skill {plan.operation} review Dependency guidance for {CVE}"
+    engine.knowledge.ingest_upload("shared.txt", f"{CVE} Dependency guidance.".encode(),
+                                   approve=True, share=True)
+    assert "current local approval" in turn(engine, other, review)
+    result = turn(engine, cid, review)
+    assert "Verified local skill result" in result and "Exact pins: 1" in result
+    assert "Model-assisted review was not run" in result
+    assert plan.artifact_sha256 in result and PRIVATE not in result
+    assert not provider.prompts

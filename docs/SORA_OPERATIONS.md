@@ -2,7 +2,7 @@
 
 ## Start and stop
 
-Use the repository’s hash-locked Python 3.12 environment and a dedicated OS account. Set `MY_AGENT_DB` to the private SQLite path and initialize the owner once with `python -m app.conversation.auth init`. Configure the provider in the service environment. For Gemini, set `MY_AGENT_PROVIDER=Gemini` and supply `GEMINI_API_KEY` through the service’s secret configuration.
+Use the repository’s hash-locked Python 3.12 environment and a dedicated OS account. Set `MY_AGENT_DB` to the private SQLite path and initialize the owner once with `python -m app.conversation.auth init`. For model-assisted work, configure Gemini in the service environment with `MY_AGENT_PROVIDER=Gemini` and supply `GEMINI_API_KEY` through the service’s secret configuration. A valid Gemini profile with no key can start the managed service without inference; malformed profiles still fail managed preflight.
 
 Start with `python -m app.conversation.server`. The default listener is `127.0.0.1:8001`. Set `SORA_PORT` to select another loopback port. For the trusted HTTPS proxy, set `SORA_HTTPS_ORIGIN` to its canonical origin and use the private Unix socket described in [owner authentication](SORA_OWNER_AUTH.md). Preserve the expected Host and Origin.
 
@@ -18,9 +18,33 @@ Both health endpoints accept GET with the configured Host and require no session
 | `/api/v1/ready` | 200 | `{"status":"ready"}` |
 | `/api/v1/ready` | 503 | `{"status":"unavailable","reason":"<code>"}` |
 
-Readiness reasons are `owner_unavailable` for missing owner initialization, `storage_unavailable` for an unavailable state store or writer reservation, `provider_unavailable` for an invalid or unconfigured profile, `storage_recovery` for an unresolved terminal update, and `draining` after shutdown begins. Checks exercise key tables and writer reservations without modifying state. They do not establish full database integrity, check an upstream key or quota, or predict free inference slots. Use authenticated provider status and structured logs for observed outcomes.
+Readiness reasons are `owner_unavailable` for missing owner initialization, `storage_unavailable` for an unavailable state store or writer reservation, `storage_recovery` for an unresolved terminal update, and `draining` after shutdown begins. Checks exercise key tables and writer reservations without modifying state. They do not establish full database integrity, check an upstream key or quota, or predict free inference slots. Use authenticated provider status and structured logs for observed outcomes.
 
 The reserved health or cancellation handler groups can return 429 with `{"error":"http_capacity"}` at their own limits. At the hard connection cap excess connections may close before an HTTP response. Probe on a trusted ingress with appropriate connection limits.
+
+## Work without a model provider
+
+Readiness, proxy startup, and post-backup readiness checks cover local owner
+authentication and SQLite. Monitoring still reports a provider warning when
+provider status is `NOT CONFIGURED` or `ERROR`. The authenticated Provider panel
+shows the model status independently; readiness does not test connectivity.
+
+- Use owner-local Memory and Knowledge Base search to read saved material.
+  Workspace guidance and owner-stepped tasks can retrieve scoped references
+  from shared knowledge and the local advisory cache. Cache entries are not a
+  live advisory refresh.
+- Import or inspect approved artifacts, review recorded evidence, check task
+  progress, and draft/finalize reports or retain lessons using the existing
+  workspace and exact-snapshot approvals. These are deterministic local
+  operations, not model-generated findings.
+- An approved `/skill OPERATION_ID review QUESTION` with no usable provider
+  configuration returns only the validated local inspection and says the
+  model-assisted review was not run. It does not load additional review
+  context or send anything. If a configured provider fails at runtime, use
+  the exact `/skill OPERATION_ID` command for the local result instead.
+- Ordinary model chat, synthesized `/kb QUESTION`, and Deep Research do not
+  become offline answers. Use Knowledge Base search for excerpts, not a
+  synthesized answer. SORA does not silently switch providers or retry.
 
 ## Timeouts and limits
 

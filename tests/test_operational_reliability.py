@@ -144,7 +144,7 @@ def test_readiness_and_structured_log_privacy(tmp_path, caplog):
         initialize(auth_path(db), PASSWORD)
         assert request(server, "ready")[0] == 200
         provider.configured = False
-        assert request(server, "ready")[1]["reason"] == "provider_unavailable"
+        assert request(server, "ready")[:2] == (200, {"status": "ready"})
         provider.configured = True
         with server.engine.store.tx():
             assert request(server, "ready")[1]["reason"] == "storage_unavailable"
