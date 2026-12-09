@@ -17,6 +17,7 @@ app/conversation/advisory_versions.py
 app/conversation/artifact_adapters.py
 app/conversation/artifact_imports.py
 app/conversation/artifact_inspection.py
+app/conversation/assessment_guidance.py
 app/conversation/auth.py
 app/conversation/backup.py
 app/conversation/context.py

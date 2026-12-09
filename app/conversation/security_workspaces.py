@@ -1,5 +1,5 @@
 """Owner-managed assessment records and deterministic, planning-only scope decisions."""
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from app.security.redaction import redact_evidence
 from .instructions import domain_instructions
 from .vulnerability_records import cvss
@@ -12,6 +12,7 @@ import re
 
 from .artifact_adapters import MAX_ARTIFACT_BODY
 from .artifact_imports import attach, request_data, valid_evidence
+from .assessment_guidance import FINDING_LIMIT, finding_progress, methodology, summarize
 from .finding_triage import assess, imported_observation
 from .memory import PROJECT_SCOPE, memory_excerpt, words
 from .retrieval import excerpt, json_bytes, pack_evidence
@@ -128,6 +129,18 @@ class PlanningAuthority:
 
     def permits(self, owner_id, tool, operation_id):
         return owner_id == self.owner and operation_id == self.target and tool in self.operations
+
+
+@dataclass
+class EvidenceWindow:
+    observations: list
+    invalid: list
+    unique: dict
+    valid_rows: list
+    snapshot: str
+    complete: bool
+    review: dict | None
+    stale_review: bool
 
 
 class Workspaces:
@@ -255,40 +268,91 @@ class Workspaces:
             result = attach(db, project, target, kind, matched)
             return result | {"skipped": len(rows) - len(matched)}
 
+    @staticmethod
+    def _attached(db, project, parent, kind, limit):
+        return [record(row) for row in db.execute(
+            """SELECT * FROM security_records WHERE project=? AND kind=? AND parent=?
+               ORDER BY seq DESC LIMIT ?""", (project, kind, parent, limit))]
+
+    def _evidence_window(self, db, project, ident, authorization):
+        rows = self._attached(db, project, ident, "evidence", 41)
+        facts, failed, seen, valid_rows = [], [], {}, []
+        for row in rows[:40]:
+            data = row["data"]
+            if not valid_evidence(data):
+                failed.append(row["id"])
+                continue
+            digest = data["sha256"]
+            key = data.get("component_sha256", digest)
+            fact = dict(id=row["id"], source=redact_evidence(data.get("source", data["name"])),
+                        created=row["created"], sha256=digest, duplicate_of=seen.get(key),
+                        excerpt=redact_evidence(data["text"])[:320])
+            if "component_sha256" in data:
+                fact["component_sha256"] = key
+            facts.append(fact)
+            valid_rows.append(row)
+            seen.setdefault(key, row["id"])
+        snapshot = sha256(json.dumps([facts, failed, authorization]).encode()).hexdigest()
+        reviews = self._attached(db, project, ident, "review", 1)
+        review = reviews[0]["data"] if reviews and reviews[0]["data"]["snapshot"] == snapshot else None
+        return EvidenceWindow(facts, failed, seen, valid_rows, snapshot, len(rows) <= 40,
+                              review, bool(reviews and review is None))
+
+    def _assessment_scope(self, db, project, target):
+        for operation in ("assessment_plan", "evidence_review"):
+            scope = self._scope(db, project, target, operation)
+            if not scope["allowed"]:
+                raise Problem(403, scope["reason"])
+        return scope["authorization"]
+
+    def assessment_guidance(self, project, target, obj, memory, knowledge):
+        keys = obj.keys() if type(obj) is dict else ()
+        flag = "include_background"
+        if flag in keys and type(obj[flag]) is not bool:
+            raise Problem(400, "invalid_workspace_record")
+        query = fields(obj, {"query": 1000} if "query" in keys else {},
+                       extra=(flag,) if flag in keys else ()).get("query", "")
+        if obj.get(flag) and not query:
+            raise Problem(400, "invalid_workspace_record")
+        with self.store.tx(write=False) as db:
+            authorization = self._assessment_scope(db, project, target)
+            kind = self._project(db, project)["kind"]
+            plans = self._attached(db, project, target, "plan", 1)
+            current = bool(plans and plans[0]["data"]["authorization"] == authorization)
+            rows = self._attached(db, project, target, "finding", FINDING_LIMIT + 1)
+            findings = [finding_progress(row["id"], self._evidence_window(db, project, row["id"], authorization))
+                        for row in rows[:FINDING_LIMIT]]
+        query = redact_evidence(re.sub(PROJECT_SCOPE, " ", query, flags=re.I)).strip()
+        method = methodology(kind, query)
+        result = {
+            "target": target, "authorization": authorization, "advisory_only": True,
+            "methodology": method, "findings": findings,
+            "plan": {"id": plans[0]["id"] if plans else None, "current": current},
+        } | summarize(findings, truncated=len(rows) > FINDING_LIMIT, current_plan=current)
+        if obj.get(flag) and query and not method["needs_focus"]:
+            result["background"] = self._background(project, query, memory, knowledge,
+                                                    shared=True, intelligence=True)
+            # A new grant makes the earlier evidence window stale; don't return mixed context.
+            with self.store.tx(write=False) as db:
+                if self._assessment_scope(db, project, target) != authorization:
+                    raise Problem(409, "assessment_scope_changed")
+        return result
+
     def assessment(self, project, ident, decision=None, *, triage=False):
         with self.store.tx(write=decision is not None) as db:
             finding = self._record(db, project, ident, "finding")
             scope = self._scope(db, project, finding["parent"], "evidence_review")
             if not scope["allowed"]:
                 raise Problem(403, scope["reason"])
-            def attached(parent, kind, limit):
-                return [record(row) for row in db.execute(
-                    """SELECT * FROM security_records WHERE project=? AND kind=? AND parent=?
-                       ORDER BY seq DESC LIMIT ?""", (project, kind, parent, limit))]
-            rows = attached(ident, "evidence", 41)
-            facts, failed, seen, own_text, own_imports = [], [], {}, [], []
-            for row in rows[:40]:
-                data = row["data"]
-                if not valid_evidence(data):
-                    failed.append(row["id"])
-                    continue
-                digest = data["sha256"]
-                evidence_key = data.get("component_sha256", digest)
-                fact = dict(id=row["id"], source=redact_evidence(data.get("source", data["name"])),
-                            created=row["created"], sha256=digest, duplicate_of=seen.get(evidence_key),
-                            excerpt=redact_evidence(data["text"])[:320])
-                if "component_sha256" in data:
-                    fact["component_sha256"] = evidence_key
-                facts.append(fact)
-                seen.setdefault(evidence_key, row["id"])
-                if triage:
-                    own_text.append(data["text"])
+            evidence = self._evidence_window(db, project, ident, scope["authorization"])
+            facts, failed, seen = evidence.observations, evidence.invalid, evidence.unique
+            snapshot, complete, review = evidence.snapshot, evidence.complete, evidence.review
+            own_text, own_imports = [], []
+            if triage:
+                for row in evidence.valid_rows:
+                    own_text.append(row["data"]["text"])
                     if observation := imported_observation(finding, row):
                         own_imports.append(observation)
-            snapshot = sha256(json.dumps([facts, failed, scope["authorization"]]).encode()).hexdigest()
-            complete = len(rows) <= 40
-            reviews = attached(ident, "review", 1)
-            review = reviews[0]["data"] if reviews and reviews[0]["data"]["snapshot"] == snapshot else None
             if decision is not None:
                 data = fields(decision, {"snapshot": 64, "outcome": 20, "reason": 1000},
                               extra=("approve", "cvss_score", "cvss_version"))
@@ -307,12 +371,12 @@ class Workspaces:
                 db.execute("""INSERT INTO security_records(project,id,kind,parent,data,created)
                               VALUES(?,?,?,?,?,?)""", (project, uid(), "review", ident, json.dumps(review), now()))
             related, other_imports = [], []
-            others = attached(finding["parent"], "finding", 21 if triage else 20)
+            others = self._attached(db, project, finding["parent"], "finding", 21 if triage else 20)
             candidates_complete = len(others) <= 20
             for other in others[:20]:
                 if other["id"] == ident:
                     continue
-                candidates = attached(other["id"], "evidence", 11 if triage else 10)
+                candidates = self._attached(db, project, other["id"], "evidence", 11 if triage else 10)
                 candidates_complete &= len(candidates) <= 10
                 matched = False
                 for item in candidates[:10]:
@@ -351,6 +415,16 @@ class Workspaces:
                        for row in refs[category]]
             for category in ("memory", "knowledge", "notes", "intelligence")}
 
+    @staticmethod
+    def _background(project, query, memory, knowledge, *, shared, intelligence):
+        result = {
+            "memory": pack_project_rows((memory_excerpt(row) for row in memory.search(query, project, limit=6)), 2600),
+            "knowledge": json.loads(knowledge.context(query, limit=3, budget=2200)) if shared else [],
+        }
+        if intelligence:
+            result["intelligence"] = pack_evidence(cached_evidence(query, 2), 2, 1600)
+        return result
+
     def context(self, project, obj, memory, knowledge):
         extras = CONTEXT_FLAGS & obj.keys() if type(obj) is dict else ()
         query = fields(obj, {"query": 1000}, extra=extras)["query"]
@@ -369,13 +443,10 @@ class Workspaces:
         response = {
             "project": project,
             "notes": pack_project_rows(project_excerpts(notes, terms), 3200),
-            "memory": pack_project_rows((memory_excerpt(row) for row in memory.search(query, project, limit=6)), 2600),
-            "knowledge": json.loads(knowledge.context(query, limit=3, budget=2200)) if obj["include_shared_knowledge"] else [],
-        }
+        } | self._background(project, query, memory, knowledge, shared=obj["include_shared_knowledge"],
+                             intelligence=obj.get("include_public_intelligence", False))
         if obj.get("include_evidence"):
             response["evidence"] = pack_project_rows(project_excerpts(evidence, terms, require_match=True), 1900)
-        if obj.get("include_public_intelligence"):
-            response["intelligence"] = pack_evidence(cached_evidence(query, 2), 2, 1600)
         return response
 
 
@@ -438,6 +509,9 @@ def route(handler, engine, path, query):
                 if type(body) is not dict:
                     raise Problem(400, "invalid_review")
                 return handler.reply(201, workspaces.assessment(project, item[1], body))
+        if method == "POST" and (item := re.fullmatch(r"targets/(" + ID + r")/assessment", resource or "")):
+            return handler.reply(200, workspaces.assessment_guidance(project, item[1], handler.body(),
+                                                                    engine.memory, engine.knowledge))
         if method == "POST" and resource == "scope":
             return handler.reply(200, workspaces.scope(project, handler.body()))
         if method == "POST" and resource == "context/resolve":
