@@ -145,7 +145,17 @@ def test_owner_api_and_isolated_context(tmp_path):
         assert send("GET", assessment)[0] == 404
         saved_cookie = headers.pop("Cookie")
         assert send("POST", assessment, {})[0] == 401
+        report_root = root + "/targets/" + target["id"] + "/report"
+        assert send("POST", report_root + "/draft", {})[0] == 401
         headers["Cookie"] = saved_cookie
+        status, draft, _ = send("POST", report_root + "/draft", {})
+        assert status == 200 and draft["report"]["template"] == "bug_bounty"
+        assert send("POST", report_root + "/finalize", {"snapshot": draft["snapshot"], "approve": False})[0] == 400
+        status, exported, _ = send("POST", report_root + "/finalize", {
+            "snapshot": draft["snapshot"], "approve": True,
+        })
+        assert status == 200 and exported["approval"]["id"]
+        assert exported["report"] == draft["report"]
         status, task, _ = send("POST", root + "/tasks", body)
         assert status == 201
         task_path = root + "/tasks/" + task["id"]
