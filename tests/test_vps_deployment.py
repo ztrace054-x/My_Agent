@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 import uuid
+from base64 import b64encode
 from contextlib import closing, contextmanager
 from pathlib import Path
 
@@ -284,6 +285,22 @@ def test_private_tls_proxy_backup_and_rollback(tmp_path):
             assert request("auth/login", {"password": "x" * 33000})[0] == 413
             assert request("conversations", **{"X-Forwarded-Host": hostname})[0] == 401
             old_cookie = login()
+            status, body, _ = request("workspaces", {"name": "Proxy artifact", "kind": "pentest"}, old_cookie)
+            assert status == 201
+            project = "workspaces/" + json.loads(body)["id"]
+            status, body, _ = request(project + "/target", {"host": "example.org"}, old_cookie)
+            assert status == 201
+            target = json.loads(body)["id"]
+            # Valid JSON large enough to exercise the route-specific proxy buffer.
+            raw = json.dumps({"version": 1, "findings": [
+                {"title": "Proxy artifact fixture", "description": "Recorded observation",
+                 "evidence": "Fixture text"}]}).encode() + b" " * 40_000
+            status, body, _ = request(project + "/artifacts/import",
+                                      {"target": target, "format": "evidence",
+                                       "content": b64encode(raw).decode()}, old_cookie)
+            assert status == 201
+            manifest = project + "/records/" + json.loads(body)["id"]
+            manifest_before = request(manifest, cookie=old_cookie)[1]
             if baseline_chat:
                 status, history, _ = request(f"conversations/{baseline_chat}", cookie=old_cookie)
                 assert status == 200 and b"fixture-end" in history
@@ -332,7 +349,10 @@ def test_private_tls_proxy_backup_and_rollback(tmp_path):
         with child(nginx_args) as proxy:
             wait_ready(lambda: request("ready")[0] == 200, proxy)
             assert request("conversations", cookie=old_cookie)[0] == 401
-            status, body, _ = request(f"conversations/{cid}", cookie=login())
+            restored_cookie = login()
+            status, body, _ = request(manifest, cookie=restored_cookie)
+            assert status == 200 and body == manifest_before
+            status, body, _ = request(f"conversations/{cid}", cookie=restored_cookie)
             assert status == 200
             messages = {row["id"]: row for row in json.loads(body)["messages"]}
             assert messages[complete]["state"] == "completed"

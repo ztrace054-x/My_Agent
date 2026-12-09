@@ -10,6 +10,8 @@ import json
 import os
 import re
 
+from .artifact_adapters import MAX_ARTIFACT_BODY
+from .artifact_imports import attach, request_data
 from .memory import PROJECT_SCOPE, memory_excerpt, words
 from .retrieval import excerpt, json_bytes, pack_evidence
 from .store import Problem, now, uid
@@ -242,6 +244,16 @@ class Workspaces:
                           VALUES(?,?,?,?,?,?)""", (project, ident, kind, parent, json.dumps(data), now()))
             return self._record(db, project, ident)
 
+    def import_artifact(self, project, obj):
+        target, kind, rows = request_data(obj)
+        with self.store.tx() as db:
+            host = self._record(db, project, target, "target")["data"]["host"]
+            matched = [row for row in rows if row.host is None or canonical_host(row.host) == host]
+            if not matched:
+                raise Problem(400, "no_matching_artifact_observations")
+            result = attach(db, project, target, kind, matched)
+            return result | {"skipped": len(rows) - len(matched)}
+
     def assessment(self, project, ident, decision=None):
         with self.store.tx(write=decision is not None) as db:
             finding = self._record(db, project, ident, "finding")
@@ -367,6 +379,8 @@ def route(handler, engine, path, query):
     project, resource = match.groups()
     if method == "GET" and resource == "history":
         return handler.reply(200, workspaces.history(project, cursor(query, "after", 19)))
+    if method == "GET" and resource == "artifact_import":
+        return handler.reply(200, workspaces.history(project, cursor(query, "after", 19), resource))
     if resource in RECORD_KINDS:
         if method == "GET":
             return handler.reply(200, workspaces.history(project, cursor(query, "after", 19), resource))
@@ -377,6 +391,9 @@ def route(handler, engine, path, query):
             return handler.reply(200, workspaces.project(project))
         if method == "GET" and (item := re.fullmatch(r"records/(" + ID + ")", resource or "")):
             return handler.reply(200, workspaces.get(project, item[1]))
+        if resource == "artifacts/import" and method == "POST":
+            result = workspaces.import_artifact(project, handler.body(MAX_ARTIFACT_BODY))
+            return handler.reply(200 if result["duplicate"] else 201, result)
         if resource == "tasks" and method == "POST":
             return handler.reply(201, engine.planner.create(project, handler.body()))
         if task := re.fullmatch(r"tasks/(" + ID + r")(?:/(approve|advance|cancel))?", resource or ""):
