@@ -113,3 +113,7 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - PR #63 CI follow-up · Synchronize the management test before its fixture writes
   output, so its active-turn and authorization checks do not race a SQLite commit.
   The existing lock-timeout test and production transaction behavior are unchanged.
+
+- Open for review · Reuse the request-local synthesis byte count to reduce
+  [offline research resource consumption](SORA_DEEP_RESEARCH.md#offline-resource-profile)
+  without changing selected evidence, prompt bytes or model-call counts.

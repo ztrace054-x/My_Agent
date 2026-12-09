@@ -54,3 +54,45 @@ for a one-step run or when the prompt budget is too tight. Synthesis is skipped
 when there is no eligible evidence. Input is bounded by bytes because the
 backend has no provider-independent tokenizer. The per-call prompt limit and
 existing knowledge limit still apply. The default provider remains Gemini.
+
+## Offline resource profile
+
+Research now measures its empty synthesis prompt once per turn, then budgets
+each excerpt by its exact contribution to the nested UTF-8 JSON. It still
+assembles and checks the final prompt before dispatch. This reuses only a
+request-local byte count; no excerpt, retrieval result, model output, or
+authorization decision is cached between turns.
+
+Run `python -m scripts.research_resource_eval --samples 30` from the repository
+root. To compare against the merged #63 baseline, use a separate worktree at
+`a8179d0`, then run the same script from that worktree's root with
+`PYTHONPATH=.` and the absolute path to this branch's
+`scripts/research_resource_eval.py`. Use a fresh disposable database per run
+as the script does. It uses synthetic English/Bengali material, a fixture
+provider, and the real Engine and SQLite stores. No provider or research web
+requests are sent.
+
+| Workload | Median wall, before → after | Median CPU, before → after | Research prompt builds | Prompt bytes | SQLite statements | Fixture calls |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Chat + Memory (control) | 5.81 → 5.66 ms | 4.97 → 5.17 ms | 0 | 3,313 | 41 | 1 |
+| Grounded /kb (control) | 9.55 → 9.40 ms | 8.65 → 8.69 ms | 0 | 4,234 | 127 | 1 |
+| Sparse research | 11.34 → 10.56 ms | 10.45 → 9.90 ms | 4 → 3 | 8,686 | 142 | 2 |
+| Dense research | 38.01 → 28.33 ms | 37.12 → 27.78 ms | 32 → 3 | 23,715 | 642 | 2 |
+
+Times are from 60 samples per variant, alternating the baseline and changed
+research implementation in the same process; controls use identical paths.
+Dense wall p95 fell from 59.21 to 42.65 ms. Separate worktree runs confirmed
+the dense build-count and allocation improvements; sparse timing varied
+between runs. Median traced peak Python allocation averaged about 187 → 177
+KiB for dense research and stayed about 65 KiB for sparse research. Allocation
+measurements are separate from timing and exclude SQLite native allocations
+and process RSS. SQLite counts are trace callbacks, including transaction and
+FTS work, not disk I/O. Static counts are unchanged unless shown with arrows.
+
+Both variants selected the same ordered excerpts in the fixture (29 dense and
+2 sparse); prompt bytes and fixture calls were unchanged. A byte-boundary
+regression test covers quotes, backslashes, newlines, Bengali and emoji against
+the complete wire prompt. This is a local processing improvement, not a
+claim about production latency, provider tokens, or live answer quality.
+Database and provider behavior remain unchanged; no cross-turn caching or
+retrieval changes were needed.
