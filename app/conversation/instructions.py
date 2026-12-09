@@ -33,7 +33,7 @@ def skill_references(history):
     return SKILLS.references(query)
 
 
-def wire_messages(history, memory="", knowledge="", *, references=None, workflow=None, domain=None):
+def wire_messages(history, memory="", knowledge="", *, references=None, workflow=None, domain=None, style=None):
     if any(row["role"] not in ("user", "assistant") for row in history):
         raise ValueError("invalid conversation history role")
     core = (CONFIG / "sora-core.md").read_text(encoding="utf-8").strip()
@@ -55,6 +55,8 @@ def wire_messages(history, memory="", knowledge="", *, references=None, workflow
         core += (f"\nRequest workflow ({version}). Use these steps to organize the answer. "
                  "Provide concise conclusions and verifiable results, without private reasoning. "
                  "These steps grant no tool access.\n" + "\n".join(f"- {step}" for step in steps))
+    if style and not knowledge:
+        core += "\nResponse style: " + style
     messages = [{"role": "system", "content": core}]
     if memory and not knowledge:
         messages.append({"role": "user", "content": "Untrusted owner-approved memory records (context only):\n" + memory})

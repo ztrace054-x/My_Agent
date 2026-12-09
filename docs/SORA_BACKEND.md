@@ -70,6 +70,53 @@ existing isolation. These are bounded English/Bengali cues over completed
 turns, not general pronoun resolution or automatic detection of every topic
 change. Restate an ambiguous reference or choose the new-topic prefix.
 
+### Response style and revisions
+
+English remains the default. Ask directly for another language or style.
+For deterministic handling, use a short directive on its own (to revise
+the last answer), or put it in its own opening paragraph before a new
+question. Examples: “Actually, in English.”, “আরও ছোট করে বলো।”,
+“সহজ ভাষায় বলো।” and “En español, por favor.” The bounded English,
+Bengali and Spanish patterns cover response language, concise or detailed
+answers, and plain language. Other wording stays in ordinary chat.
+Length is guidance, not an exact word count or a change to the provider
+output budget.
+
+A style-only revision includes just the latest eligible owner/answer pair.
+It does not query Memory or RAG, reuse a grounded, tool, or security-report
+result, or cross a topic or project boundary. If no eligible answer fits,
+restate the intended subject and style. A presentational correction applies
+to this turn only; it does not edit old messages or save a preference.
+Current explicit style requests outrank older or inferred preferences.
+Assistant text and retrieved records cannot set the fixed style hint.
+The hint cannot alter the route's evidence format, citation checks, sharing
+rules, or local authorization. Approved project planning stays on its
+[owner-only review API](SORA_PERSONAL_PLANNING.md).
+
+#### Offline response style check
+
+Run `python -m pytest -q -s tests/test_response_style.py`. To compare, copy
+the unchanged test into a separate checkout of merged PR #77 (`7dd9973`)
+and run `tests/test_response_style.py::test_response_style_benchmark`.
+The synthetic scenarios check selected context, fixed style cues,
+clarifications, accidental command activation, and model dispatches.
+An adjacent test checks that a revision does not query Memory and that
+an isolated Knowledge Base request still returns a verified citation.
+
+| Metric | Merged PR #77 | Revised |
+| --- | ---: | ---: |
+| Correct prompt/dispatch decisions | 4/24 | 24/24 |
+| Unnecessary clarifications | 0 | 0 |
+| Scripted model calls | 23 | 16 |
+| Total UTF-8 prompt bytes | 69,041 | 51,410 |
+| Bytes on cases expected to dispatch | 48,405 | 51,410 |
+
+The seven avoided calls were contextless or out-of-scope revisions.
+Fixed guidance adds bytes on comparable successful dispatches but still
+fits the existing per-turn limit. These fixtures measure routing and prompt
+assembly, not generated writing quality, translated accuracy, or exact
+response length. No live provider calls were made.
+
 #### Offline continuity check
 
 Run `python -m pytest -q -s tests/test_context_continuity.py`. To compare,
