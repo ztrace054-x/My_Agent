@@ -222,7 +222,7 @@ class Engine:
             def stream(selected, control):
                 control.check()
                 if budget is not None:
-                    size = prompt_size(control.prompt)
+                    size = getattr(p, "prompt_size", prompt_size)(control.prompt)
                     if not budget.allows(size, control.max_output_tokens):
                         raise ProviderFailure("provider_budget_exceeded")
                     if control.max_output_tokens is None:

@@ -302,7 +302,7 @@ async function send() {
     return;
   }
   const selected = provider.provider;
-  const cloud = selected === 'Gemini' || selected === 'GroqCloud';
+  const cloud = ['Gemini', 'GroqCloud', 'OpenAI'].includes(selected);
   if (cloud && !confirm('Approve sending this request and applicable conversation context to '+selected+'? Deep Research may also search Wikipedia if enabled on the server.')) return;
   busy = true;
   sending = true;

@@ -7,6 +7,7 @@ import re
 from .task_language import fold_intent
 
 CAPABILITIES = {"chat", "structured", "grounded"}
+CLOUD_PROVIDERS = frozenset({"Gemini", "GroqCloud", "OpenAI"})
 LOCAL_REPLIES = {
     "thanks": "You're welcome.",
     "thank you": "You're welcome.",
@@ -42,7 +43,7 @@ def load_profiles():
             }:
                 raise ValueError
             provider, model, caps = row["provider"], row["model"], row["capabilities"]
-            if (type(provider) is not str or provider not in {"Gemini", "GroqCloud"}
+            if (type(provider) is not str or provider not in CLOUD_PROVIDERS
                     or type(model) is not str or not re.fullmatch(r"[\w./:-]{1,160}", model, re.ASCII)
                     or (provider, model) in result
                     or type(caps) is not list or not 1 <= len(caps) <= len(CAPABILITIES)

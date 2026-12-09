@@ -27,6 +27,7 @@ from .reasoning import DEFENSIVE_REVIEW_SKILLS
 from . import knowledge_packs
 from .documents import MAX_TEXT
 from .providers import configured_provider, configured_provider_options, ProviderRouter
+from .routing import CLOUD_PROVIDERS
 from .operations import configure, event
 from .security_workspaces import route as workspace_route
 
@@ -355,7 +356,7 @@ class Handler(BaseHTTPRequestHandler):
                     approved = obj.pop("approved_provider", None)
                     if has_provider and approved != active:
                         raise Problem(409, "provider_changed")
-                    if active in ("GroqCloud", "Gemini"):
+                    if active in CLOUD_PROVIDERS:
                         if obj.pop("approved_context", None) is not True:
                             raise Problem(403, "context_approval_required")
                         if not has_provider:
