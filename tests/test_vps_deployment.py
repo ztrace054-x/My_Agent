@@ -18,6 +18,7 @@ import pytest
 from app.conversation.auth import auth_path, initialize
 from app.conversation.providers import InvalidProfile
 from app.conversation.server import make_server
+from deploy.sora import ops
 from deploy.sora.preflight import check
 
 
@@ -58,6 +59,46 @@ def test_deployment_preflight_requires_private_state_and_config(tmp_path, monkey
     assert check() == "insufficient_state_disk_space"
     monkeypatch.setenv("GEMINI_API_KEY", "")
     assert check() == "gemini_configuration_required"
+
+
+@pytest.mark.parametrize("origin", [
+    "https://sora.example.test/path", "https://owner@sora.example.test",
+    "https://sora.example.test:443", "https://sora.example.test:65536",
+    "https://sora.example.test?query", "https://",
+])
+def test_preflight_rejects_origins_the_server_cannot_bind(origin, tmp_path, monkeypatch):
+    monkeypatch.setattr(os, "getuid", lambda: 1000)
+    monkeypatch.setenv("SORA_HTTPS_ORIGIN", origin)
+    monkeypatch.setenv("MY_AGENT_DB", str(tmp_path / "state" / "chat.sqlite3"))
+    monkeypatch.setenv("SORA_PROXY_SOCKET", str(tmp_path / "runtime" / "proxy.sock"))
+    assert check() == "private_proxy_configuration_required"
+    assert not (tmp_path / "state").exists()
+    assert not (tmp_path / "runtime").exists()
+
+
+@pytest.mark.parametrize(("health", "ready", "expected_routes"), [
+    ((200, {"status": "ok"}), (200, {"status": "ready"}), ["health", "ready"]),
+    ((200, {"status": "ready"}), (200, {"status": "ready"}), ["health"]),
+    ((200, {"status": "ok"}), (200, {"status": "unavailable"}), ["health", "ready"]),
+    ((200, {"status": "ok"}), (503, {"status": "ready"}), ["health", "ready"]),
+])
+def test_startup_requires_expected_health_and_readiness(health, ready, expected_routes, monkeypatch):
+    seen = []
+    ticks = iter((0, 0, 1))
+
+    def probe(_path, _origin, route):
+        seen.append(route)
+        return {"health": health, "ready": ready}[route]
+
+    monkeypatch.setattr(ops, "probe", probe)
+    monkeypatch.setattr(ops.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(ops.time, "sleep", lambda _: None)
+    if health == (200, {"status": "ok"}) and ready == (200, {"status": "ready"}):
+        ops.startup("/synthetic/proxy.sock", "https://sora.example.test", seconds=1)
+    else:
+        with pytest.raises(ops.OpsError, match="startup_readiness_failed"):
+            ops.startup("/synthetic/proxy.sock", "https://sora.example.test", seconds=1)
+    assert seen == expected_routes
 
 
 def test_proxy_socket_requires_https(tmp_path):

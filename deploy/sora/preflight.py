@@ -7,7 +7,7 @@ from pathlib import Path
 from app.conversation.auth import OwnerAuth, auth_path, private_directory, private_file
 from app.conversation.providers import configured_provider
 from app.conversation.store import Problem
-from app.conversation.server import Limits
+from app.conversation.server import Limits, parse_https_origin
 
 
 def check():
@@ -16,7 +16,11 @@ def check():
     origin = os.environ.get("SORA_HTTPS_ORIGIN", "")
     database = Path(os.environ.get("MY_AGENT_DB", ""))
     sock = Path(os.environ.get("SORA_PROXY_SOCKET", ""))
-    if (not origin.startswith("https://") or not database.is_absolute()
+    try:
+        parse_https_origin(origin)
+    except ValueError:
+        return "private_proxy_configuration_required"
+    if (not database.is_absolute()
             or not sock.is_absolute() or sock.suffix != ".sock"
             or ".." in database.parts or ".." in sock.parts):
         return "private_proxy_configuration_required"

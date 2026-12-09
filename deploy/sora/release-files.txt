@@ -13,6 +13,9 @@ app/advisory/serialization.py
 app/advisory/transport.py
 app/advisory/validation.py
 app/conversation/__init__.py
+app/conversation/advisory_versions.py
+app/conversation/artifact_adapters.py
+app/conversation/artifact_imports.py
 app/conversation/auth.py
 app/conversation/backup.py
 app/conversation/context.py
@@ -21,6 +24,7 @@ app/conversation/defensive_intelligence.py
 app/conversation/documents.py
 app/conversation/engine.py
 app/conversation/evidence.py
+app/conversation/finding_triage.py
 app/conversation/instructions.py
 app/conversation/knowledge.py
 app/conversation/knowledge_cli.py
@@ -32,12 +36,12 @@ app/conversation/reasoning.py
 app/conversation/research_web.py
 app/conversation/retrieval.py
 app/conversation/security_workspaces.py
-app/conversation/task_planner.py
 app/conversation/server.py
 app/conversation/skill_execution.py
 app/conversation/skills.py
 app/conversation/store.py
 app/conversation/task_language.py
+app/conversation/task_planner.py
 app/conversation/tokenizer.py
 app/conversation/tool_policy.py
 app/conversation/usage.py

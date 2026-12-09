@@ -1,6 +1,7 @@
 import gzip
 import json
 import io
+import subprocess
 import tarfile
 import sys
 from pathlib import Path
@@ -189,3 +190,18 @@ def test_git_replace_refs_cannot_change_the_approved_source(tmp_path, source, pa
     release.git(repo, "replace", approved, replacement)
     assert release.pack(repo, approved, BRANCH, tmp_path / "repacked") == expected
     assert files["app/fixture.py"] == b"fixture = True\n"
+
+
+def test_tracked_release_imports_service_without_checkout(tmp_path):
+    """Exercise the intended artifact, not imports from the source worktree."""
+    commit = release.git(ROOT, "rev-parse", "HEAD").decode().strip()
+    files, _ = release.source(ROOT, commit, BRANCH)
+    extracted = tmp_path / "released"
+    release.materialize(files, extracted)
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", "-c",
+         "import sys; sys.path.insert(0, '.'); "
+         "from app.conversation import server; from deploy.sora import preflight"],
+        cwd=extracted, capture_output=True, text=True, timeout=15,
+    )
+    assert result.returncode == 0, result.stderr

@@ -98,8 +98,11 @@ def startup(path, origin, seconds=18):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         try:
-            if probe(path, origin, "health")[0] == 200 and probe(path, origin, "ready")[0] == 200:
-                return
+            status, payload = probe(path, origin, "health")
+            if status == 200 and payload.get("status") == "ok":
+                status, payload = probe(path, origin, "ready")
+                if status == 200 and payload.get("status") == "ready":
+                    return
         except (OSError, http.client.HTTPException, ValueError):
             pass
         time.sleep(.2)
