@@ -8,7 +8,7 @@ from pathlib import Path
 import sqlite3
 import stat
 
-from .memory import CATEGORIES, Memory, SCHEMA, rebuild_term_index
+from .memory import CATEGORIES, Memory, SCHEMA, initialize_memory
 
 
 def local_db(path, schema, *, after_schema=None):
@@ -42,7 +42,7 @@ def local_db(path, schema, *, after_schema=None):
 
 
 def local_memory(path):
-    return Memory(local_db(path, SCHEMA, after_schema=rebuild_term_index))
+    return Memory(local_db(path, SCHEMA, after_schema=initialize_memory))
 
 
 def main():
@@ -51,6 +51,9 @@ def main():
     sub=parser.add_subparsers(dest="action",required=True)
     sub.add_parser("list")
     sub.add_parser("view").add_argument("id")
+    history = sub.add_parser("history")
+    history.add_argument("id")
+    history.add_argument("--limit", type=int, default=30, choices=range(1, 31))
     search=sub.add_parser("search")
     search.add_argument("query")
     search.add_argument("--project",default="")
@@ -73,7 +76,15 @@ def main():
                 new_record("feedback"), revision("feedback-update")):
         cmd.add_argument("--confirm",action="store_true",required=True)
         cmd.add_argument("--share-with-model",action="store_true",help="Permit relevant content to reach the configured model")
-        cmd.add_argument("--expires",help="ISO timestamp including timezone")
+        expiry = cmd.add_mutually_exclusive_group()
+        expiry.add_argument("--expires", help="ISO timestamp including timezone")
+        expiry.add_argument("--clear-expiry", action="store_true",
+                            help="Remove any previous expiry instead of preserving it")
+        origin = cmd.add_mutually_exclusive_group()
+        origin.add_argument("--inferred", dest="inferred", action="store_true", default=None,
+                            help="Keep an owner-reviewed hypothesis private and personal")
+        origin.add_argument("--explicit", dest="inferred", action="store_false",
+                            help="Mark the content as explicitly stated by the owner")
     delete=sub.add_parser("delete")
     delete.add_argument("--id")
     delete.add_argument("--project")
@@ -85,16 +96,20 @@ def main():
         result=memory.list()
     elif a.action=="view":
         result=memory.view(a.id)
+    elif a.action=="history":
+        result=memory.history(a.id,a.limit)
     elif a.action=="search":
         result=memory.search(a.query,a.project,a.limit,category=a.category)
     elif a.action=="delete":
         result=memory.delete(confirmed=a.confirm,ident=a.id,category=a.category,project=a.project)
     else:
         fields=memory.view(a.id) if a.action in {"update", "feedback-update"} else vars(a)
+        expiration = ({"expires": a.expires} if a.expires is not None else
+                      {"expires": None} if a.clear_expiry else {})
         result=memory.save(fields["category"],fields["project"],fields["topic"],
             getpass.getpass("Confirmed memory content (hidden): "),confirmed=a.confirm,
-            share=a.share_with_model,expires=a.expires,ident=getattr(a,"id",None),version=getattr(a,"version",None),
-            feedback=a.action in {"feedback", "feedback-update"})
+            share=a.share_with_model,ident=getattr(a,"id",None),version=getattr(a,"version",None),
+            feedback=a.action in {"feedback", "feedback-update"}, inferred=a.inferred, **expiration)
     print(json.dumps(result,ensure_ascii=False,indent=2))
 
 

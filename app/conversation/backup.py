@@ -18,7 +18,7 @@ import time
 from app.core.config import unique_object
 
 from .auth import OwnerAuth, auth_path, private_file
-from .memory import MEMORY_TERM_INDEX_VERSION
+from .memory import AUDIT_METADATA, MEMORY_TERM_INDEX_VERSION
 from .store import Problem, Store
 
 CHAT = "conversations.sqlite3"
@@ -112,6 +112,9 @@ def verify_database(path, kind):
                 observed = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
                 if not set(columns.split(",")) <= observed:
                     raise RecoveryError("Incomplete conversation schema")
+                if (table == "memory_audit" and observed.intersection(AUDIT_METADATA)
+                        and not set(AUDIT_METADATA) <= observed):
+                    raise RecoveryError("Incomplete memory revision history schema")
             counts = {table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
                       for table in CHAT_TABLES}
             if tables.intersection(WORKSPACE_COLUMNS):

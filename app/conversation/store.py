@@ -2,7 +2,7 @@
 import sqlite3
 from pathlib import Path
 from .knowledge import SCHEMA as KNOWLEDGE_SCHEMA
-from .memory import SCHEMA as MEMORY_SCHEMA, rebuild_term_index
+from .memory import SCHEMA as MEMORY_SCHEMA, initialize_memory
 from .workspace_schema import SCHEMA as WORKSPACE_SCHEMA
 import uuid
 from contextlib import contextmanager
@@ -53,7 +53,7 @@ class Store:
                 db.execute("ALTER TABLE model_usage ADD COLUMN task_category TEXT")
             for statement in (*MEMORY_SCHEMA, *KNOWLEDGE_SCHEMA, *WORKSPACE_SCHEMA):
                 db.execute(statement)
-            self.memory_terms_rebuilt = rebuild_term_index(db)
+            self.memory_terms_rebuilt = initialize_memory(db)
             db.execute("INSERT INTO events(message,event,time) SELECT id,'interrupted',? FROM messages WHERE state='streaming'", (now(),))
             db.execute("UPDATE messages SET state='interrupted',error='server_restart' WHERE state='streaming'")
 
