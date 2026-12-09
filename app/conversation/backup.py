@@ -120,6 +120,12 @@ def verify_database(path, kind):
                     if not set(columns.split(",")) <= observed:
                         raise RecoveryError("Incomplete workspace schema")
                     counts[table] = db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+            if "knowledge_pack_retirements" in tables:
+                columns = {row[1] for row in db.execute("PRAGMA table_info(knowledge_pack_retirements)")}
+                if not {"document", "retired_at"} <= columns:
+                    raise RecoveryError("Incomplete knowledge pack retirement schema")
+                counts["knowledge_pack_retirements"] = db.execute(
+                    "SELECT count(*) FROM knowledge_pack_retirements").fetchone()[0]
             if "agent_tasks" in tables:
                 columns = {row[1] for row in db.execute("PRAGMA table_info(agent_tasks)")}
                 if not {"id", "project", "finding", "owner", "expires", "plan", "grants", "checkpoints", "active"} <= columns:

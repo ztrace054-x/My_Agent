@@ -37,8 +37,11 @@ The first import is local-only. To share that one pack with the configured
 model, explicitly reimport it with `--approve --replace --share-with-model`.
 To make it local-only again, reimport with `--approve --replace` (no share flag)
 while the pack is current, or remove the indexed record with the existing
-owner-approved delete command. Replacement preserves the document ID. Same-source
-reimports without replacement and duplicate bytes across sources are rejected.
+owner-approved delete command. Replacement preserves the document ID.
+Unchanged bytes keep their chunk IDs and do not rebuild the index.
+Changed bytes get new chunk IDs, so an earlier citation cannot identify
+replacement text. Same-source reimports without replacement and duplicate
+bytes across sources are rejected.
 
 Once shared, notes can appear in `/kb` and evidence-grounded reviews such as
 `API security review: page size and upload limits`. The same relevance ranking,
@@ -58,10 +61,28 @@ summary: the excerpt is from the note, not a verbatim quote from its cited sourc
   publisher authentication or a substitute for verifying the release.
 - Recheck the primary source and expected release/edition at each review.
   Update the notes, revision, dates and digest together; submit them for review.
-  Already indexed copies are snapshots and are not silently revalidated, updated
-  or removed. Compare their review dates in `list` and citations; explicitly
-  replace or remove expired shared copies. There is no advisory-level or
-  release-level coverage guarantee.
+  Indexed copies remain snapshots. Search, RAG and new reports exclude a
+  managed pack outside its review window or whose indexed checksum, version,
+  or URL no longer matches the current bundle. A missing or invalid catalog
+  excludes managed packs without disabling ordinary owner documents. Fresh or
+  updated catalog metadata never applies to an indexed copy automatically;
+  preview and approve replacement. The local `list` command reports
+  `current`, `overdue`, `scheduled`, `superseded`, `unavailable`, or `retired`.
+  The listed `share` is the stored approval, not current retrieval eligibility.
+- To retain an indexed pack without allowing retrieval, use the owner-only CLI.
+  Review the document and its current `retirement_snapshot` in `list`, then run:
+  `python -m app.conversation.knowledge_cli retire-pack DOCUMENT_ID --snapshot SNAPSHOT --approve`.
+  Retirement is transactional, revokes sharing, and keeps the document, its
+  original version metadata and chunks. A stale snapshot is rejected.
+  To reactivate, explicitly reapprove and replace it with a currently reviewed
+  pack; sharing is off unless separately selected. The existing explicit
+  `delete` remains a separate permanent operation. No pack is purged on expiry.
+- Older finalized reports or prompts already assembled for an in-flight turn
+  are not rewritten. This is not a revision archive: changed text replaces
+  the old indexed body, while retirement retains the current indexed body.
+  Ordinary uploads have no inferred expiry. Public advisories and scoped Memory
+  retain their existing freshness, correction, and conflict behavior; distinct
+  eligible sources are not collapsed into a single claim.
 - The pack text is original SORA prose. Only source names, identifiers and links
   are recorded; no upstream text, figures, code, tests, or standards tables are
   distributed. Any future upstream reuse requires a separate license review and
@@ -71,7 +92,8 @@ summary: the excerpt is from the note, not a verbatim quote from its cited sourc
   for every form of prompt injection or semantically duplicate content.
 - Offline tests exercise seven retrieval queries, one per pack, with
   all packs indexed. They also check local-only sharing, approval, duplicate
-  rejection, provenance, freshness, tamper rejection, and coexistence with a
+  rejection, provenance, freshness, tamper rejection, snapshot retirement,
+  zero chunk writes for byte-identical reapproval, and coexistence with a
   synthetic CWE advisory. They do not measure live model reasoning or validate
   any production system.
 

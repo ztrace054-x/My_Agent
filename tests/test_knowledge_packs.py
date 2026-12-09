@@ -139,3 +139,153 @@ def test_reference_and_exact_public_advisory_remain_distinct(service, tmp_path, 
     monkeypatch.setattr(provider, "stream", stream)
     result = turn(engine, engine.store.create()["id"], "Access control review: missing authorization CWE-862")
     assert quote in result and "MITRE CWE" in result and "SORA-reference" not in result
+
+
+def test_indexed_pack_expiry_filters_model_and_owner_search(service, monkeypatch):
+    engine, provider = service
+    kb = engine.knowledge
+    query = "API page size and shared downstream costs"
+    ident = kb.ingest_pack(PACK, approve=True, share=True)
+    assert kb.search(query, document=ident)
+    catalog = knowledge_packs.catalog
+    monkeypatch.setattr(knowledge_packs, "catalog", lambda **_: catalog(today=DUE))
+    assert kb.context(query) == "[]"
+    assert kb.search(query, document=ident) == []
+    assert turn(engine, engine.store.create()["id"], "/kb " + query) == INSUFFICIENT
+    assert not provider.prompts
+    row, = kb.list()
+    assert row["id"] == ident and row["lifecycle"] == "overdue"
+    assert row["share"] == 1  # Stored approval, not current eligibility.
+    normal = kb.ingest_upload("manual.md", b"API page size and shared downstream costs.",
+                              approve=True, share=True)
+    assert kb.search(query, limit=1)[0]["document"] == normal
+
+
+def test_pack_replacements_preserve_provenance_without_rebuilding_identical_chunks(
+        service, tmp_path, monkeypatch):
+    from hashlib import sha256
+
+    engine, _ = service
+    kb = engine.knowledge
+    root = tmp_path / "catalog"
+    copytree(knowledge_packs.ROOT, root)
+    catalog = knowledge_packs.catalog
+    monkeypatch.setattr(knowledge_packs, "catalog", lambda **kw: catalog(**(kw | {"root": root})))
+    monkeypatch.setattr(knowledge_packs, "load", lambda ident: read_pack(ident, root=root, today=REVIEW))
+    ident = kb.ingest_pack(PACK, approve=True, share=True)
+    original = kb.search(QUERY, document=ident)[0]
+    rows_before = kb.list()
+    with engine.store.tx() as db:
+        for op in ("INSERT", "DELETE", "UPDATE"):
+            db.execute(f"""CREATE TRIGGER assert_no_chunk_{op} BEFORE {op} ON knowledge_chunks
+                BEGIN SELECT RAISE(ABORT, 'unexpected chunk write'); END""")
+    assert kb.ingest_pack(PACK, approve=True, share=True, replace=True) == ident
+    assert kb.list() == rows_before  # Replay updates neither chunks nor metadata.
+    assert kb.ingest_pack(PACK, approve=True, replace=True) == ident
+    assert kb.search(QUERY, document=ident)[0]["chunk_id"] == original["chunk_id"]
+    assert kb.context(QUERY) == "[]"
+
+    path = root / "catalog.json"
+    entries = json.loads(path.read_text())
+    entry = next(row for row in entries if row["id"] == PACK)
+    entry["revision"] = "2.0.0"
+    path.write_text(json.dumps(entries))
+    assert kb.search(QUERY, document=ident) == []
+    assert kb.list()[0]["lifecycle"] == "superseded"
+    assert kb.ingest_pack(PACK, approve=True, share=True, replace=True) == ident
+    old_revision = kb.search(QUERY, document=ident)[0]
+    assert old_revision["chunk_id"] == original["chunk_id"]
+    assert "notes 2.0.0" in old_revision["version"]
+
+    with engine.store.tx() as db:
+        for op in ("INSERT", "DELETE", "UPDATE"):
+            db.execute(f"DROP TRIGGER assert_no_chunk_{op}")
+    updated = (root / (PACK + ".md")).read_bytes().replace(
+        b"Compare the documented limit", b"Review the documented limit")
+    (root / (PACK + ".md")).write_bytes(updated)
+    entry["revision"], entry["sha256"] = "2.1.0", sha256(updated).hexdigest()
+    path.write_text(json.dumps(entries))
+    assert kb.context(QUERY) == "[]"
+    assert kb.ingest_pack(PACK, approve=True, share=True, replace=True) == ident
+    current = kb.search(QUERY, document=ident)[0]
+    assert current["chunk_id"] != old_revision["chunk_id"]
+    assert "Review the documented limit" in current["body"]
+    assert "notes 2.1.0" in current["version"]
+
+
+def test_pack_retirement_is_snapshot_bound_and_retains_rows(service, monkeypatch, capsys):
+    engine, provider = service
+    kb = engine.knowledge
+    ident = kb.ingest_pack(PACK, approve=True, share=True)
+    old = kb.list()[0]
+    with pytest.raises(ValueError, match="approval"):
+        kb.retire_pack(ident, expected_snapshot=old["retirement_snapshot"])
+    kb.ingest_pack(PACK, approve=True, replace=True)
+    with pytest.raises(ValueError, match="changed"):
+        kb.retire_pack(ident, approve=True, expected_snapshot=old["retirement_snapshot"])
+    reviewed = kb.list()[0]
+    # The server normally opens owner-only DB files; this fixture uses Store directly.
+    engine.store.path.chmod(0o600)
+    cli = ["knowledge_cli", "--db", str(engine.store.path), "retire-pack", ident,
+           "--snapshot", reviewed["retirement_snapshot"]]
+    monkeypatch.setattr("sys.argv", cli)
+    with pytest.raises(SystemExit):
+        knowledge_cli.main()
+    assert kb.search(QUERY, document=ident)
+    with engine.store.tx(False) as db:
+        before = db.execute("SELECT id,body FROM knowledge_chunks WHERE document=?", (ident,)).fetchall()
+    monkeypatch.setattr("sys.argv", [*cli, "--approve"])
+    knowledge_cli.main()
+    result = json.loads(capsys.readouterr().out)
+    assert result["id"] == ident and result["retired_at"]
+    assert kb.list()[0]["lifecycle"] == "retired"
+    from app.conversation import backup
+    assert backup.verify_database(engine.store.path, backup.CHAT)["rows"]["knowledge_pack_retirements"] == 1
+    assert kb.search(QUERY, document=ident) == []
+    assert turn(engine, engine.store.create()["id"], QUERY) == INSUFFICIENT
+    assert not provider.prompts
+    with engine.store.tx(False) as db:
+        assert db.execute("SELECT id,body FROM knowledge_chunks WHERE document=?", (ident,)).fetchall() == before
+    with pytest.raises(ValueError, match="replacement"):
+        kb.ingest_pack(PACK, approve=True)
+    assert kb.ingest_pack(PACK, approve=True, replace=True) == ident
+    assert kb.search(QUERY, document=ident)
+    assert kb.context(QUERY) == "[]"  # Reactivation does not implicitly share.
+
+
+def test_pack_lifecycle_filters_semantic_input_and_invalid_catalog(service, monkeypatch):
+    engine, _ = service
+    kb = engine.knowledge
+    ident = kb.ingest_pack(PACK, approve=True, share=True)
+    normal = kb.ingest_upload("notes.md", b"Ordinary local review notes.", approve=True, share=True)
+    inputs = []
+
+    class Embedding:
+        def embed(self, text):
+            inputs.append(text)
+            return [1, 0]
+
+    kb.embedder = Embedding()
+    catalog = knowledge_packs.catalog
+    monkeypatch.setattr(knowledge_packs, "catalog", lambda **_: catalog(today=DUE))
+    assert [r["document"] for r in kb.search("unmatched", shared=True)] == [normal]
+    assert not any(EXCERPT in item for item in inputs)
+    assert kb.search("unmatched", document=ident) == []
+
+    def invalid(**_):
+        raise ValueError("invalid fixture catalog")
+
+    monkeypatch.setattr(knowledge_packs, "catalog", invalid)
+    assert [r["document"] for r in kb.search("unmatched", shared=True)] == [normal]
+    assert next(row for row in kb.list() if row["id"] == ident)["lifecycle"] == "unavailable"
+
+
+def test_retirement_schema_counts_are_optional_for_legacy_backups(service):
+    from app.conversation import backup
+
+    engine, _ = service
+    engine.store.path.chmod(0o600)
+    assert backup.verify_database(engine.store.path, backup.CHAT)["rows"]["knowledge_pack_retirements"] == 0
+    with engine.store.tx() as db:
+        db.execute("DROP TABLE knowledge_pack_retirements")
+    assert "knowledge_pack_retirements" not in backup.verify_database(engine.store.path, backup.CHAT)["rows"]

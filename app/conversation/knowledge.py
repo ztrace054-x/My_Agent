@@ -31,6 +31,9 @@ SCHEMA = (
     """CREATE TABLE IF NOT EXISTS knowledge_chunks (
       id INTEGER PRIMARY KEY, document TEXT NOT NULL REFERENCES knowledge_documents(id)
       ON DELETE CASCADE, ordinal INTEGER NOT NULL, heading TEXT, body TEXT NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS knowledge_pack_retirements (
+      document TEXT NOT NULL PRIMARY KEY REFERENCES knowledge_documents(id) ON DELETE CASCADE,
+      retired_at TEXT NOT NULL)""",
     "CREATE INDEX IF NOT EXISTS knowledge_chunk_parent ON knowledge_chunks(document)",
     "CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_index USING fts5(body, heading, content='knowledge_chunks', content_rowid='id')",
     """CREATE TRIGGER IF NOT EXISTS knowledge_insert AFTER INSERT ON knowledge_chunks BEGIN
@@ -39,6 +42,40 @@ SCHEMA = (
       INSERT INTO knowledge_index(knowledge_index,rowid,body,heading)
       VALUES('delete',old.id,old.body,old.heading); END""",
 )
+
+
+PACK_SOURCE = "sora-pack:"
+PACK_MATCH = ("source", "digest", "version", "url")
+
+
+def pack_catalog():
+    """Resolve the current local release without failing unrelated document reads."""
+    try:
+        return knowledge_packs.catalog()
+    except (OSError, ValueError):
+        return {}
+
+
+def pack_identity(entry):
+    return (PACK_SOURCE + entry["id"], entry["sha256"],
+            knowledge_packs.indexed_version(entry), entry["url"])
+
+
+def pack_state(row, catalog):
+    if row["retired_at"] is not None:
+        return "retired"
+    entry = catalog.get(row["source"][len(PACK_SOURCE):])
+    if entry is None:
+        return "unavailable"
+    if tuple(row[k] for k in PACK_MATCH) != pack_identity(entry):
+        return "superseded"
+    return "current" if entry["freshness"] == "reviewed" else entry["freshness"]
+
+
+def retirement_snapshot(row):
+    fields = ("id", *PACK_MATCH, "share", "updated", "retired_at")
+    return hashlib.sha256(json.dumps([row[key] for key in fields],
+                                    ensure_ascii=False).encode()).hexdigest()
 
 
 def chunks(text):
@@ -104,37 +141,93 @@ class Knowledge:
             raise ValueError("Select a supported document")
         if len(raw) > MAX_TEXT:
             raise ValueError("Document exceeds 512 KB")
-        text = extract(raw, extension)
+        managed = source.startswith(PACK_SOURCE)
+        data = self._prepare(raw, extension)
         if url:
             parts = urlsplit(url)
             if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username or parts.password or parts.query or parts.fragment:
                 raise ValueError("Provide a public HTTP(S) source URL without parameters")
         metadata = source + ("\n" + name if source.startswith("upload:") else "") + (version or "") + (url or "")
-        if SECRET.search(text) or SECRET.search(metadata) or any(ord(c)<32 and c not in "\t\n" for c in text):
+        if SECRET.search(metadata):
+            raise ValueError("Document or metadata may contain credentials or invalid controls")
+        digest = hashlib.sha256(raw).hexdigest()
+        with self.tx() as db:
+            old = db.execute("""SELECT d.*, r.retired_at FROM knowledge_documents d
+                LEFT JOIN knowledge_pack_retirements r ON r.document=d.id WHERE d.source=?""",
+                (source,)).fetchone()
+            if old and not replace:
+                raise ValueError("Source already registered. Explicit replacement required.")
+            ident = old["id"] if old else str(uuid.uuid4())
+            if managed and old and old["digest"] == digest:
+                # A reviewed metadata or sharing change need not touch chunk text or FTS.
+                previous_metadata = tuple(old[k] for k in ("name", "version", "url", "share"))
+                if (name, version, url, share) != previous_metadata or old["retired_at"]:
+                    db.execute("""UPDATE knowledge_documents SET name=?,version=?,url=?,share=?,updated=?
+                        WHERE id=?""", (name, version, url, int(share), stamp(), ident))
+                if old["retired_at"]:
+                    db.execute("DELETE FROM knowledge_pack_retirements WHERE document=?", (ident,))
+                return ident
+            if db.execute("SELECT 1 FROM knowledge_documents WHERE digest=? AND id<>?", (digest, ident)).fetchone():
+                raise ValueError("Duplicate document bytes")
+            if old and not managed:
+                db.execute("PRAGMA secure_delete=ON")
+                db.execute("DELETE FROM knowledge_documents WHERE id=?", (ident,))
+            if old and managed:
+                # Allocate new chunk ids while old ones still exist, so a
+                # prior citation can't resolve to replacement text.
+                previous_max = db.execute("SELECT max(id) FROM knowledge_chunks WHERE document=?", (ident,)).fetchone()[0]
+                db.execute("""UPDATE knowledge_documents SET name=?,url=?,version=?,digest=?,share=?,updated=?
+                    WHERE id=?""", (name, url, version, digest, int(share), stamp(), ident))
+            else:
+                db.execute("INSERT INTO knowledge_documents VALUES(?,?,?,?,?,?,?,?)",
+                           (ident, name, source, url, version, digest, int(share), stamp()))
+            db.executemany("INSERT INTO knowledge_chunks(document,ordinal,heading,body) VALUES(?,?,?,?)",
+                           [(ident, i, heading, body) for i, (heading, body) in enumerate(data, 1)])
+            if old and managed:
+                db.execute("PRAGMA secure_delete=ON")
+                db.execute("DELETE FROM knowledge_chunks WHERE document=? AND id<=?", (ident, previous_max))
+                if old["retired_at"]:
+                    db.execute("DELETE FROM knowledge_pack_retirements WHERE document=?", (ident,))
+        return ident
+
+    @staticmethod
+    def _prepare(raw, extension):
+        text = extract(raw, extension)
+        if SECRET.search(text) or any(ord(c) < 32 and c not in "\t\n" for c in text):
             raise ValueError("Document or metadata may contain credentials or invalid controls")
         data = list(chunks(text))
         if not data:
             raise ValueError("Document contains no indexable text")
-        digest = hashlib.sha256(raw).hexdigest()
-        with self.tx() as db:
-            old = db.execute("SELECT id FROM knowledge_documents WHERE source=?", (source,)).fetchone()
-            if old and not replace:
-                raise ValueError("Source already registered. Explicit replacement required.")
-            ident = old["id"] if old else str(uuid.uuid4())
-            if db.execute("SELECT 1 FROM knowledge_documents WHERE digest=? AND id<>?", (digest, ident)).fetchone():
-                raise ValueError("Duplicate document bytes")
-            if old:
-                db.execute("PRAGMA secure_delete=ON")
-                db.execute("DELETE FROM knowledge_documents WHERE id=?", (ident,))
-            db.execute("INSERT INTO knowledge_documents VALUES(?,?,?,?,?,?,?,?)",
-                       (ident,name,source,url,version,digest,int(share),stamp()))
-            db.executemany("INSERT INTO knowledge_chunks(document,ordinal,heading,body) VALUES(?,?,?,?)",
-                           [(ident,i,heading,body) for i,(heading,body) in enumerate(data,1)])
-        return ident
+        return data
 
     def list(self):
         with self.tx(False) as db:
-            return [dict(row) for row in db.execute("SELECT * FROM knowledge_documents ORDER BY name,id")]
+            rows = [dict(row) for row in db.execute("""SELECT d.*, r.retired_at
+                FROM knowledge_documents d LEFT JOIN knowledge_pack_retirements r ON r.document=d.id
+                ORDER BY d.name,d.id""")]
+        catalog = pack_catalog() if any(row["source"].startswith(PACK_SOURCE) for row in rows) else {}
+        for row in rows:
+            if row["source"].startswith(PACK_SOURCE):
+                row["lifecycle"] = pack_state(row, catalog)
+                if row["retired_at"] is None:
+                    row["retirement_snapshot"] = retirement_snapshot(row)
+            else:
+                row.pop("retired_at")
+        return rows
+
+    def retire_pack(self, ident, *, approve=False, expected_snapshot=None):
+        if approve is not True:
+            raise ValueError("Explicit retirement approval required")
+        with self.tx() as db:
+            row = db.execute("""SELECT d.*, r.retired_at FROM knowledge_documents d
+                LEFT JOIN knowledge_pack_retirements r ON r.document=d.id
+                WHERE d.id=? AND d.source GLOB 'sora-pack:*'""", (ident,)).fetchone()
+            if row is None or row["retired_at"] is not None or expected_snapshot != retirement_snapshot(row):
+                raise ValueError("Missing, retired, or changed knowledge pack snapshot")
+            at = stamp()
+            db.execute("INSERT INTO knowledge_pack_retirements VALUES(?,?)", (ident, at))
+            db.execute("UPDATE knowledge_documents SET share=0,updated=? WHERE id=?", (at, ident))
+        return {"id": ident, "retired_at": at}
 
     def delete(self, ident, *, approve=False):
         if approve is not True:
@@ -158,7 +251,23 @@ class Knowledge:
         if bundled_only:
             scope += " AND d.source GLOB 'sora-pack:*'"
         args = (int(shared), document, document)
+        # Check the catalog at most once per search, and only if this query
+        # encounters a managed pack. Apply the same filter before both limits.
+        current = None
+
+        def current_pack(source, digest, version, url):
+            nonlocal current
+            if current is None:
+                current = {pack_identity(entry) for entry in pack_catalog().values()
+                           if entry["freshness"] == "reviewed"}
+            return int((source, digest, version, url) in current)
+
+        scope += """ AND CASE WHEN d.source GLOB 'sora-pack:*' THEN
+            NOT EXISTS(SELECT 1 FROM knowledge_pack_retirements r WHERE r.document=d.id)
+            AND sora_current_pack(d.source,d.digest,d.version,d.url)
+            ELSE 1 END"""
         with self.tx(False) as db:
+            db.create_function("sora_current_pack", 4, current_pack, deterministic=True)
             lexical = list(db.execute(projection + """
                 FROM knowledge_index JOIN knowledge_chunks c ON c.id=knowledge_index.rowid
                 JOIN knowledge_documents d ON d.id=c.document WHERE knowledge_index MATCH ?""" + scope
