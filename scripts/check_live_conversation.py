@@ -22,11 +22,12 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--live",action="store_true",required=True,help="Send one billable test prompt")
     parser.parse_args()
-    if call("GET","provider")["state"] in ("NOT CONFIGURED","DEMO / MOCK"):
+    selected=call("GET","provider")
+    if selected["state"] in ("NOT CONFIGURED","DEMO / MOCK"):
         raise SystemExit("Configure a genuine provider before running this check.")
     cid=call("POST","conversations",{})["id"]
     mid=call("POST",f"conversations/{cid}/messages",
-             {"approved_context":True,"text":"Give one short greeting.","request_id":str(uuid.uuid4())})["id"]
+             {"approved_context":True,"approved_provider":selected["provider"],"text":"Give one short greeting.","request_id":str(uuid.uuid4())})["id"]
     events=call("GET",f"messages/{mid}/events")
     rows=call("GET",f"conversations/{cid}")["messages"]
     text="".join(e["delta"] for e in events)

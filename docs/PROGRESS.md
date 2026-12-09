@@ -103,3 +103,13 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   reviewed knowledge packs, scoped assessment guidance, report downloads, and
   private lesson revisions into the existing SORA views. Use authenticated
   catalog routes and the existing grant, snapshot, and workspace APIs.
+
+- Open for review · Add [local provider recommendations and model budgets](SORA_PROVIDER_ROUTING.md).
+  Preserve manual selection and require destination-bound cloud context approval.
+
+- PR #63 CI follow-up · Exercise report redaction through the real provider router
+  with and without a model profile; keep provider transport scripted and offline.
+
+- PR #63 CI follow-up · Synchronize the management test before its fixture writes
+  output, so its active-turn and authorization checks do not race a SQLite commit.
+  The existing lock-timeout test and production transaction behavior are unchanged.

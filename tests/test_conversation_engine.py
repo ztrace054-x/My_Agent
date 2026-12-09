@@ -105,12 +105,27 @@ class ConversationAPI(unittest.TestCase):
             self.assertEqual(self.req("POST",route+"/rename",{"title":title})[0],400)
         self.assertEqual(self.req("POST",route+"/delete",{},headers={})[0],403)
         self.assertEqual(self.req("POST",route+"/delete",{},headers={"X-MY-Agent":"1","Origin":"https://example.invalid"})[0],403)
-        mid=self.submit("wait")[1]["id"]
-        self.assertEqual(self.req("POST",route+"/delete",{})[0],409)
-        self.assertEqual(self.req("GET",route)[0],200)
-        self.req("POST",f"messages/{mid}/cancel",{})
-        self.assertEqual(self.req("POST",route+"/delete",{})[0],200)
-        self.assertEqual(self.req("POST",route+"/delete",{})[0],404)
+        entered = threading.Event()
+        provider = self.server.engine.router.provider
+        stream = provider.stream
+
+        def wait_before_output(history, control):
+            # Exercise management while a real turn is active, not while its
+            # fixture is committing an unrelated first output chunk.
+            entered.set()
+            control.event.wait(3)
+            control.check()
+            yield from stream(history, control)
+
+        with patch.object(provider, "stream", wait_before_output):
+            mid = self.submit("wait")[1]["id"]
+            self.assertTrue(entered.wait(2), "provider did not enter the active turn")
+            self.assertEqual(self.req("POST", route+"/delete", {})[0], 409)
+            self.assertEqual(self.req("GET", route)[0], 200)
+            self.assertEqual(self.req("POST", f"messages/{mid}/cancel", {}),
+                             (200, {"state": "cancelled"}))
+        self.assertEqual(self.req("POST", route+"/delete", {})[0], 200)
+        self.assertEqual(self.req("POST", route+"/delete", {})[0], 404)
 
     def test_explicit_empty_chat_title_survives_first_message(self):
         self.req("POST",f"conversations/{self.cid}/rename",{"title":"My plan"})

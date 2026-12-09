@@ -203,7 +203,8 @@ def test_central_gate_and_provider(service):
     server, provider, req = service()
     assert req("GET", "health")[0] == 200
     cid = server.engine.store.create()["id"]
-    turn = {"text": "Evidence report", "request_id": str(uuid.uuid4()), "approved_context": True}
+    turn = {"text": "Evidence report", "request_id": str(uuid.uuid4()), "approved_context": True,
+            "approved_provider": provider.name}
     message = "conversations/" + cid + "/messages"
     for route in ("provider", "conversations", "conversations/" + cid,
                   "messages/" + str(uuid.uuid4()) + "/events", "memory", "knowledge", "evidence"):

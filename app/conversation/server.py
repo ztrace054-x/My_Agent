@@ -315,6 +315,18 @@ class Handler(BaseHTTPRequestHandler):
                 if not engine.knowledge.delete(m[1], approve=True):
                     raise Problem(404, "not_found")
                 return self.reply(200, {"deleted": m[1]})
+            if path == "provider/recommend":
+                text, size, output = obj.get("text"), obj.get("context_bytes"), obj.get("output_tokens", 512)
+                if (set(obj) - {"text", "context_bytes", "output_tokens"}
+                        or type(text) is not str or not text.strip() or len(text) > 4000
+                        or ("context_bytes" in obj and (type(size) is not int or not 1 <= size <= 131072))
+                        or type(output) is not int or not 128 <= output <= 16384):
+                    raise Problem(400, "invalid_provider_recommendation")
+                try:
+                    text.encode("utf-8")
+                except UnicodeError:
+                    raise Problem(400, "invalid_provider_recommendation") from None
+                return self.reply(200, engine.recommend_provider(text.strip(), size, output))
             if path=="provider":
                 name = obj.get("provider")
                 if set(obj) != {"provider"} or type(name) is not str:
@@ -338,10 +350,15 @@ class Handler(BaseHTTPRequestHandler):
             if m:=re.fullmatch("conversations/("+ID+")/messages",path):
                 with engine.lock:
                     active = engine.router.provider.name
-                    if "approved_provider" in obj and obj.pop("approved_provider") != active:
+                    has_provider = "approved_provider" in obj
+                    approved = obj.pop("approved_provider", None)
+                    if has_provider and approved != active:
                         raise Problem(409, "provider_changed")
-                    if active in ("GroqCloud", "Gemini") and obj.pop("approved_context", None) is not True:
-                        raise Problem(403,"context_approval_required")
+                    if active in ("GroqCloud", "Gemini"):
+                        if obj.pop("approved_context", None) is not True:
+                            raise Problem(403, "context_approval_required")
+                        if not has_provider:
+                            raise Problem(403, "provider_approval_required")
                     text=obj.get("text")
                     request=obj.get("request_id")
                     if set(obj)!={"text","request_id"} or type(text)!=str or not text.strip() or len(text)>4000 or type(request)!=str:

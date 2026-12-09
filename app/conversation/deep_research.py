@@ -108,7 +108,8 @@ def render_answer(raw, questions, sources, *, insufficient=INSUFFICIENT):
 
 
 def run(provider, control, knowledge, plan, question, limits, *, prompt_budget,
-        knowledge_limit, progress):
+        knowledge_limit, progress, stream_model=None, planning_allowed=True):
+    stream_model = provider.stream if stream_model is None else stream_model
     question = question.strip()
     if not question:
         return "Use /research followed by a question." if limits.web else USAGE
@@ -142,7 +143,7 @@ def run(provider, control, knowledge, plan, question, limits, *, prompt_budget,
         control.max_output_tokens = max_tokens
         chunks = []
         size = 0
-        stream = iter(provider.stream(list(prepared.history), control))
+        stream = iter(stream_model(list(prepared.history), control))
         try:
             for chunk in stream:
                 control.check()
@@ -164,6 +165,8 @@ def run(provider, control, knowledge, plan, question, limits, *, prompt_budget,
         planning = prompt(planning_instruction, {"question": question, "max_subquestions": limits.steps})
         # Reserve enough capacity to send the question again with excerpts.
         if (1 + sum(map(message_bytes, planning.messages))) * 2 + 2048 <= remaining:
+            if not planning_allowed:
+                raise ProviderFailure("provider_budget_exceeded")
             queries = questions_from_plan(read_model(planning, PLAN_TOKENS), question, limits.steps)
             synthesis_tokens -= PLAN_TOKENS
 

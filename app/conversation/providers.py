@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 from .instructions import wire_messages
 from .usage import Attempt, monotonic, utc
+from .routing import load_profiles, prompt_size
 
 class ProviderFailure(Exception):
     pass
@@ -84,6 +85,7 @@ class Control:
         self.max_output_tokens = None
         self.on_attempt = None
         self.reason = None
+        self.budgeted = False
 
     def remaining(self):
         return max(0, self.deadline - monotonic())
@@ -259,6 +261,8 @@ class ChatCompletions:
             control.check()
             if monotonic() < getattr(self, "_auth_retry_after", 0):
                 raise ProviderFailure("provider_auth")
+            if monotonic() < getattr(self, "_quota_retry_after", 0):
+                raise ProviderFailure("research_quota" if control.category == "deep research" else "provider_quota")
             assembled = control.prompt.messages if control.prompt is not None else wire_messages(
                 messages, control.memory, control.knowledge, references=control.skill_references
             )
@@ -306,8 +310,9 @@ class ChatCompletions:
                 self.observe_headers(response)
             if response.status in (401, 403):
                 self._auth_retry_after = monotonic() + 30
-            if response.status == 429 and control.max_output_tokens is not None:
-                raise ProviderFailure("research_quota")
+            if response.status == 429:
+                self._quota_retry_after = monotonic() + 30
+                raise ProviderFailure("research_quota" if control.category == "deep research" else "provider_quota")
             if response.status!=200:
                 raise ProviderFailure("provider_auth" if response.status in (401,403) else "provider_http_error")
             if response.headers.get_content_type()!="text/event-stream":
@@ -389,6 +394,7 @@ class GroqFree(ChatCompletions):
         self.marker=Path(os.getenv("XDG_STATE_HOME") or Path.home()/".local/state")/"my-agent/groq-quota-stop"
         self.lock=threading.Lock()
         self.metrics={}
+        self.quota_snapshot = None
 
     def stream(self,messages,control):
         if not self.confirmed:
@@ -399,14 +405,27 @@ class GroqFree(ChatCompletions):
             control.check()
             if self.marker.exists():
                 raise ProviderFailure("groq_quota_stop")
+            if control.budgeted and control.prompt is not None and not self.quota_fits(
+                    prompt_size(control.prompt), control.max_output_tokens, 1):
+                raise ProviderFailure("provider_quota_budget")
             yield from super().stream(messages, control)
         finally:
             self.lock.release()
+
+    def quota_fits(self, context_bytes, output_tokens, calls):
+        snapshot = self.quota_snapshot
+        if snapshot is None or monotonic() - snapshot[0] > 30:
+            return True  # Missing or stale estimates are not live quota.
+        _, requests, tokens = snapshot
+        return ((requests is None or requests >= calls)
+                and (tokens is None or tokens >= context_bytes + output_tokens))
 
     def observe_headers(self,response):
         for name in ("x-ratelimit-remaining-requests","x-ratelimit-remaining-tokens","retry-after"):
             value=response.getheader(name)
             self.metrics[name]=int(value) if value and value.isascii() and value.isdigit() and len(value)<12 else None
+        self.quota_snapshot = (monotonic(), self.metrics["x-ratelimit-remaining-requests"],
+                               self.metrics["x-ratelimit-remaining-tokens"])
         if response.status==429 or 0 in (self.metrics["x-ratelimit-remaining-requests"],self.metrics["x-ratelimit-remaining-tokens"]):
             self.marker.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
             self.marker.touch(mode=0o600)
@@ -478,6 +497,7 @@ class ProviderRouter:
         self.provider = provider
         self.options = {option.name: option for option in options if option.configured}
         self.state = self.initial_state(provider)
+        self.profiles = load_profiles()
         self.lock = threading.Lock()
 
     @staticmethod
@@ -509,6 +529,64 @@ class ProviderRouter:
             if isinstance(self.provider,GroqFree):
                 result.update(usage=self.provider.metrics.copy(),quota_stop=self.provider.marker.exists())
             return result
+
+    def model_profile(self, provider):
+        return self.profiles.get((provider.name, provider.model))
+
+    @staticmethod
+    def availability(provider):
+        if not provider.configured or getattr(provider, "configuration_error", False):
+            return "not_configured"
+        if isinstance(provider, GroqFree):
+            if not provider.confirmed:
+                return "free_plan_unconfirmed"
+            if provider.marker.exists():
+                return "quota_stopped"
+        if monotonic() < getattr(provider, "_auth_retry_after", 0):
+            return "auth_cooldown"
+        if monotonic() < getattr(provider, "_quota_retry_after", 0):
+            return "quota_cooldown"
+        return "configured_unprobed"
+
+    def recommend(self, complexity, capabilities, calls, size, output_tokens):
+        with self.lock:
+            active = self.provider
+            options = self.options | {active.name: active}
+        candidates = []
+        ranked = []
+        for provider in options.values():
+            profile = self.model_profile(provider)
+            availability = self.availability(provider)
+            reasons = []
+            if calls and availability != "configured_unprobed":
+                reasons.append(availability)
+            if not calls:
+                reasons.append("local_processing")
+            elif profile is None:
+                reasons.append("profile_missing")
+            else:
+                if not profile.capabilities.issuperset(capabilities):
+                    reasons.append("capability")
+                if size > profile.context_bytes or size * calls > profile.turn_bytes:
+                    reasons.append("context_budget")
+                if calls > profile.calls:
+                    reasons.append("call_budget")
+                if output_tokens > profile.output_tokens:
+                    reasons.append("output_budget")
+                if isinstance(provider, GroqFree) and not provider.quota_fits(
+                        size * calls, output_tokens * calls, calls):
+                    reasons.append("recent_quota_budget")
+            candidate = self.profile(provider) | {"availability": availability, "excluded_by": reasons}
+            candidates.append(candidate)
+            if not reasons:
+                ranked.append((profile.priority, provider is not active, provider.name, candidate))
+        selected = min(ranked)[-1] if ranked else None
+        return {"complexity": complexity, "required_capabilities": capabilities,
+                "estimated_calls_upper_bound": calls, "estimated_context_bytes_per_call": size,
+                "requested_output_tokens_per_call": output_tokens,
+                "active": self.profile(active), "candidates": candidates,
+                "recommended": self.profile(options[selected["provider"]]) if selected else None,
+                "decision": "local" if not calls else "recommend" if selected else "no_eligible_profile"}
 
     def record(self, provider, success):
         with self.lock:
