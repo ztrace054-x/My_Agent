@@ -20,6 +20,7 @@ from .reasoning import (
     is_skill_request, prepare, prompt_budget, skill_answer,
 )
 from .skill_execution import Journal
+from .routing import TurnBudget, local_reply, prompt_size, requirements
 from .store import Problem
 from .tool_policy import ToolPolicy
 from .context import context_budget
@@ -59,7 +60,7 @@ class Engine:
                 raise Problem(503, "draining")
             if self.pending:
                 raise Problem(503, "storage_recovery")
-            if not is_skill_request(text):
+            if not (is_skill_request(text) or local_reply(text) or text in {"/kb", "/research"}):
                 if getattr(p, "configuration_error", False):
                     raise Problem(503, "invalid_provider_configuration")
                 if not p.configured:
@@ -87,6 +88,16 @@ class Engine:
                     self.persist(mid, "failed", "capacity", correlation, "")
                     raise Problem(503, "capacity") from None
         return mid
+
+    def recommend_provider(self, query, context_bytes, output_tokens):
+        plan = classify(query)
+        calls = 2 if self.research_limits.steps > 1 else 1
+        complexity, capabilities, calls = requirements(plan, query, calls)
+        # Without a caller estimate this is only the request's byte floor.
+        size = max(len(query.encode("utf-8")), context_bytes or 0) if calls else 0
+        output = output_tokens if calls else 0
+        result = self.router.recommend(complexity, capabilities, calls, size, output)
+        return result | {"context_is_lower_bound": context_bytes is None and bool(calls)}
 
     def persist(self, mid, state, code, correlation, text):
         try:
@@ -195,12 +206,33 @@ class Engine:
             length=0
             history = self.store.context(cid,request)
             query = history[-1]["text"]
+            if reply := local_reply(query):
+                terminal_text = reply
+                return
+            if query == "/kb":
+                terminal_text = "Use /kb followed by a question about your approved knowledge base."
+                return
             plan = classify(query, has_history=len(history) > 1, prior=history[:-1])
             control.category = plan.category
             control.check()
             if plan.kind in {"clarify", "clarify-skill"}:
                 terminal_text = CLARIFY if plan.kind == "clarify" else CLARIFY_SKILL
                 return
+            profile = self.router.model_profile(p)
+            budget = TurnBudget(profile) if profile else None
+
+            def stream(selected, control):
+                control.check()
+                if budget is not None:
+                    size = prompt_size(control.prompt)
+                    if not budget.allows(size, control.max_output_tokens):
+                        raise ProviderFailure("provider_budget_exceeded")
+                    if control.max_output_tokens is None:
+                        control.max_output_tokens = budget.profile.output_tokens
+                    budget.consume(size)
+                    control.budgeted = True
+                return p.stream(selected, control)
+
             artifact = None
             if plan.kind == "approved-skill":
                 result = skill_answer(self.skill_journal, cid, query, control)
@@ -221,7 +253,8 @@ class Engine:
                 terminal_text = deep_research(
                     p, control, self.knowledge, plan, query[len("/research"):],
                     self.research_limits, prompt_budget=self.prompt_bytes,
-                    knowledge_limit=self.knowledge_limit, progress=progress)
+                    knowledge_limit=self.knowledge_limit, progress=progress, stream_model=stream,
+                    planning_allowed=profile is None or profile.calls >= 2)
                 provider_outcome = True if control.attempts else None
                 return
             if plan.kind == "defensive-advisory":
@@ -245,7 +278,7 @@ class Engine:
                 else:
                     # Keep the evidence query isolated from prior chat and private memory.
                     raw = []
-                    for text in p.stream(selected[-1:], control):
+                    for text in stream(selected[-1:], control):
                         control.check()
                         length += len(text.encode()) if defensive_skill else len(text)
                         if length > (GROUNDED_BUDGET["output_bytes"] if defensive_skill else 64000):
@@ -263,7 +296,7 @@ class Engine:
                 reference.startswith("---\nname: evidence-report\n")
                 for reference in control.skill_references
             ) else None
-            for text in p.stream(selected,control):
+            for text in stream(selected, control):
                 control.check()
                 length+=len(text)
                 if length>64000:
@@ -283,12 +316,12 @@ class Engine:
                 terminal_text = answer
             provider_outcome = True
         except Exception as exc:
-            allowed={"confirm_free_plan","groq_quota_stop","provider_timeout","provider_auth","provider_http_error","incomplete_response","invalid_stream","incomplete_stream","empty_response","output_limit","provider_dns_capacity","research_quota","research_input_limit","provider_not_configured","invalid_provider_configuration"}
+            allowed={"provider_budget_exceeded","provider_quota","provider_quota_budget","confirm_free_plan","groq_quota_stop","provider_timeout","provider_auth","provider_http_error","incomplete_response","invalid_stream","incomplete_stream","empty_response","output_limit","provider_dns_capacity","research_quota","research_input_limit","provider_not_configured","invalid_provider_configuration"}
             if isinstance(exc, sqlite3.Error):
                 code = "storage_error"
             else:
                 code = str(exc) if isinstance(exc, ProviderFailure) and str(exc) in allowed else "provider_error"
-                provider_outcome = False
+                provider_outcome = None if code in {"provider_budget_exceeded", "provider_quota_budget"} else False
             state = "interrupted" if code in ("incomplete_stream", "incomplete_response") else "failed"
         finally:
             reason = control.complete()
@@ -300,6 +333,8 @@ class Engine:
                 terminal_text = ""
                 if research and state != "cancelled" and code != "server_shutdown":
                     terminal_text = {
+                        "provider_budget_exceeded": "Research stopped before sending a request that exceeded the local model budget.",
+                        "provider_quota_budget": "Research stopped before sending a request that exceeded the recent quota estimate.",
                         "research_quota": "Research stopped: the provider rate or quota limit was reached. Try again later.",
                         "provider_timeout": "Research stopped: the time limit was reached.",
                         "provider_not_configured": "Research stopped: the starting provider is no longer configured.",

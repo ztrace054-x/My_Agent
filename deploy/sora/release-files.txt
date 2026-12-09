@@ -40,6 +40,7 @@ app/conversation/providers.py
 app/conversation/reasoning.py
 app/conversation/research_web.py
 app/conversation/retrieval.py
+app/conversation/routing.py
 app/conversation/security_workspaces.py
 app/conversation/server.py
 app/conversation/skill_execution.py
@@ -140,6 +141,7 @@ docs/SORA_KNOWLEDGE_PACKS.md
 docs/SORA_OPERATIONS.md
 docs/SORA_OWNER_AUTH.md
 docs/SORA_PRODUCTION_ACCEPTANCE.md
+docs/SORA_PROVIDER_ROUTING.md
 docs/SORA_RELEASE_ACCEPTANCE.md
 docs/SORA_RELEASE_ENGINEERING.md
 docs/SORA_SECURITY_HARDENING.md

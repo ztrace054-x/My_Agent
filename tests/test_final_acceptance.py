@@ -71,6 +71,7 @@ def service(tmp_path, monkeypatch):
 def submit(client, text, request_id=None):
     status, result = client.req("POST", f"conversations/{client.cid}/messages", {
         "text": text, "request_id": request_id or uid(), "approved_context": True,
+        "approved_provider": client.server.engine.router.provider.name,
     })
     assert status == 202
     events = client.events(result["id"])

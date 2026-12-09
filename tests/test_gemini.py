@@ -40,13 +40,18 @@ def test_gemini_wire_and_errors(status):
         else:
             with pytest.raises(ProviderFailure) as error:
                 list(provider.stream([{'role':'user','text':'Hi'}],Control()))
-            assert str(error.value) in ('provider_auth','provider_http_error')
+            assert str(error.value) == {401: 'provider_auth', 429: 'provider_quota',
+                                        302: 'provider_http_error'}[status]
         transport.assert_called_once_with('generativelanguage.googleapis.com',None,timeout=5)
         args=conn.request.call_args.args
         assert args[1]=='/v1beta/openai/chat/completions'
         assert json.loads(args[2])['messages'][1:]==[{'role':'user','content':'Hi'}]
         assert args[3]['Authorization']=='Bearer synthetic-key'
         conn.close.assert_called_once()
+        if status == 429:
+            with pytest.raises(ProviderFailure, match='^provider_quota$'):
+                list(provider.stream([{'role':'user','text':'Hi'}],Control()))
+            conn.request.assert_called_once()
 
 
 class TestGeminiConsent(ConversationAPI):
@@ -54,7 +59,7 @@ class TestGeminiConsent(ConversationAPI):
         self.server.engine.router.provider.name='Gemini'
         assert self.submit('Hi')==(403,{'error':'context_approval_required'})
         import uuid
-        status,result=self.req('POST',f'conversations/{self.cid}/messages',{'text':'Hi','request_id':str(uuid.uuid4()),'approved_context':True})
+        status,result=self.req('POST',f'conversations/{self.cid}/messages',{'text':'Hi','request_id':str(uuid.uuid4()),'approved_context':True, 'approved_provider':'Gemini'})
         assert status==202
         assert self.events(result['id'])[-1]['state']=='completed'
 
