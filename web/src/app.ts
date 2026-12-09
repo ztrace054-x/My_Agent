@@ -1295,10 +1295,21 @@ function findingTasks(path:string, finding:string) {
         },'btn ghost'));
       }
       if (task.state === 'awaiting_approval') action('Approve plan','approve',{approve:true});
-      if (task.state === 'interrupted') action('Authorize resume','resume',{approve:true,...token});
+      if (['interrupted','paused'].includes(task.state)) action('Authorize resume','resume',{approve:true,...token});
       const next = task.steps.find(step=>step.state==='pending');
       if (task.state === 'ready' && next) action('Run '+next.capability,'advance',{step:next.capability,...token});
-      if (['awaiting_approval','interrupted','ready','running'].includes(task.state)) action('Cancel task','cancel',{});
+      if (task.state === 'ready') {
+        const reads = task.steps.filter(step=>step.state==='pending' && step.capability!=='synthesize')
+          .map(step=>step.capability);
+        if (reads.length) action('Approve and run '+reads.join(' → '),'automate',{approve:true,steps:reads,...token});
+      }
+      if (['ready','running'].includes(task.state)) action('Pause task','pause',token);
+      if (task.state === 'paused' && task.checkpoint_reason) item.append(node('p',task.checkpoint_reason.replaceAll('_',' ')));
+      for (const step of task.steps) {
+        if (step.started) item.append(node('p',step.capability+' · '+step.mode+' · '+step.started+
+          (step.snapshot ? ' · Evidence snapshot '+step.snapshot : '')));
+      }
+      if (['awaiting_approval','interrupted','paused','ready','running'].includes(task.state)) action('Cancel task','cancel',{});
       if (task.state === 'completed') item.append(button('View result',async ()=>{
         try {
           const current = await api(path+'/tasks/'+task.id);

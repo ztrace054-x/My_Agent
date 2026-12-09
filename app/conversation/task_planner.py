@@ -6,7 +6,7 @@ from time import time
 from .instructions import SKILLS
 from .retrieval import json_bytes
 from .security_workspaces import Workspaces, fields
-from .store import Problem, uid
+from .store import Problem, now, uid
 
 GOALS = {"review_evidence": "evidence-assessment", "research_remediation": "remediation-guidance"}
 TTL = 600
@@ -111,6 +111,8 @@ class TaskPlanner:
         return row
 
     def action(self, project, ident, action, body):
+        if action == "automate":
+            return self._automate(project, ident, body)
         if action != "advance":
             return self._action(project, ident, action, body)
         if not self.workers.acquire(blocking=False):
@@ -120,7 +122,30 @@ class TaskPlanner:
         finally:
             self.workers.release()
 
-    def _action(self, project, ident, action, body):
+    def _automate(self, project, ident, body):
+        plan = self._action(project, ident, "status", {})
+        pending = [step["capability"] for step in plan["steps"] if step["state"] == "pending"]
+        generation = {"generation": plan["generation"]} if "generation" in plan else {}
+        steps = body.get("steps") if type(body) is dict else None
+        if (type(steps) is not list or not 1 <= len(steps) <= 2 or body.get("approve") is not True
+                or body != {"approve": True, "steps": steps, **generation}
+                or any(name not in ("inspect_evidence", "retrieve_references") for name in steps)):
+            raise Problem(400, "invalid_workflow_approval")
+        if plan["state"] != "ready" or steps != pending[:len(steps)]:
+            raise Problem(409, "task_state_conflict")
+        approval = dict(id=uid(), at=now(), steps=steps)
+        if not self.workers.acquire(blocking=False):
+            raise Problem(429, "task_worker_capacity")
+        try:
+            for name in steps:
+                plan = self._action(project, ident, "advance", {"step": name, **generation}, approval)
+                if plan["state"] != "ready":
+                    break
+            return plan
+        finally:
+            self.workers.release()
+
+    def _action(self, project, ident, action, body, approval=None):
         with self.ws.store.tx() as db:
             self._expire(db)
             row = self._row(db, project, ident)
@@ -139,12 +164,21 @@ class TaskPlanner:
                 raise Problem(409, "task_state_conflict")
             outputs = json.loads(row["checkpoints"])
             generation = {"generation": plan["generation"]} if "generation" in plan else {}
+            if action == "pause":
+                if body != generation or plan["state"] not in ("running", "ready"):
+                    raise Problem(409, "task_state_conflict")
+                plan["pause_requested"] = True
+                if plan["state"] == "ready":
+                    plan.update(state="paused", generation=uid())
+                self._save(db, plan, outputs)
+                return plan
             if action in ("approve", "resume"):
                 if type(body) is not dict or body.get("approve") is not True:
                     raise Problem(400, "invalid_task_action")
-                expected = "awaiting_approval" if action == "approve" else "interrupted"
-                if plan["state"] != expected or body != {"approve": True, **generation}:
+                expected = ("awaiting_approval",) if action == "approve" else ("interrupted", "paused")
+                if plan["state"] not in expected or body != {"approve": True, **generation}:
                     raise Problem(409, "task_state_conflict")
+                plan.pop("pause_requested", None)
                 plan["state"] = "ready"
                 self._save(db, plan, outputs)
                 return plan
@@ -156,11 +190,19 @@ class TaskPlanner:
                     or plan["attempts"] >= plan["step_budget"]):
                 raise Problem(409, "task_state_conflict")
             name = step["capability"]
+            if approval and name == "retrieve_references" and not self._certain(outputs["inspect_evidence"]):
+                raise Problem(409, "task_review_required")
+            step.update(started=now(), authorization=grants[0], mode="workflow" if approval else "owner")
+            if approval:
+                step["approval"] = approval
             step["state"] = plan["state"] = "running"
             plan["attempts"] += 1
             self._save(db, plan, outputs)
 
         try:
+            if approval and name == "retrieve_references":
+                if self.ws.assessment(project, plan["finding"]) != outputs["inspect_evidence"]:
+                    raise Problem(409, "task_evidence_changed")
             output = self._execute(project, plan, name, outputs)
             size = json_bytes(output)
             if size > MAX_BYTES or plan["output_bytes"] + size > plan["byte_budget"]:
@@ -173,13 +215,19 @@ class TaskPlanner:
                 if self._authority(db, project, plan["target"]) != grants:
                     raise Problem(403, "task_authorization_changed")
                 plan["output_bytes"] += size
-                step["state"] = "completed"
+                step.update(state="completed", finished=now())
+                if name in ("inspect_evidence", "synthesize"):
+                    step["snapshot"] = output["snapshot"]
                 if name == "synthesize":
                     plan.update(state="completed", result=output)
                     outputs.clear()
                 else:
                     plan["state"] = "ready"
                     outputs[name] = output
+                    uncertain = approval and name == "inspect_evidence" and not self._certain(output)
+                    if uncertain or json.loads(row["plan"]).get("pause_requested"):
+                        plan.update(state="paused", generation=uid(),
+                                    checkpoint_reason="owner_review_required" if uncertain else "owner_pause")
                 self._save(db, plan, outputs)
             return plan
         except Exception as error:
@@ -193,6 +241,11 @@ class TaskPlanner:
             if isinstance(error, Problem):
                 raise
             raise Problem(503, "task_capability_failed") from error
+
+    @staticmethod
+    def _certain(report):
+        return (report["status"] == "verified" and report["complete"]
+                and not report["integrity_failures"] and bool(report["observations"]))
 
     def _execute(self, project, plan, name, inputs):
         if name == "inspect_evidence":

@@ -128,3 +128,21 @@ If the service stopped during a reserved step, its outcome is unknown. The plan
 ends with `task_step_outcome_unknown`; the owner can start a new plan after
 review. Startup performs recovery bookkeeping only. Execution always requires
 an explicit advance and uses the existing local read-only capabilities.
+
+From **Agent tasks**, approve the plan, then use **Approve and run** to authorize
+the displayed sequence of local reads. POST `tasks/<id>/automate` with
+`{"approve":true,"steps":["inspect_evidence","retrieve_references"]}` for a ready
+remediation plan. A single next read is also valid. Include the current generation
+after a pause or restart. The request runs synchronously and claims each step
+separately under the existing grants, deadline and budgets. Status is available
+during execution. Each workflow step records the batch approval ID, authorized
+sequence, time, grant and execution mode.
+
+Incomplete, unverified or integrity-failed evidence pauses automation for owner
+review. Changed evidence prevents automatic reference retrieval. Synthesis
+requires a separate owner advance and records the evidence snapshot with the
+result. POST `tasks/<id>/pause` with the current generation (or an empty object
+on the initial generation) to pause at a step boundary. An in-flight final
+synthesis can complete. Resume requires explicit approval with the generation
+returned by status. Cancellation discards an in-flight result. Restart recovery
+does not dispatch steps or restore a workflow approval.

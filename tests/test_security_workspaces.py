@@ -140,6 +140,13 @@ def test_owner_api_and_isolated_context(tmp_path):
         assert send("GET", other + "/findings/" + finding["id"] + "/tasks")[0] == 404
         assert send("GET", other + "/tasks/" + task["id"])[0] == 404
         assert send("POST", task_path + "/approve", {"approve": True})[0] == 200
+        status, run, _ = send("POST", task_path + "/automate", {"approve": True, "steps": ["inspect_evidence"]})
+        assert status == 200 and run["steps"][0]["mode"] == "workflow"
+        assert run["state"] == "paused" and run["checkpoint_reason"] == "owner_review_required"
+        assert send("POST", task_path + "/resume", {"approve": True, "generation": run["generation"]})[0] == 200
+        status, paused, _ = send("POST", task_path + "/pause", {"generation": run["generation"]})
+        assert status == 200 and paused["state"] == "paused"
+        assert send("POST", task_path + "/resume", {"approve": True, "generation": paused["generation"]})[0] == 200
         assert send("POST", task_path + "/cancel", {})[0] == 200
         assert send("GET", task_path)[1]["state"] == "cancelled"
 
