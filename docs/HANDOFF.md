@@ -106,6 +106,9 @@ These entries use SORA's phase numbering. The root README also records the older
 - Bengali memory and Knowledge Base searches preserve combining marks; startup reindexes legacy memory terms once (#26).
 - Bengali and mixed-language task requests use the existing classification and workflow routing (#27).
 
+The [local capability handoff evaluation](SORA_BACKEND.md#offline-handoff-evaluation)
+checks reference provenance and publication-time freshness without a model.
+
 ## Workflow
 
 - Fetch the remote that carries `main` and create a branch per task from its current head. Use a separate worktree when the owner's checkout has edits.

@@ -247,6 +247,18 @@ class TaskPlanner:
                     raise Problem(409, "task_stopped")
                 if self._authority(db, project, plan["target"]) != grants:
                     raise Problem(403, "task_authorization_changed")
+                if name == "synthesize":
+                    # Recheck under the same writer reservation used to publish
+                    # the result. Never substitute freshly retrieved background
+                    # for what the owner already stepped through.
+                    report = outputs["inspect_evidence"]
+                    if self.ws.assessment(project, plan["finding"]) != report:
+                        raise Problem(409, "task_evidence_changed")
+                    if "retrieve_references" in outputs and self.ws.references(
+                            project, report, self.memory, self.knowledge) != outputs["retrieve_references"]:
+                        raise Problem(409, "task_references_changed")
+                    if time() >= row["expires"]:
+                        raise Problem(409, "task_stopped")
                 plan["output_bytes"] += size
                 step.update(state="completed", finished=now())
                 if name in ("inspect_evidence", "synthesize"):
@@ -286,11 +298,11 @@ class TaskPlanner:
         report = inputs["inspect_evidence"]
         if name not in {"retrieve_references", "synthesize"}:
             raise Problem(400, "unsupported_capability")
-        # Both the manual and owner-approved automated path must use a
-        # current checkpoint before loading any background references.
-        if self.ws.assessment(project, plan["finding"]) != report:
-            raise Problem(409, "task_evidence_changed")
         if name == "retrieve_references":
+            # Both manual and owner-approved automated retrieval must start
+            # from current scoped evidence and its current review decision.
+            if self.ws.assessment(project, plan["finding"]) != report:
+                raise Problem(409, "task_evidence_changed")
             return self.ws.references(project, report, self.memory, self.knowledge)
         return dict(finding=report["finding"], hypothesis=report["hypothesis"], status=report["status"],
                     confidence=report["confidence"], observations=report["observations"],
