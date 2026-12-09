@@ -422,7 +422,7 @@ def route(handler, engine, path, query):
             return handler.reply(200, engine.planner.list_for_finding(project, item[1]))
         if resource == "tasks" and method == "POST":
             return handler.reply(201, engine.planner.create(project, handler.body()))
-        if task := re.fullmatch(r"tasks/(" + ID + r")(?:/(approve|resume|advance|cancel))?", resource or ""):
+        if task := re.fullmatch(r"tasks/(" + ID + r")(?:/(approve|resume|advance|automate|pause|cancel))?", resource or ""):
             if method == "GET" and task[2] is None:
                 return handler.reply(200, engine.planner.action(project, task[1], "status", {}))
             if method == "POST" and task[2]:

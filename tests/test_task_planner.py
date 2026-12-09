@@ -178,3 +178,92 @@ def test_task_backup_restore_retains_checkpoint(setup, tmp_path):
     token = {"generation": status["generation"]}
     service.action(project, ident, "resume", {"approve": True, **token})
     assert service.action(project, ident, "advance", {"step": "synthesize", **token})["state"] == "completed"
+
+
+@pytest.mark.parametrize("verified", [True, False])
+def test_approved_workflow_and_synthesis_checkpoint(setup, verified):
+    planner, project, finding, _ = setup
+    if verified:
+        snapshot = planner.ws.assessment(project, finding)["snapshot"]
+        planner.ws.assessment(project, finding, dict(snapshot=snapshot, approve=True, outcome="verified",
+                              reason="Reviewed fixture", cvss_score=None, cvss_version=None))
+    task = planner.create(project, dict(goal="research_remediation", finding=finding))
+    def act(action, **body):
+        return planner.action(project, task["id"], action, body)
+    act("approve", approve=True)
+    with pytest.raises(Problem):
+        act("automate", approve=True, steps=["synthesize"])
+    reads = ["inspect_evidence", "retrieve_references"]
+    plan = act("automate", approve=True, steps=reads)
+    assert plan["steps"][0]["approval"]["steps"] == reads
+    if verified:
+        assert plan["state"] == "ready" and plan["attempts"] == 2
+        assert plan["steps"][1]["approval"] == plan["steps"][0]["approval"]
+        final = act("advance", step="synthesize")
+        assert final["steps"][-1]["snapshot"] == final["result"]["snapshot"]
+    else:
+        assert plan["state"] == "paused" and plan["attempts"] == 1
+        act("resume", approve=True, generation=plan["generation"])
+        with pytest.raises(Problem, match="task_review_required"):
+            act("automate", approve=True, steps=reads[1:], generation=plan["generation"])
+
+
+def test_pause_fences_prior_workflow_approval(setup):
+    planner, project, finding, _ = setup
+    ident = planner.create(project, dict(goal="review_evidence", finding=finding))["id"]
+    planner.action(project, ident, "approve", {"approve": True})
+    paused = planner.action(project, ident, "pause", {})
+    planner.action(project, ident, "resume", {"approve": True, "generation": paused["generation"]})
+    with pytest.raises(Problem):
+        planner.action(project, ident, "automate", {"approve": True, "steps": ["inspect_evidence"]})
+
+
+def test_revocation_between_automatic_steps_stops_dispatch(setup, monkeypatch):
+    planner, project, finding, _ = setup
+    report = planner.ws.assessment(project, finding)
+    planner.ws.assessment(project, finding, dict(snapshot=report["snapshot"], approve=True,
+                          outcome="verified", reason="Reviewed", cvss_score=None, cvss_version=None))
+    task = planner.create(project, dict(goal="research_remediation", finding=finding))
+    planner.action(project, task["id"], "approve", {"approve": True})
+    original = planner._action
+    def revoke_after_checkpoint(*args):
+        result = original(*args)
+        if args[2] == "advance" and result["attempts"] == 1:
+            planner.ws.add(project, "revocation", dict(target=task["target"], reason="Closed"))
+        return result
+    monkeypatch.setattr(planner, "_action", revoke_after_checkpoint)
+    with pytest.raises(Problem, match="authorization_required"):
+        planner.action(project, task["id"], "automate", dict(approve=True, steps=[
+            "inspect_evidence", "retrieve_references"]))
+    with planner.ws.store.tx(write=False) as db:
+        attempts, = db.execute("SELECT json_extract(plan,'$.attempts') FROM agent_tasks WHERE id=?",
+                               (task["id"],)).fetchone()
+    assert attempts == 1
+
+
+def test_pause_during_automated_read_preserves_checkpoint(setup, monkeypatch):
+    planner, project, finding, _ = setup
+    report = planner.ws.assessment(project, finding)
+    planner.ws.assessment(project, finding, dict(snapshot=report["snapshot"], approve=True, outcome="verified",
+                          reason="Reviewed fixture", cvss_score=None, cvss_version=None))
+    task = planner.create(project, dict(goal="research_remediation", finding=finding))
+    ident = task["id"]
+    planner.action(project, ident, "approve", {"approve": True})
+    original = planner._execute
+    started, release = Event(), Event()
+    def delayed(*args):
+        started.set()
+        assert release.wait(3)
+        return original(*args)
+    monkeypatch.setattr(planner, "_execute", delayed)
+    with ThreadPoolExecutor() as pool:
+        future = pool.submit(planner.action, project, ident, "automate",
+                             {"approve": True, "steps": ["inspect_evidence", "retrieve_references"]})
+        assert started.wait(3)
+        assert planner.action(project, ident, "pause", {})["pause_requested"]
+        release.set()
+        plan = future.result()
+    assert plan["state"] == "paused" and plan["attempts"] == 1
+    assert plan["steps"][1]["state"] == "pending"
+    restored = restart(planner).action(project, ident, "status", {})
+    assert restored["state"] == "interrupted" and restored["generation"] != plan["generation"]

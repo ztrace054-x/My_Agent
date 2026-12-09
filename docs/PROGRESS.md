@@ -75,3 +75,5 @@ Append one entry per merged PR; newest last. Status lives here and in [HANDOFF.m
 - Open for review · Add local, version-aware finding triage with cross-tool evidence links, false-positive review signals, priority rationale, and source-listed remediation candidates. See [Finding triage](SORA_SECURITY_WORKSPACES.md#finding-triage).
 
 - Open for review · Persist bounded agent plans and checkpoints in SQLite, fence interrupted execution, and expose explicit recovery and progress controls in finding Analysis. See [Local agent plans](SORA_BACKEND.md#local-agent-plans).
+
+- Open for review · Add owner-approved bounded automation for local task reads with pause, uncertainty checkpoints and synthesis provenance. See [Local agent plans](SORA_BACKEND.md#local-agent-plans).
