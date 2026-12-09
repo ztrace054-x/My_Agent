@@ -74,10 +74,20 @@ python3.12 -m scripts.live_evaluation --consent --provider groq --connector wiki
 python3.12 -m scripts.live_evaluation --consent --connector nvd --connector cwe --connector kev --connector github --connector osv
 ```
 
-The provider run allows at most five dispatches. It reuses the smoke
-question, two grounded knowledge queries, a no-source abstention that
-should use zero calls, and one Deep Research query with at most two calls.
-Each dispatch requests at most 384 output tokens. Each turn has a
+Suite version 2 uses five fixed, independently labeled scenarios. The
+synthetic incident combines Spanish and Bengali evidence and asks for two
+observations and a conclusion about account compromise. The Memory turn
+asks for a saved preference with private and cross-project distractors in
+the fixture database. The Orchard query checks retrieval and citation, the
+no-source query checks zero-call abstention, and the Granite Deep Research
+query checks planning and grounded synthesis. The labels are written from
+the fixture facts before any provider response is available.
+
+The provider run allows at most five dispatches. The incident, Memory, and
+Orchard turns allow one dispatch each, abstention uses zero, and Deep
+Research allows two. Each dispatch requests at most 384 output tokens,
+with at most 256 for research planning, for a total ceiling of 1,792
+requested output tokens. Each turn has a
 20-second deadline. Each distinct connector gets one possible request
 with a seven-second deadline. Wikipedia uses a fixed public encyclopedia
 query. Advisory connectors use fixed public IDs and the production cache
@@ -85,9 +95,16 @@ and freshness rules. Deep Research in this harness uses the synthetic
 knowledge base. The Wikipedia check runs separately, so returned web text
 and model-generated search terms stay out of connector-to-provider traffic.
 
-The JSON report contains fixture correctness, exact quote and source
+The JSON report contains labeled answer correctness, exact quote and source
 accuracy, retrieval rank and precision/recall at four, elapsed time, and
-approved local workflow completion. The workflow checks the automation
+approved local workflow completion. Contradicted labels count structured
+answers that give a different value of the expected type. Missing or
+malformed answers fail coverage, and extra fields fail format. Unsupported
+citation proposals count parsed source IDs and excerpts that the model
+could not ground, even when the local validator prevents them from appearing
+in chat. Unscorable proposals are reported as null. These measures cover
+the fixture claims and citations. The suite does not grade free-form prose
+or estimate a general hallucination rate. The workflow checks the automation
 checkpoint and fresh owner approval before synthesis. Per-dispatch records
 include attempted transport calls, reported token counters, first-token
 timing, and quota headers when available. Dispatches bound request
@@ -106,6 +123,44 @@ fixed labels and measurements alongside normalized error codes. Prompts,
 responses, excerpts, URLs, credentials, and raw exceptions stay out of the
 report. Existing application data and UI settings are separate from the
 evaluation.
+
+## Practical evaluation after PR #66
+
+The baseline was the PR #66 merge (`6905cb1`). The existing offline suites
+ran on Linux x86-64 with Python 3.12.14 and SQLite 3.46.1. Repetitions
+measure local timing. Each scenario has one fixed label set.
+
+| Offline check | Measured result |
+| --- | --- |
+| Agent baseline, 17 cases × 20 samples | 340/340 passed, including 40/40 expected grounded excerpts |
+| Memory, 27 cases × 20 samples | 25/25 expected records retrieved, 25/30 returned records relevant, 6/6 stale checks passed |
+| RAG and evidence sufficiency, 24 English, Bengali, Spanish, or mixed-language cases × 40 samples | 24/24 labeled decisions, 6/6 abstentions, passage precision 39/49 and recall 39/39 |
+| Skill and intent selection, 37 cases × 40 samples | 37/37 routes, 12/12 expected skills, zero extra skill activations |
+| Approved local workflow | 20/20 completed, 60/60 gates passed. The PR #66 import-to-review, report, and lesson handoff also passed its existing integration test |
+| Local latency, median / p95 | Memory context 1.26 / 1.91 ms, RAG prompt preparation 2.73 / 4.65 ms, skill classification 0.10 / 0.20 ms |
+| Calls and usage | 100 scripted dispatches across 160 measured agent turns, with 397,640 prompt bytes. Zero live calls. Provider tokens unavailable |
+
+The revised harness also passed a scripted Gemini-profile run. Its
+negative fixtures counted a contradicted incident label and rejected a
+fabricated quotation. Live Gemini answer quality, time to first token,
+end-to-end latency, token consumption, and provider errors remain pending
+an owner run. Gemini's OpenAI-compatible stream supplies usage counters
+when available. Missing counters remain null, and the harness cannot
+determine account-wide quota or billing tier. Groq was skipped because the
+owner has no configured key.
+
+For this evaluation, run only Gemini from the repository root after
+confirming the configured account is on the free tier:
+
+```bash
+python3.12 -m scripts.live_evaluation --provider gemini --consent
+```
+
+The command selects `gemini-2.5-flash`, requests zero connector calls,
+enforces a 20-second deadline per turn, and stops the sequence on provider
+errors or quota stops without retries or fallback. Keep the existing key in
+the process environment. The report can be shared without its key or raw
+provider responses.
 
 ## Held-out retrieval relevance
 

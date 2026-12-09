@@ -7,7 +7,7 @@ import pytest
 from app.conversation.providers import ProviderFailure
 from app.conversation.usage import Attempt
 from scripts import live_evaluation as live
-from scripts.agent_intelligence_eval import POLL, SNAPSHOT, passage
+from scripts.agent_intelligence_eval import MEMORY, OTHER_MEMORY, POLL, PRIVATE_MEMORY, SNAPSHOT, passage
 
 
 @pytest.fixture(autouse=True)
@@ -29,8 +29,12 @@ class Provider:
         if self.fail:
             raise ProviderFailure("research_quota")
         prompt = history[-1]["text"]
-        if "capital of Japan" in prompt:
-            yield "Tokyo. Unsanitized fixture response must stay out of the report."
+        if "synthetic incident record" in prompt:
+            yield '{"rejected_requests":6,"observation_minutes":10,"account_compromise":"undetermined"}'
+        elif "cache format" in prompt:
+            assert MEMORY in control.memory
+            assert all(text not in str(control.prompt.messages) for text in (PRIVATE_MEMORY, OTHER_MEMORY))
+            yield '{"format":"JSON Lines"}'
         elif "Break the owner's question" in prompt:
             yield '["granite poll interval"]'
         elif "subquestions" in prompt and "sections" in prompt:
@@ -52,7 +56,9 @@ def test_disposable_workflow_and_report_without_live_transport(monkeypatch):
         assert source == "cwe" and ident == "CWE-79"
         return {"Weaknesses": [{"ID": "79", "Name": "Fixture weakness", "Description": "Fixture"}]}
     monkeypatch.setattr(live, "fetch", download)
-    report = live.evaluate(Provider(), ["cwe"])
+    provider = Provider()
+    provider.name, provider.model = "Gemini", "gemini-2.5-flash"
+    report = live.evaluate(provider, ["cwe"])
     assert report["provider_complete"]
     assert all(case["passed"] for case in report["provider"]), report["provider"]
     assert all(row["passed"] for row in report["retrieval"])
@@ -62,6 +68,37 @@ def test_disposable_workflow_and_report_without_live_transport(monkeypatch):
     dispatches = report["provider_dispatches"]
     assert len(dispatches) == 5 and sum(row["tokens"]["total_tokens"] for row in dispatches) == 85
     assert all(row["tokens"]["prompt_tokens"] is None for row in dispatches)
+    assert all(row["transport_attempts"] == 1 for row in dispatches)
+    assert all(row["requested_output_token_ceiling"] <= 384 for row in dispatches)
+    assert sum(row["requested_output_token_ceiling"] for row in dispatches) == 1792
+    assert [row["dispatches"] for row in report["provider"]] == [1, 1, 1, 0, 2]
+    assert [row.get("citation_proposals") for row in dispatches] == [
+        None, None, {"proposed_citations": 1, "unsupported_proposals": 0},
+        None, {"proposed_citations": 1, "unsupported_proposals": 0},
+    ]
+    assert all(value not in json.dumps(report) for value in (MEMORY, SNAPSHOT, POLL, "undetermined"))
+
+
+def test_wrong_claims_and_rejected_citations_are_counted():
+    class IncorrectProvider(Provider):
+        def stream(self, history, control):
+            prompt = history[-1]["text"]
+            if "synthetic incident record" in prompt:
+                yield ('{"rejected_requests":6,"observation_minutes":10,"account_compromise":"confirmed",'
+                       '"extra":"Unsanitized fixture response"}')
+            elif control.knowledge:
+                yield passage("Orchard snapshot retention is 73 hours.")
+            else:
+                yield from super().stream(history, control)
+
+    report = live.evaluate(IncorrectProvider(), [])
+    incident, _, rag, *_ = report["provider"]
+    assert incident["answer_checks_passed"] == 2 and incident["contradicted_labels"] == 1
+    assert incident["unexpected_fields"] == 1 and not incident["passed"]
+    assert not rag["passed"] and rag["rendered_citations"] == 0
+    assert report["provider_dispatches"][2]["citation_proposals"] == {
+        "proposed_citations": 1, "unsupported_proposals": 1,
+    }
     assert "Unsanitized fixture response" not in json.dumps(report)
 
 

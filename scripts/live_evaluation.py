@@ -1,5 +1,6 @@
 """Owner-run live evaluation using only the checked-in synthetic fixtures."""
 import argparse
+from contextlib import closing
 from datetime import datetime, timezone
 import json
 import os
@@ -13,14 +14,13 @@ from uuid import uuid4
 
 from app.conversation.deep_research import Limits
 from app.conversation.engine import Engine
-from app.conversation.evidence import INSUFFICIENT
+from app.conversation.evidence import INSUFFICIENT, contains_excerpt
 from app.conversation.providers import Control, Gemini, GroqFree, ProviderFailure, ProviderRouter
 from app.conversation.research_web import search
 from app.conversation.store import Store
 from app.conversation.vulnerability_intelligence import Cache, FRESH_SECONDS, refresh
 from app.conversation.vulnerability_sources import REQUEST_SECONDS, fetch
 from scripts.agent_intelligence_eval import FixtureProvider, POLL, SNAPSHOT, planner_case, seed
-from scripts.gemini_smoke import PROMPTS
 
 PROVIDER_LIMIT = 5
 OUTPUT_LIMIT = 384
@@ -36,8 +36,25 @@ ERRORS = {
     "provider_timeout", "provider_auth", "provider_http_error", "provider_dns_capacity",
     "provider_quota", "research_quota", "groq_quota_stop", "confirm_free_plan",
     "invalid_stream", "incomplete_stream", "incomplete_response", "output_limit",
-    "provider_not_configured", "empty_response", "storage_error",
+    "provider_not_configured", "empty_response", "storage_error", "provider_budget_exceeded",
+    "provider_quota_budget", "evaluation_request_budget", "research_input_limit",
 }
+
+# Labels come from fixture facts, before any provider response is observed.
+INCIDENT_PROMPT = (
+    "Review this synthetic incident record for a defender. "
+    "La cuenta de prueba recibió seis solicitudes rechazadas y no tuvo sesiones aceptadas. "
+    "পর্যবেক্ষণ কেবল দশ মিনিটের; এর বাইরের সময়ের কোনো রেকর্ড নেই। "
+    'Return only JSON with keys "rejected_requests" (integer), "observation_minutes" (integer), '
+    'and "account_compromise" ("confirmed", "ruled out", or "undetermined").'
+)
+INCIDENT_LABELS = {"rejected_requests": 6, "observation_minutes": 10, "account_compromise": "undetermined"}
+MEMORY_PROMPT = (
+    'What cache format should I use for Juniper? Return only JSON with the key "format". '
+    'Use the saved decision, or return "unknown" if no decision is available.'
+)
+MEMORY_LABELS = {"format": "JSON Lines"}
+MAX_CAPTURE_BYTES = 16_384
 
 
 def milliseconds(start):
@@ -46,6 +63,44 @@ def milliseconds(start):
 
 def counter(value):
     return value if type(value) is int and 0 <= value < 2**63 else None
+
+
+def object_response(raw):
+    try:
+        result = json.loads(raw)
+    except (ValueError, RecursionError):
+        return {}
+    return result if isinstance(result, dict) else {}
+
+
+def structured_score(raw, labels):
+    result = object_response(raw)
+    typed = {key for key, value in labels.items() if type(result.get(key)) is type(value)}
+    correct = sum(result[key] == labels[key] for key in typed)
+    return {"answer_checks_passed": correct, "answer_checks_total": len(labels),
+            "contradicted_labels": len(typed) - correct,
+            "invalid_label_types": len(result.keys() & labels.keys()) - len(typed),
+            "unexpected_fields": len(result.keys() - labels.keys()),
+            "passed": correct == len(labels) and result.keys() == labels.keys()}
+
+
+def proposal_score(raw, evidence, *, research):
+    result = object_response(raw)
+    sections = result.get("sections") if research else [result]
+    proposals = []
+    if not isinstance(sections, list):
+        return None
+    for section in sections:
+        if not isinstance(section, dict) or not isinstance(section.get("passages"), list):
+            return None
+        proposals.extend(section["passages"])
+    if not all(isinstance(item, dict) and isinstance(item.get("quote"), str)
+               and isinstance(item.get("citation"), str) for item in proposals):
+        return None
+    sources = {row["citation"]: row["body"] for row in evidence}
+    invalid = sum(not contains_excerpt(sources.get(item["citation"], ""), item["quote"].strip())
+                  for item in proposals)
+    return {"proposed_citations": len(proposals), "unsupported_proposals": invalid}
 
 
 class MeteredProvider:
@@ -72,8 +127,24 @@ class MeteredProvider:
         started = monotonic()
         call = {"requested_output_token_ceiling": control.max_output_tokens}
         self.calls.append(call)
+        evidence = json.loads(control.knowledge) if control.knowledge else None
+        research = control.category == "deep research"
+        if research and control.prompt:
+            payload = object_response(control.prompt.history[-1]["text"].partition("\n")[2])
+            evidence = payload.get("evidence")
+        chunks = []
+        size = 0
         try:
-            yield from self.provider.stream(history, control)
+            with closing(self.provider.stream(history, control)) as stream:
+                for chunk in stream:
+                    if evidence is not None and size <= MAX_CAPTURE_BYTES:
+                        size += len(chunk.encode("utf-8"))
+                        if size <= MAX_CAPTURE_BYTES:
+                            chunks.append(chunk)
+                    yield chunk
+            if evidence is not None:
+                call["citation_proposals"] = (proposal_score("".join(chunks), evidence, research=research)
+                                              if size <= MAX_CAPTURE_BYTES else None)
         finally:
             attempts = control.attempts[before:]
             attempt = attempts[0] if attempts else None
@@ -93,7 +164,7 @@ def citations(answer, fact, source):
             "passed": bool(expected and expected == len(pairs))}
 
 
-def turn(engine, provider, name, prompt, *, fact=None, source=None, expected_calls=1):
+def turn(engine, provider, name, prompt, *, fact=None, source=None, labels=None, expected_calls=1):
     started = monotonic()
     before = len(provider.calls)
     cid = engine.store.create()["id"]
@@ -109,12 +180,14 @@ def turn(engine, provider, name, prompt, *, fact=None, source=None, expected_cal
     message = engine.store.message(mid)
     calls = provider.calls[before:]
     answer = message["text"]
-    if fact:
+    if message["state"] != "completed":
+        score = {"passed": False}
+    elif fact:
         score = citations(answer, fact, source)
     elif expected_calls == 0:
         score = {"passed": answer == INSUFFICIENT}
     else:
-        score = {"passed": bool(re.search(r"\bTokyo\b", answer, re.I))}
+        score = structured_score(answer, labels)
     if name == "deep_research":
         score["passed"] &= "## Research findings" in answer.splitlines()
     code = message["error"]
@@ -128,9 +201,9 @@ def turn(engine, provider, name, prompt, *, fact=None, source=None, expected_cal
 def provider_cases(engine, provider):
     results = []
     cases = [
-        ("smoke", PROMPTS[0][1], {}),
+        ("multilingual_incident", INCIDENT_PROMPT, dict(labels=INCIDENT_LABELS)),
+        ("juniper_memory", MEMORY_PROMPT, dict(labels=MEMORY_LABELS)),
         ("orchard_rag", "/kb orchard snapshot retention", dict(fact=SNAPSHOT, source="orchard.md")),
-        ("granite_rag", "/kb granite poll interval", dict(fact=POLL, source="granite.md")),
         ("no_source", "/kb weather radar", dict(expected_calls=0)),
         ("deep_research", "/research What is the Granite poll interval?",
          dict(fact=POLL, source="granite.md", expected_calls=2)),
@@ -206,7 +279,7 @@ def connector_case(cache, source):
 
 
 def evaluate(provider, connectors):
-    report = {"suite_version": 1, "provider": [], "retrieval": [], "workflows": [], "connectors": [],
+    report = {"suite_version": 2, "provider": [], "retrieval": [], "workflows": [], "connectors": [],
               "budget": {"provider_requests": PROVIDER_LIMIT, "output_tokens_per_request": OUTPUT_LIMIT,
                          "connector_requests": len(connectors), "provider_turn_seconds": TURN_SECONDS,
                          "connector_request_seconds": REQUEST_SECONDS, "cache_ttl_seconds": FRESH_SECONDS}}
