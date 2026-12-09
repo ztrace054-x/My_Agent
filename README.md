@@ -1,5 +1,7 @@
 # MY_AGENT
 
+Current SORA candidate: [release evidence, installation and owner acceptance](docs/SORA_RELEASE_ACCEPTANCE.md).
+
 The Phase 10B browser conversation service starts with `python3 -m app.conversation.server`. Open http://127.0.0.1:8001. See the [setup, provider configuration, API and architecture guide](docs/PHASE10B.md) and the [operations runbook](docs/SORA_OPERATIONS.md).
 
 Historical offline workflow release and validation status: [Phase 08A fixed candidate](docs/FIXED_RELEASE.md). The distribution README contains the offline installation and exact host gate. Earlier phase descriptions and results below are historical.

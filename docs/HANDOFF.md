@@ -1,5 +1,7 @@
 # SORA handoff
 
+Start with the [current release candidate and owner handoff](SORA_RELEASE_ACCEPTANCE.md) for the pinned artifact, install path, and pending acceptance gates.
+
 SORA (MY_AGENT) is a personal AI agent for a single owner.
 Its browser workspace streams model replies and stores conversations, owner memory, and knowledge in local SQLite.
 It supports document-grounded answers and [checksum-bound local artifact inspection](SORA_SKILL_EXECUTION.md#approved-artifact-inspection) alongside the original offline review workflows.

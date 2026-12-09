@@ -192,3 +192,7 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   ignore status responses superseded by a provider switch. Reproduced the
   overwrite in the verified PR #80 candidate and added a delayed-refresh
   regression to the isolated browser acceptance workflow.
+
+- Open for review · Consolidate the [post-#81 release evidence and owner
+  handoff](SORA_RELEASE_ACCEPTANCE.md). Live providers, native voice,
+  MCP interoperability and VPS acceptance remain owner checks.
