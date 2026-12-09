@@ -126,7 +126,11 @@ def test_terminal_write_recovery_is_idempotent(tmp_path, monkeypatch, outcome):
         expected = {"completion": ("completed", None), "timeout": ("failed", "provider_timeout"),
                     "shutdown": ("interrupted", "server_shutdown")}
         assert (row["state"], row["error"]) == expected[outcome]
-        assert row["text"] == "synthetic-private-output"
+        if outcome == "timeout":
+            assert row["text"].startswith("synthetic-private-output\n\n")
+            assert "does not establish a quota issue" in row["text"]
+        else:
+            assert row["text"] == "synthetic-private-output"
         with engine.store.tx(False) as conn:
             assert conn.execute("SELECT count(*) FROM events WHERE message=?", (mid,)).fetchone()[0] == 2
         assert engine.submit(cid, request_id, "synthetic-input") == mid

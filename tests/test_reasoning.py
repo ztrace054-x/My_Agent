@@ -64,7 +64,7 @@ def test_routes_through_the_existing_engine(service, query, kind):
     assert prompt.version == "sora.turn.v1"
     assert prompt.messages[-1] == {"role": "user", "content": query}
     assert [m["role"] for m in prompt.messages].count("system") == 1
-    assert ("Request workflow" in prompt.messages[0]["content"]) == (kind != "direct")
+    assert ("Private checklist" in prompt.messages[0]["content"]) == (kind != "direct")
     assert len(prompt.plan.steps) <= 3
 
 

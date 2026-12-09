@@ -51,6 +51,36 @@ no model calls and leave execution policy in the backend.
 
 `SORA_PROMPT_BYTES` caps the compact UTF-8 JSON message array at 65,536 bytes by default, configurable from 32,768 to 131,072. This is a deterministic payload bound, not a provider token count. The current request and required instruction block are preserved. Older turns compete for the remaining budget and duplicate historical pairs are dropped. `SORA_CONTEXT_CHARS` continues to provide the optional earlier history-selection pass.
 
+### Conversation quality and capability boundaries
+
+The plan version remains internal metadata. Non-grounded workflows instruct
+the model to use checks privately and answer naturally, without printing the
+checklist or version. The chat prompt distinguishes advice from execution:
+it cannot remotely run commands, delete arbitrary files, deploy software, send
+messages, or parse raw packet captures. Reviewed local inspection can describe
+approved HAR or log evidence; that is not a packet capture feature. Owner UI
+actions, local CLI operations, and conversation-bound grants remain separate.
+
+Focused ordinary prompts receive short, static reference guidance for
+IDOR/BOLA/BOPLA and UUIDv4 ([OWASP API1](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/),
+[OWASP API3](https://api-security.owasp.org/editions/2023/en/0xa3-broken-object-property-level-authorization/),
+[RFC 9562 §5.4](https://www.rfc-editor.org/rfc/rfc9562.html#section-5.4)).
+IDs are not permission checks. The RAG note explains that retrieval is not
+necessarily vector search, the local Knowledge Base uses SQLite FTS5, and
+incomplete or faulty retrieval can still produce wrong answers
+([sufficient-context study](https://research.google/pubs/sufficient-context-a-new-lens-on-retrieval-augmented-generation-systems/)).
+Neither note enters the grounded quote contract. No knowledge pack is
+indexed, changed, or automatically shared.
+
+`python -m pytest -q tests/test_conversation_quality.py` checks the prompt
+and saved terminal message from 13 offline cases. On merged #82 (`c850f96`),
+1/13 passed; with the changes, 13/13 passed. These tests do not measure
+generated accuracy or guarantee that a model follows the prompt. A later
+owner-run comparison can replay one synthetic English/Bengali set on the
+same model and settings, scoring factual distinctions, capability claims,
+workflow labels and contextual continuity separately. No live requests were
+made for this change.
+
 ### Continuing or changing the topic
 
 For recognized short references such as “fix it”, “summarize that”, and
