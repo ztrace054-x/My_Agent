@@ -279,7 +279,9 @@ class Handler(BaseHTTPRequestHandler):
             if path=="kb":
                 return self.reply(200, [
                     ({key: row[key] for key in ("id", "name", "share", "updated")}
-                     | ({"share": 0} if row.get("lifecycle", "current") != "current" else {}))
+                     | ({"lifecycle": row["lifecycle"], "version": row["version"],
+                         "share": row["share"] if row["lifecycle"] == "current" else 0}
+                        if "lifecycle" in row else {}))
                     for row in engine.knowledge.list()
                 ])
             if path=="provider":

@@ -211,7 +211,8 @@ class ConversationAPI(unittest.TestCase):
         self.stop()
         config=Config("Profile B","", "", "")
         self.start(ChatCompletions(config))
-        self.assertEqual(self.req("GET","provider")[1],dict(provider="Profile B",model="",state="NOT CONFIGURED",available=[]))
+        self.assertEqual(self.req("GET","provider")[1],dict(provider="Profile B",model="",state="NOT CONFIGURED",
+                                                            available=[],vision_available=False))
         self.assertEqual(self.submit("test")[0],503)
         self.assertEqual(self.req("GET","conversations/"+self.cid)[1]["messages"],[])
 

@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 from .instructions import wire_messages
 from .usage import Attempt, monotonic, utc
-from .routing import CAPABILITIES, Profile, load_profiles, prompt_size
+from .routing import CAPABILITIES, VISION_CAPABILITY, Profile, load_profiles, prompt_size
 
 class ProviderFailure(Exception):
     pass
@@ -590,6 +590,8 @@ class ProviderRouter:
             result = dict(self.profile(self.provider), state=self.state)
             if include_options:
                 result["available"] = [self.profile(provider) for provider in self.options.values()]
+                result["vision_available"] = (self.vision_profile(self.provider) is not None
+                                              and self.availability(self.provider) == "configured_unprobed")
             if isinstance(self.provider,GroqFree):
                 result.update(usage=self.provider.metrics.copy(),quota_stop=self.provider.marker.exists())
             return result
@@ -599,6 +601,12 @@ class ProviderRouter:
         if profile is None and isinstance(provider, OpenAI) and provider.configured:
             return provider.default_profile
         return profile
+
+    def vision_profile(self, provider):
+        if isinstance(provider, OpenAI) and provider.configured:
+            profile = self.model_profile(provider)
+            if profile and VISION_CAPABILITY in profile.capabilities:
+                return profile
 
     @staticmethod
     def availability(provider):

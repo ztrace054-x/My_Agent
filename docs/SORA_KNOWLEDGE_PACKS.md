@@ -24,6 +24,10 @@ model and replacing an indexed copy are separate choices. To change sharing
 on an existing copy, preview it again and explicitly select replacement and
 the desired sharing setting.
 
+The approved-document list shows the installed revision and current
+retrieval eligibility for indexed packs. Catalog freshness in the preview
+describes the bundled copy. Retirement remains in the owner-local CLI.
+
 The CLI is available from the reviewed checkout or release with the same database as SORA.
 Inspect `config/knowledge-packs/<id>.md` and its catalog entry before import.
 

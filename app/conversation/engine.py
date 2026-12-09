@@ -14,14 +14,14 @@ import logging
 import sqlite3
 from time import monotonic
 from app.security.redaction import redact_evidence
-from .providers import Control, OpenAI, ProviderFailure, configuration_failure
+from .providers import Control, ProviderFailure, configuration_failure
 from .operations import event
 from .reasoning import (
     CLARIFY, CLARIFY_SKILL, ArtifactReview, RequestPlan, TurnPrompt, classify, is_research_request,
     is_skill_request, prepare, prompt_budget, skill_answer,
 )
 from .skill_execution import Journal
-from .routing import VISION_CAPABILITY, TurnBudget, local_reply, prompt_size, requirements
+from .routing import TurnBudget, local_reply, prompt_size, requirements
 from .store import Problem, uid
 from .tool_policy import ToolPolicy
 from .mcp_readonly import load_servers
@@ -113,9 +113,8 @@ class Engine:
             provider = self.router.provider
             if (approval["provider"], approval["model"]) != (provider.name, provider.model):
                 raise Problem(409, "provider_changed")
-            profile = self.router.model_profile(provider) if isinstance(provider, OpenAI) else None
-            if (not profile or VISION_CAPABILITY not in profile.capabilities
-                    or not provider.configured):
+            profile = self.router.vision_profile(provider)
+            if not profile:
                 raise Problem(409, "vision_unavailable")
             if self.router.availability(provider) != "configured_unprobed":
                 raise Problem(503, "vision_unavailable")

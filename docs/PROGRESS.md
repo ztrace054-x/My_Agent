@@ -180,3 +180,10 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - Open for review · Keep traceable same-target inventory links from triage
   in both report templates, and disclose candidates omitted for missing
   exportable provenance. See [local report exports](SORA_SECURITY_WORKSPACES.md#local-report-exports).
+
+- Open for review · Integrate supported capabilities from PRs #63–79 into
+  [the existing workspace UI](../web/README.md#review-tools-in-workspaces).
+  Add separate approvals for PNG transmission and MCP resource actions,
+  show private planning and pack lifecycle, and link remediation evidence
+  back to its source finding. The provider status tests cover the explicit
+  vision flag for unconfigured and vision-enabled selections.

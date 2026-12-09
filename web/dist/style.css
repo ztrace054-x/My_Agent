@@ -635,6 +635,7 @@ main:not([hidden]),section.chat:not([hidden]){animation:viewIn .45s var(--ease) 
 
 /* Live forms and stored records use the supplied panel styles. */
 .record-content,.msg{white-space:pre-wrap;overflow-wrap:anywhere}
+.artifact-preview{max-width:100%;height:auto}
 .msg a{color:inherit;text-decoration:underline}
 #chat-status:empty,#voice-status:empty,#mNote:empty{display:none}
 #chat-status,#voice-status{margin:0 0 6px}

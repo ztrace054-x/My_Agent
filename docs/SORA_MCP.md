@@ -50,6 +50,11 @@ Remove a server or disable MCP and restart to revoke the process configuration.
 
 ## Use the authenticated workspace API
 
+In Workspaces, select a workspace and open **Read-only MCP resources**.
+Each configured server shows its exact endpoint, pin and catalog snapshot.
+Discovery and each URI read require their own approval. Refreshing the
+catalog is a local read of the active server configuration.
+
 Base path: `/api/v1/workspaces/<project>/mcp`. All routes require the existing
 owner session; POST also requires the usual Origin and `X-MY-Agent: 1` checks.
 

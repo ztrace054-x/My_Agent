@@ -157,13 +157,18 @@ uses `GET /api/v1/kb/packs`. A reviewed pack's metadata and text are available a
 origin checks. The HTTP routes have no filesystem-path, download, or local
 grant inputs.
 
+The authenticated `GET /api/v1/kb` document list includes `lifecycle` and
+`version` for indexed packs. Ineligible packs report effective sharing as
+off. The browser does not receive retirement snapshots.
+
 ## Controlled artifact review (owner API)
 
 `POST /api/v1/workspaces/<project>/artifacts/review` needs the existing owner
 cookie, same-origin POST and `X-MY-Agent: 1`. Submit one artifact as a JSON
 object with `approve: true`, a basename in `name`, Base64 `content`, and a
-`kind` from the table below. This is a one-request preview, not a persisted
-upload, task, or evidence record. There is no UI change.
+`kind` from the table below. The **Artifact review** panel in Workspaces
+uses this one-request preview. The result stays outside stored uploads,
+tasks, and evidence records.
 
 | Kind | Local result |
 | --- | --- |
@@ -194,6 +199,10 @@ resubmit the PNG with a `transmit` object containing all four strings:
 ```
 
 Vision requires the [explicit OpenAI model profile](SORA_PROVIDER_ROUTING.md#optional-image-review).
+The authenticated provider status always includes the boolean
+`vision_available` for the active selection. An unconfigured provider or a
+selection without an eligible vision profile reports `false`. The server
+rechecks the exact selection, availability and approval on each transmission.
 Only the sanitized PNG and fixed defensive prompt go to the provider; no
 workspace identifiers, filename, chat history, private Memory, KB, tools, or
 other evidence are attached. The API labels visual observations and model

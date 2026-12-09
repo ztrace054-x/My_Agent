@@ -112,8 +112,10 @@ def test_exact_consent_gates_and_one_fixed_origin_wire_request(service, openai, 
     png = image()
     body = upload(png, name="synthetic-private-name.png")
     valid = approve(project, png)
+    assert json.loads(req("GET", "provider", cookie=cookie)[2])["vision_available"] is False
     assert post(req, project, body | {"transmit": valid}, cookie)[0] == 409
     enable(server)
+    assert json.loads(req("GET", "provider", cookie=cookie)[2])["vision_available"] is True
     assert post(req, other, body | {"transmit": valid}, cookie)[0] == 403
     assert post(req, project, body | {"transmit": dict(valid, sha256="0"*64)}, cookie)[0] == 403
     assert post(req, project, body | {"transmit": dict(valid, model="stale")}, cookie)[0] == 409

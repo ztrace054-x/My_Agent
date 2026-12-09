@@ -68,6 +68,10 @@ function button(text:string, action:()=>void, className='btn') {
 
 function showView(view:string) {
   if (!views.includes(view)) return;
+  if (view !== 'manual') {
+    document.querySelectorAll<HTMLDetailsElement>('#workspace-body details[data-ephemeral][open]')
+      .forEach(panel=>{panel.open=false;});
+  }
   for (const name of views) $('v-'+name).hidden = name !== view;
   if (view !== 'chat') voice.cancel();
   $('sora-app').dataset.screen = view;
@@ -951,6 +955,91 @@ function card(title:string, text?:string) {
   return item;
 }
 
+function detailsCard(title:string, ephemeral=false) {
+  const panel = node('details','','card');
+  panel.append(node('summary',title));
+  if (ephemeral) panel.dataset.ephemeral = '';
+  return panel;
+}
+
+function providerRecommendation() {
+  const panel = detailsCard('Provider recommendation');
+  const output = node('div');
+  const form = makeForm('Preview a standalone request',[long('recommend_text','Request text',4000)],
+    'Check model fit',async (data,form)=>{
+      const text = String(data.get('recommend_text')).trim();
+      output.replaceChildren();
+      const result = await api('provider/recommend',{text});
+      if (!panel.open || $('v-models').hidden || String(new FormData(form).get('recommend_text')).trim() !== text) return;
+      const decision = result.recommended ? result.recommended.provider+' · '+result.recommended.model
+        : result.decision === 'local' ? 'Local processing' : 'No eligible model profile';
+      const summary = card(decision,[label(result.complexity),
+        'Required capabilities: '+(result.required_capabilities.map(label).join(', ') || 'none'),
+        'Up to '+result.estimated_calls_upper_bound+' model calls',
+        'Input byte floor: '+result.estimated_context_bytes_per_call,
+        'Active at preview: '+result.active.provider+' · '+result.active.model].join('\n'));
+      for (const candidate of result.candidates) summary.append(node('p',[
+        candidate.provider, candidate.model, label(candidate.availability), ...candidate.excluded_by.map(label)
+      ].filter(Boolean).join(' · ')));
+      output.append(summary);
+    });
+  form.oninput = ()=>output.replaceChildren();
+  panel.append(node('p','Checks local profiles and budgets. Use Switch model to change the active selection.'),form,output);
+  return panel;
+}
+
+$('model-recommendation').append(providerRecommendation());
+
+type PlanningRecord = {topic:string; content:string; source:string; version:number; updated:string;
+  expires:string|null; excerpt_truncated:boolean; planning?:{state:string; priority:string; due:string|null; overdue:boolean}};
+
+function privateProjectReview() {
+  const panel = detailsCard('Private project review',true);
+  const output = node('div');
+  const form = makeForm('Review recorded work',[
+    field('project_scope','Exact personal project slug or workspace ID',64),
+    selection('productivity_view','Review type',[
+      ['project progress','Progress'],['next action','Next action'],['project decisions','Decisions']
+    ])
+  ],'Review locally',async (data,form)=>{
+    output.replaceChildren();
+    const scope = String(data.get('project_scope')).trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(scope)) throw new Error('Enter one exact project slug or workspace ID.');
+    const snapshot = JSON.stringify([...data]);
+    const result = await api('productivity/review',{query:data.get('productivity_view')+' @project:'+scope});
+    if (!form.isConnected || !panel.open || $('v-manual').hidden || snapshot !== JSON.stringify([...new FormData(form)])) return;
+    const summary = card('Project '+result.project,'Recorded as of '+result.as_of);
+    const record = (row:PlanningRecord)=>card(row.topic,[row.content+(row.excerpt_truncated ? ' …' : ''),
+      [row.source,'Revision '+row.version,row.updated].join(' · '),
+      ...(row.expires ? ['Expires '+row.expires] : []),
+      ...(row.planning ? [[label(row.planning.state), label(row.planning.priority)+' priority',
+        row.planning.due ? 'Due '+row.planning.due : '', row.planning.overdue ? 'Overdue' : ''].filter(Boolean).join(' · ')] : [])
+    ].join('\n'));
+    if (result.task_counts) summary.append(node('p',Object.entries(result.task_counts)
+      .map(([state,count])=>label(state)+': '+count).join(' · ') || 'No recorded tasks.'));
+    if (result.next_action) {
+      summary.append(node('p','Suggested next action · '+label(result.next_action.action)));
+      if (result.next_action.task) summary.append(record(result.next_action.task));
+    }
+    for (const [title,rows] of [['Projects',result.projects],['Goals',result.goals],['Decisions',result.decisions],['Recent tasks',result.recent_tasks]]) {
+      if (!rows) continue;
+      summary.append(node('h4',title),...rows.map(record));
+      if (!rows.length) summary.append(node('p','No current records.','empty'));
+    }
+    if (result.assessment_tasks) {
+      summary.append(node('h4','Scoped assessment tasks'));
+      for (const task of result.assessment_tasks.records) summary.append(node('p',task.id+' · '+label(task.goal)+' · '+label(task.state)));
+      if (!result.assessment_tasks.records.length) summary.append(node('p','No current authorized tasks.','empty'));
+      if (result.assessment_tasks.truncated) summary.append(node('p','The task window is bounded.'));
+    }
+    output.append(summary);
+  });
+  form.oninput = ()=>output.replaceChildren();
+  panel.ontoggle = ()=>{if (!panel.open) { form.reset(); output.replaceChildren(); }};
+  panel.append(node('p','Read goals, decisions and task progress from owner Memory. Edit records through the local Memory CLI.'),form,output);
+  return panel;
+}
+
 let projects:Project[] = [];
 let projectsOffset = 0;
 let moreProjects = false;
@@ -1027,7 +1116,7 @@ function renderWorkspaces() {
   });
   const details = node('section');
   details.id = 'workspace-details';
-  host.replaceChildren(picker,create,details);
+  host.replaceChildren(picker,create,privateProjectReview(),details);
   if (moreProjects) picker.append(button('More workspaces',()=>void addProjectPage('manual'),'btn ghost'));
   void workspaceDetails();
 }
@@ -1120,10 +1209,8 @@ async function workspaceDetails() {
     const artifactResult = node('p','','empty');
     artifactResult.setAttribute('role','status');
     const importArtifact = makeForm('Import security artifact',[
-      t,selection('format','Artifact format',[
-        ['burp','Burp Suite XML'],['nmap','Nmap XML'],['zap','OWASP ZAP JSON or XML'],
-        ['har','Sanitized HAR'],['sarif','SARIF 2.1.0'],['evidence','Structured evidence JSON']
-      ]),{name:'artifact',label:'Report file (up to 480 KiB)',type:'file',accept:'.xml,.json,.har,.sarif'}
+      t,selection('format','Artifact format',reportFormats),
+      {name:'artifact',label:'Report file (up to 480 KiB)',type:'file',accept:'.xml,.json,.har,.sarif'}
     ],'Import artifact',async (data,form)=>{
       artifactResult.textContent = '';
       const file = data.get('artifact');
@@ -1174,6 +1261,7 @@ async function workspaceDetails() {
       scope,result,
       mutate('plan',[t,field('title','Title'),long('notes','Assessment plan')],'Save assessment plan'),
       mutate('finding',[t,field('title','Title'),long('description','Description')],'Record finding'),
+      artifactReviewPanel(project),mcpPanel(project),
       ...(targets.length ? [assessmentTools(project,targets),importArtifact,artifactResult] : []),
       button('Open project findings',()=>window.soraShow('findings'),'btn ghost')
     );
@@ -1428,7 +1516,7 @@ async function showFinding(project:string,id:string) {
   }
 }
 
-type KnowledgeDocument = {id:string,name:string,share:number};
+type KnowledgeDocument = {id:string,name:string,share:number,lifecycle?:string,version?:string};
 type KnowledgeExcerpt = {citation:string,name:string,heading?:string,version?:string,chunk_id:number,body:string};
 let knowledgeVersion = 0;
 
@@ -1439,6 +1527,174 @@ function encodeFile(file:File):Promise<string> {
     reader.onload = ()=>resolve(String(reader.result).split(',')[1]);
     reader.readAsDataURL(file);
   });
+}
+
+function workspacePanelOpen(panel:HTMLDetailsElement) {
+  return panel.isConnected && panel.open && !$('v-manual').hidden;
+}
+
+const reportFormats:[string,string][] = [['burp','Burp Suite XML'],['nmap','Nmap XML'],
+  ['zap','OWASP ZAP JSON or XML'],['har','Sanitized HAR'],['sarif','SARIF 2.1.0'],['evidence','Structured evidence JSON']];
+
+function artifactReviewPanel(project:string) {
+  const panel = detailsCard('Artifact review',true);
+  const output = node('div');
+  const path = projectPath(project)+'/artifacts/review';
+  let revision = 0;
+  const clear = ()=>{++revision; output.replaceChildren();};
+  const form = makeForm('Preview one artifact',[
+    selection('artifact_kind','Artifact type',[['document','Document or source file'],['image','PNG screenshot'],...reportFormats]),
+    {name:'review_file',label:'Choose artifact',type:'file',
+      accept:'.txt,.md,.json,.html,.htm,.docx,.pdf,.py,.js,.ts,.go,.rs,.java,.c,.h,.cpp,.sql,.yaml,.yml,.toml,.log,.xml,.har,.sarif,.png'},
+    check('approve','I approve a local preview of this file',true)
+  ],'Preview locally',async (data,form)=>{
+    if (!data.has('approve')) return;
+    form.querySelector<HTMLInputElement>('[name=approve]')!.checked = false;
+    clear();
+    const at = revision;
+    const current = ()=>at === revision && workspacePanelOpen(panel) && selectedProject === project;
+    if (!current()) return;
+    const file = data.get('review_file');
+    const kind = String(data.get('artifact_kind'));
+    const max = reportFormats.some(([format])=>format === kind) ? 480*1024 : 512000;
+    if (!(file instanceof File) || !file.size || file.size > max) throw new Error('Choose a file up to '+max+' bytes.');
+    const content = await encodeFile(file);
+    if (!current()) return;
+    const payload = {kind,name:file.name,content,approve:data.has('approve')};
+    const result = await api(path,payload);
+    if (!current()) return;
+    if (result.status !== 'local_metadata') {
+      const preview = card('Local extraction',[label(result.status),'Source SHA-256 '+result.source_sha256,
+        ...(result.truncated ? ['Output limited by the preview bounds.'] : [])].join('\n'));
+      for (const row of result.extracted) preview.append(card(row.title || label(row.kind),row.text));
+      output.append(preview);
+      return;
+    }
+    const image = result.extracted;
+    const preview = card('Local PNG preview',image.width+' × '+image.height+' pixels · Sanitized SHA-256 '+image.sha256);
+    const picture = node('img','','artifact-preview');
+    picture.alt = 'Selected screenshot pixels';
+    picture.width = Math.min(image.width,480);
+    picture.src = 'data:image/png;base64,'+content;
+    preview.append(picture);
+    output.append(preview);
+    const selected:ProviderStatus = await api('provider');
+    if (!current()) return;
+    if (!selected.vision_available) {
+      preview.append(node('p','External image review is unavailable for the active model.','empty'));
+      return;
+    }
+    const review = node('div');
+    const approval = makeForm('Request visual review',[
+      check('approve','Send this sanitized PNG to '+selected.provider+' · '+selected.model,true)
+    ],'Send approved image',async (consent,action)=>{
+      if (!consent.has('approve') || !current()) return;
+      action.reset();
+      review.replaceChildren();
+      const response = await api(path,{...payload,transmit:{workspace:project,sha256:image.sha256,
+        provider:selected.provider,model:selected.model}});
+      if (!current()) return;
+      review.replaceChildren(card('Unverified visual observations',response.visual_observations),
+        card('Unverified interpretation',response.interpretation));
+    });
+    approval.dataset.imageApproval = '';
+    preview.append(node('p','Destination '+selected.provider+' · '+selected.model+
+      '. Remove sensitive pixels before approving. Observations and interpretation are unverified.'),approval,review);
+  });
+  form.oninput = event=>{
+    if (!(event.target as HTMLElement).matches('[name=approve]')) {
+      form.querySelector<HTMLInputElement>('[name=approve]')!.checked = false;
+      clear();
+    }
+  };
+  panel.ontoggle = ()=>{if (!panel.open) { form.reset(); clear(); }};
+  panel.append(node('p','Review excerpts or PNG metadata without adding evidence or indexing a document.'),form,output);
+  return panel;
+}
+
+type McpServer = {server:string; endpoint:string; ipv4:string; snapshot:string; resources:string[]};
+
+function mcpPanel(project:string) {
+  const panel = detailsCard('Read-only MCP resources',true);
+  const catalog = node('div');
+  const path = projectPath(project)+'/mcp';
+  let revision = 0;
+  const load = async ()=>{
+    if (!workspacePanelOpen(panel) || selectedProject !== project) return;
+    const at = ++revision;
+    const current = ()=>at === revision && workspacePanelOpen(panel) && selectedProject === project;
+    catalog.replaceChildren(node('p','Loading approved destinations…','empty'));
+    try {
+      const {servers}:{servers:McpServer[]} = await api(path);
+      if (!current()) return;
+      catalog.replaceChildren();
+      if (!servers.length) catalog.append(node('p','No approved MCP servers are available for this workspace.','empty'));
+      for (const server of servers) {
+        const item = detailsCard(server.server);
+        const discovery = node('div');
+        const resource = node('div');
+        let visit = 0;
+        let selectionVersion = 0;
+        const approval = {server:server.server,snapshot:server.snapshot};
+        item.append(card('Configured destination',[server.endpoint,'Pinned IPv4 '+server.ipv4,'Snapshot '+server.snapshot].join('\n')),
+          makeForm('Discover approved resources',[
+            check('approve','Contact this destination for discovery',true)
+          ],'Discover',async (data,form)=>{
+            if (!current() || !item.open || !data.has('approve')) return;
+            const at = visit;
+            form.reset();
+            discovery.replaceChildren();
+            const result = await api(path+'/discover',{...approval,approve:true});
+            if (!current() || !item.open || at !== visit) return;
+            discovery.append(card('Advertised approved resources',[
+              ...(result.resources.length ? result.resources : ['No approved resources were listed.']),
+              ...(result.has_more ? ['Only the first page was checked.'] : [])
+            ].join('\n')));
+          }),discovery);
+        if (server.resources.length) {
+          const read = makeForm('Read one approved resource',[
+            selection('uri','Exact resource URI',server.resources.map(uri=>[uri,uri])),
+            check('approve','Contact this destination to read the selected URI',true)
+          ],'Read resource',async (data,form)=>{
+            if (!current() || !item.open || !data.has('approve')) return;
+            resource.replaceChildren();
+            const uri = String(data.get('uri'));
+            const at = selectionVersion;
+            form.querySelector<HTMLInputElement>('[name=approve]')!.checked = false;
+            const result = await api(path+'/read',{...approval,uri,approve:true});
+            if (!current() || !item.open || at !== selectionVersion || new FormData(form).get('uri') !== uri) return;
+            const preview = card('Untrusted resource text',result.uri+' · '+result.mime_type);
+            preview.append(node('pre',result.text,'record-content'));
+            resource.append(preview);
+          });
+          read.onchange = event=>{
+            if ((event.target as HTMLElement).matches('select')) {
+              ++selectionVersion;
+              read.querySelector<HTMLInputElement>('[name=approve]')!.checked = false;
+              resource.replaceChildren();
+            }
+          };
+          item.append(read,resource);
+        }
+        item.ontoggle = ()=>{if (!item.open) {
+          ++visit;
+          ++selectionVersion;
+          discovery.replaceChildren(); resource.replaceChildren();
+          item.querySelectorAll('form').forEach(form=>form.reset());
+        }};
+        catalog.append(item);
+      }
+    } catch(error) {
+      if (current()) catalog.replaceChildren(node('p',describe(error),'empty'));
+    }
+  };
+  panel.ontoggle = ()=>{
+    if (panel.open) void load();
+    else { ++revision; catalog.replaceChildren(); }
+  };
+  panel.append(node('p','Discovery and reads require separate approvals. Resource text stays outside chat and evidence.'),
+    button('Refresh approved servers',()=>void load(),'btn ghost'),catalog);
+  return panel;
 }
 
 async function refreshKnowledge() {
@@ -1470,7 +1726,10 @@ async function refreshKnowledge() {
     const list = node('section');
     list.append(node('h3','Approved documents'));
     for (const doc of docs) {
-      const row = card(doc.name,doc.share?'Shared with SORA':'Local search only');
+      const row = card(doc.name,[
+        ...(doc.lifecycle ? ['Indexed pack · '+label(doc.lifecycle),doc.version || ''] : []),
+        doc.lifecycle && doc.lifecycle !== 'current' ? 'Excluded from retrieval' : doc.share ? 'Shared with SORA' : 'Local search only'
+      ].filter(Boolean).join('\n'));
       row.append(button('Delete',async ()=>{
         if (!confirm('Delete '+doc.name+' from the Knowledge Base?')) return;
         try {
@@ -1528,6 +1787,14 @@ async function showSecuritySkills() {
     dialog.close();
     draftChat(text);
   };
+  if (current?.messages.some(message=>message.role === 'assistant' && message.state === 'completed')) {
+    const style = detailsCard('Revise an earlier answer');
+    style.append(node('p','These drafts apply to the latest eligible answer when you send them.'),
+      button('Shorter',()=>draft('Make it shorter.'),'btn ghost'),
+      button('বাংলায়',()=>draft('বাংলায় বলো।'),'btn ghost'),
+      button('En español',()=>draft('En español, por favor.'),'btn ghost'));
+    dialog.insertBefore(style,catalog);
+  }
   const showInspection = ()=>{
     content.replaceChildren(node('h3','Approved local inspections'),
       node('p','Review and grant the exact operation in the local skill CLI before using it here.'));
@@ -1622,14 +1889,21 @@ function knowledgePacks() {
       ],'Preview pack',async (data,form)=>{
         preview.replaceChildren();
         const id = String(data.get('pack'));
-        const pack:Pack = await api('kb/packs/'+encodeURIComponent(id));
+        const listed = packs.find(pack=>pack.id === id);
+        if (!listed) throw new Error('Choose a published pack.');
+        const pack:Pack = listed.freshness === 'reviewed' ? await api('kb/packs/'+encodeURIComponent(id)) : listed;
         if (!panel.isConnected || new FormData(form).get('pack') !== id) return;
         const details = card(label(pack.id),[
           pack.publisher+' · '+pack.source_version, pack.url, 'Notes '+pack.revision+' · '+pack.rights,
           'Reviewed '+pack.reviewed_on+' · Review by '+pack.review_by, 'SHA-256 '+pack.sha256
         ].join('\n'));
-        details.append(node('p',pack.preview,'record-content'));
-        preview.append(details,makeForm('Index reviewed pack',[
+        if (pack.preview) details.append(node('p',pack.preview,'record-content'));
+        preview.append(details);
+        if (pack.freshness !== 'reviewed') {
+          preview.append(node('p','Indexing requires a currently reviewed bundle.','empty'));
+          return;
+        }
+        preview.append(makeForm('Index reviewed pack',[
           check('approve','I approve indexing this reviewed pack',true),
           check('share','Allow quoted excerpts in model context'),
           check('replace','Replace the existing indexed copy, if present')
@@ -1692,6 +1966,7 @@ function assessmentTools(project:string,targets:RecordEntry[]) {
         const context = task ? 'Local task: '+label(task.state)+
           (task.next_capability && !task.checkpoint_changed ? ' · Next: '+label(task.next_capability) : '')+'. ' : '';
         summary.append(node('p',context+finding.handoff.advice));
+        if (task?.checkpoint_changed) summary.append(node('p','Evidence changed since this task checkpoint. Review the current finding.'));
       }
       summary.append(button('Open finding '+finding.finding,()=>void showFinding(project,finding.finding),'btn ghost'));
       for (const id of finding.integrity_failures) summary.append(node('p','Integrity check failed: '+id));
@@ -1716,7 +1991,7 @@ function assessmentTools(project:string,targets:RecordEntry[]) {
     }
   });
   review.oninput = ()=>guidance.replaceChildren();
-  panel.append(review,guidance,reportPanel(path,target));
+  panel.append(review,guidance,reportPanel(project,target));
   return panel;
 }
 
@@ -1749,7 +2024,30 @@ function downloadReport(name:string, content:string, type:string) {
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 
-function reportPanel(path:string,target:Field) {
+type ReportCandidate = {component:string; observed_version:string; candidate_version:string; advisory:string;
+  related_evidence:{finding:string; evidence:string}[]};
+
+function reportProvenance(project:string, findings:{title:string; remediation_candidates:ReportCandidate[];
+  remediation_candidates_without_export_links:number}[]) {
+  const panel = detailsCard('Remediation evidence links');
+  for (const finding of findings) {
+    const links = finding.remediation_candidates.filter(candidate=>candidate.related_evidence.length);
+    const skipped = finding.remediation_candidates_without_export_links;
+    if (!links.length && !skipped) continue;
+    const row = card(finding.title);
+    if (skipped) row.append(node('p',`${skipped} candidates omitted from the export because supporting records were ineligible.`));
+    for (const candidate of links) {
+      row.append(node('p',`${candidate.component} · ${candidate.observed_version} → ${candidate.candidate_version} · ${candidate.advisory}`));
+      for (const link of candidate.related_evidence) row.append(button('Open source finding for evidence '+link.evidence,
+        ()=>void showFinding(project,link.finding),'btn ghost'));
+    }
+    panel.append(row);
+  }
+  return panel.childElementCount > 1 ? panel : null;
+}
+
+function reportPanel(project:string,target:Field) {
+  const path = projectPath(project);
   const panel = node('div');
   const output = node('div');
   const preview = makeForm('Assessment report',[
@@ -1764,6 +2062,8 @@ function reportPanel(path:string,target:Field) {
     if (!form.isConnected || JSON.stringify([...data]) !== JSON.stringify([...new FormData(form)])) return;
     const preview = card('Report draft','Snapshot '+draft.snapshot);
     preview.append(node('pre',draft.markdown,'record-content'));
+    const provenance = reportProvenance(project,draft.report.findings);
+    if (provenance) preview.append(provenance);
     const finalize = makeForm('Approve this report snapshot',[
       check('approve','I reviewed this draft and approve a local export',true)
     ],'Finalize report',async (approval,action)=>{
@@ -1783,6 +2083,7 @@ function reportPanel(path:string,target:Field) {
         throw error;
       }
     });
+    finalize.dataset.reportApproval = '';
     output.append(preview,finalize);
   });
   preview.oninput = ()=>output.replaceChildren();

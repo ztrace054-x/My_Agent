@@ -36,9 +36,11 @@ task database. Assessment task state remains in its existing planner.
 
 ## Request a local review
 
-POST to `/api/v1/productivity/review` with the existing owner session,
-Origin and `X-MY-Agent: 1` checks. This is an API feature; the custom UI has
-not changed. Example request bodies:
+In Workspaces, open **Private project review** and enter the exact project
+slug or workspace ID. The UI sends an explicit project selection and shows
+the review outside chat. API clients can POST to `/api/v1/productivity/review`
+with the existing owner session, Origin and `X-MY-Agent: 1` checks. Example
+request bodies follow.
 
 ```json
 {"query":"Project progress @project:studio"}
