@@ -77,3 +77,5 @@ Append one entry per merged PR; newest last. Status lives here and in [HANDOFF.m
 - Open for review · Persist bounded agent plans and checkpoints in SQLite, fence interrupted execution, and expose explicit recovery and progress controls in finding Analysis. See [Local agent plans](SORA_BACKEND.md#local-agent-plans).
 
 - Open for review · Add owner-approved bounded automation for local task reads with pause, uncertainty checkpoints and synthesis provenance. See [Local agent plans](SORA_BACKEND.md#local-agent-plans).
+
+- Open for review · Add a consent-gated owner-run evaluation for live providers and knowledge connectors, grounded retrieval, Deep Research and approved local workflows. See [Optional owner-run live evaluation](SORA_AGENT_EVALUATION.md#optional-owner-run-live-evaluation).
