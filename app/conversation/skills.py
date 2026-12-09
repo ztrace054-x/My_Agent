@@ -7,7 +7,7 @@ from copy import deepcopy
 
 from .tokenizer import contains_phrase
 from .vulnerability_records import IDENTIFIERS
-from .workspace_tools import PATH_SCHEMA, PROFILES, READ_PERMISSION, metadata
+from .workspace_tools import INSPECTION_PROFILES, PROFILES, READ_PERMISSION, metadata
 
 MAX_GROUNDED_REFERENCE_BYTES = 2000
 GROUNDED_BUDGET = {"sources": 4, "evidence_bytes": 3200, "model_calls": 1, "output_tokens": 768,
@@ -50,7 +50,7 @@ class Registry:
                     or len(set(identifiers)) != len(identifiers)
                     or any(key in self.identifiers for key in identifiers)
                     or (identifiers and not grounded)
-                    or (grounded and ("execution" in entry or entry["dependencies"]
+                    or (grounded and (("execution" in entry and name not in INSPECTION_PROFILES) or entry["dependencies"]
                                       or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,3}", entry["version"])
                                       or len(entry["version"]) > 20))):
                 raise ValueError("invalid grounded skill manifest")
@@ -94,14 +94,15 @@ class Registry:
             tools = [metadata(tool) for tool in entry.get("execution", ())]
             profile = {"tools": tools, "required_permissions": [READ_PERMISSION] if tools else []}
             if tools:
-                profile.update(input_schema=PATH_SCHEMA, output_schema={
+                profile.update(input_schema=tools[0]["input_schema"], output_schema={
                     "type": "object", "required": ["operation", "skill", "status", "steps"],
                     "properties": {"operation": {"type": "string"}, "skill": {"const": name},
                                    "status": {"enum": ["completed", "failed", "cancelled"]},
                                    "steps": {"type": "array", "maxItems": len(tools)}},
                 })
             if entry.get("grounded"):
-                profile.update(mode="grounded-advisory", evidence="shared Knowledge Base and optional public vulnerability cache",
+                profile.update(mode="grounded-advisory", evidence="shared Knowledge Base and optional public vulnerability cache"
+                               + (" and explicitly requested local summary" if tools else ""),
                                budget=GROUNDED_BUDGET)
             results.append(deepcopy(entry | profile))
         return results

@@ -7,6 +7,7 @@ import pytest
 from app.conversation import reasoning
 from app.conversation.evidence import INSUFFICIENT
 from app.conversation.skills import GROUNDED_BUDGET, MAX_GROUNDED_REFERENCE_BYTES, Registry
+from app.conversation.workspace_tools import INSPECTION_PROFILES, READ_PERMISSION
 from test_reasoning import service, turn
 
 
@@ -28,7 +29,7 @@ from test_reasoning import service, turn
     ("Model threats for our document import design", "ডকুমেন্ট আমদানির হুমকি মডেলিং পর্যালোচনা করো",
      "threat-modeling"),
 ])
-def test_each_specialization_is_discoverable_bounded_and_non_executable(english, bengali, skill):
+def test_each_specialization_is_discoverable_bounded_and_advisory_by_default(english, bengali, skill):
     registry = Registry()
     release_paths = (Path(__file__).resolve().parents[1] / "deploy/sora/release-files.txt").read_text().splitlines()
     assert f"config/skills/{skill}/SKILL.md" in release_paths
@@ -37,7 +38,10 @@ def test_each_specialization_is_discoverable_bounded_and_non_executable(english,
         assert (plan.kind, plan.skill) == ("defensive-advisory", skill)
         item, = registry.discover(query)
         assert item["name"] == skill and item["mode"] == "grounded-advisory"
-        assert item["tools"] == item["required_permissions"] == item["dependencies"] == []
+        expected = [INSPECTION_PROFILES[skill]] if skill in INSPECTION_PROFILES else []
+        assert [tool["name"] for tool in item["tools"]] == expected
+        assert item["required_permissions"] == ([READ_PERMISSION] if expected else [])
+        assert item["dependencies"] == []
         assert item["budget"] == GROUNDED_BUDGET
         assert registry.references_for(skill) == []
     assert len(registry.resource(skill).encode()) <= MAX_GROUNDED_REFERENCE_BYTES

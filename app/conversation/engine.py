@@ -15,7 +15,10 @@ from time import monotonic
 from app.security.redaction import redact_evidence
 from .providers import Control, ProviderFailure
 from .operations import event
-from .reasoning import CLARIFY, CLARIFY_SKILL, classify, is_research_request, is_skill_request, prepare, prompt_budget, skill_answer
+from .reasoning import (
+    CLARIFY, CLARIFY_SKILL, ArtifactReview, RequestPlan, classify, is_research_request,
+    is_skill_request, prepare, prompt_budget, skill_answer,
+)
 from .skill_execution import Journal
 from .store import Problem
 from .tool_policy import ToolPolicy
@@ -198,9 +201,15 @@ class Engine:
             if plan.kind in {"clarify", "clarify-skill"}:
                 terminal_text = CLARIFY if plan.kind == "clarify" else CLARIFY_SKILL
                 return
+            artifact = None
             if plan.kind == "approved-skill":
-                terminal_text = skill_answer(self.skill_journal, cid, query, control)
-                return
+                result = skill_answer(self.skill_journal, cid, query, control)
+                if not isinstance(result, ArtifactReview):
+                    terminal_text = result
+                    return
+                artifact = result.evidence
+                plan = RequestPlan("defensive-advisory", "security analysis", skill=result.skill)
+                history = [{"role": "user", "text": result.question}]
             if plan.kind == "deep-research":
                 research = True
                 def progress(stage, message):
@@ -222,7 +231,7 @@ class Engine:
             prompt = prepare(history, plan, self.memory, self.knowledge,
                              history_chars=self.context_chars, budget=self.prompt_bytes,
                              memory_limit=self.memory_limit, memory_budget=self.memory_budget,
-                             knowledge_limit=self.knowledge_limit)
+                             knowledge_limit=self.knowledge_limit, artifact=artifact)
             control.prompt = prompt
             control.memory, control.knowledge = prompt.memory, prompt.knowledge
             control.skill_references = prompt.references
