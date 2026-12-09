@@ -42,6 +42,8 @@ class BrowserProvider(Fixture):
                 control.check()
                 time.sleep(.025)
             yield "and tail"
+        elif history[-1]["text"] == "Edited voice draft":
+            yield "<speak>" + "Long fixture reply. " * 22 + "</speak>"
         else:
             yield from super().stream(history, control)
 
@@ -52,6 +54,7 @@ class AlternateProvider(BrowserProvider):
 
 
 with TemporaryDirectory() as temp:
+    os.environ["SORA_RESEARCH_WEB"] = "0"
     initialize(auth_path(Path(temp) / "fixture.sqlite3"), "synthetic browser fixture password")
     if path_file := os.getenv("SORA_QA_DB_PATH_FILE"):
         Path(path_file).write_text(str(Path(temp) / "fixture.sqlite3"))

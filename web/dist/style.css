@@ -625,7 +625,7 @@ main:not([hidden]),section.chat:not([hidden]){animation:viewIn .45s var(--ease) 
   .bar .chip{padding-inline:7px;font-size:11px}
   .bar svg{width:15px;height:15px}
   .bar .spacer{display:none}
-  #voice-info{margin-left:auto}
+  .composer-actions{margin-inline-start:auto}
 }
 @media(prefers-reduced-motion:reduce){
   .orb-flight{display:none}
@@ -636,8 +636,13 @@ main:not([hidden]),section.chat:not([hidden]){animation:viewIn .45s var(--ease) 
 /* Live forms and stored records use the supplied panel styles. */
 .record-content,.msg{white-space:pre-wrap;overflow-wrap:anywhere}
 .msg a{color:inherit;text-decoration:underline}
-#chat-status:empty,#mNote:empty{display:none}
-#chat-status{margin:0 0 6px}
+#chat-status:empty,#voice-status:empty,#mNote:empty{display:none}
+#chat-status,#voice-status{margin:0 0 6px}
+.composer-actions{display:inline-flex;align-items:center;gap:5px}
+.composer-actions select{font:inherit;font-size:12px;padding:5px}
+#voice-input{touch-action:none;user-select:none}
+.composer-actions .ico:disabled{opacity:.45;cursor:not-allowed;transform:none}
+.composer-actions .ico[aria-pressed=true]{color:var(--neon);border-color:var(--edge);background:var(--raised)}
 select{color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px}
 .field input[type=checkbox]{display:inline;width:auto;margin:0 0 0 8px;accent-color:#a18aff}
 .card form,.card .btn{margin-top:8px}
