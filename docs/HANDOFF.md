@@ -5,6 +5,7 @@ Its browser workspace streams model replies and stores conversations, owner memo
 It supports document-grounded answers and [checksum-bound local artifact inspection](SORA_SKILL_EXECUTION.md#approved-artifact-inspection) alongside the original offline review workflows.
 For authorized bug bounty scope review and redacted reporting, see [the owner workflow](BUG_BOUNTY_WORKFLOW.md).
 For text-only, evidence-grounded application security reviews, see [specialized defensive reviews](SORA_SKILL_EXECUTION.md#specialized-defensive-reviews).
+For opt-in background notes, see [cybersecurity knowledge packs](SORA_KNOWLEDGE_PACKS.md).
 
 ## Repository map
 

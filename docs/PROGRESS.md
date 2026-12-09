@@ -89,3 +89,5 @@ sanitized HAR and structured security logs. The local worker emits typed counter
 with checksum provenance. Conversation-granted operations can explicitly use
 those summaries in the matching grounded skill alongside shared Knowledge Base
 and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md).
+
+- Open for review · Add seven owner-approved [cybersecurity knowledge packs](SORA_KNOWLEDGE_PACKS.md) with source, rights, review dates, and bounded shared retrieval.

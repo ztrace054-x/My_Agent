@@ -1,0 +1,79 @@
+[
+  {
+    "id": "api-resource-limits",
+    "publisher": "OWASP",
+    "source_version": "API Security Top 10 2023, API4",
+    "url": "https://api-security.owasp.org/editions/2023/en/0xa4-unrestricted-resource-consumption/",
+    "revision": "1.0.0",
+    "reviewed_on": "2026-12-09",
+    "review_by": "2027-06-07",
+    "rights": "Original SORA notes; upstream not redistributed",
+    "sha256": "a3fe6918a13c60cdbe729f8767295bfd7423ae24374e9d7abaa3e3363ba92b1c"
+  },
+  {
+    "id": "authenticator-assurance",
+    "publisher": "NIST",
+    "source_version": "SP 800-63B-4, July 2025",
+    "url": "https://pages.nist.gov/800-63-4/sp800-63b.html",
+    "revision": "1.0.0",
+    "reviewed_on": "2026-12-09",
+    "review_by": "2027-06-07",
+    "rights": "Original SORA notes; upstream not redistributed",
+    "sha256": "df04058c3bf0db5c7573039a37b98cca884e623b37a6dfeedac558382a6275d4"
+  },
+  {
+    "id": "dependency-alert-coverage",
+    "publisher": "GitHub",
+    "source_version": "GitHub Docs, unversioned",
+    "url": "https://docs.github.com/en/code-security/reference/supply-chain-security/troubleshoot-dependabot/dependency-graph-errors",
+    "revision": "1.0.0",
+    "reviewed_on": "2026-12-09",
+    "review_by": "2027-06-07",
+    "rights": "Original SORA notes; upstream not redistributed",
+    "sha256": "04ce6ecc6f6769f749ddd4d7d97c61615d81a87ba7c7bcf4644a4b14ce1ea9c8"
+  },
+  {
+    "id": "postgresql-hba",
+    "publisher": "PostgreSQL",
+    "source_version": "PostgreSQL 18, client authentication",
+    "url": "https://www.postgresql.org/docs/18/auth-pg-hba-conf.html",
+    "revision": "1.0.0",
+    "reviewed_on": "2026-12-09",
+    "review_by": "2027-06-07",
+    "rights": "Original SORA notes; upstream not redistributed",
+    "sha256": "243a7c46affa05ddf7c6346961c54f8f65d081f85f178bd490ff1ca70c99658d"
+  },
+  {
+    "id": "secure-code-review",
+    "publisher": "NIST",
+    "source_version": "SP 800-218, SSDF 1.1",
+    "url": "https://csrc.nist.gov/pubs/sp/800/218/final",
+    "revision": "1.0.0",
+    "reviewed_on": "2026-12-09",
+    "review_by": "2027-06-07",
+    "rights": "Original SORA notes; upstream not redistributed",
+    "sha256": "7d847dbc08ebc39e26de39862e81ac06e5200d884a057e4f894d583a0165628b"
+  },
+  {
+    "id": "server-authorization",
+    "publisher": "MITRE CWE",
+    "source_version": "CWE 5.0, CWE-862",
+    "url": "https://cwe.mitre.org/data/definitions/862.html",
+    "revision": "1.0.0",
+    "reviewed_on": "2026-12-09",
+    "review_by": "2027-06-07",
+    "rights": "Original SORA notes; upstream not redistributed",
+    "sha256": "31692adbddf1d4777c3032a06b3bd0f5293b288a406b34827f8949f733d170d3"
+  },
+  {
+    "id": "web-cookie-controls",
+    "publisher": "OWASP",
+    "source_version": "ASVS 5.0.0, V3",
+    "url": "https://asvs.owasp.org/downloads/",
+    "revision": "1.0.0",
+    "reviewed_on": "2026-12-09",
+    "review_by": "2027-06-07",
+    "rights": "Original SORA notes; upstream not redistributed",
+    "sha256": "20a2776085ce8824853d23ec51bf4c480ba908925624f7ae29e1465a97840fa3"
+  }
+]

@@ -9,6 +9,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from . import knowledge_packs
 from .memory import stamp, words
 from .documents import FORMATS, MAX_TEXT, extract
 from .retrieval import (CANDIDATES, compact_evidence, compact_span, configured, excerpt, fused_ranks,
@@ -77,6 +78,17 @@ class Knowledge:
         with path.open("rb") as stream:
             raw = stream.read(MAX_TEXT + 1)
         return self._index(path.name, str(path), raw, share=share, replace=replace, version=version, url=url)
+
+    def ingest_pack(self, ident, *, approve=False, share=False, replace=False):
+        if approve is not True:
+            raise ValueError("Explicit ingestion approval required")
+        if type(share) is not bool or type(replace) is not bool:
+            raise ValueError("Sharing and replacement require explicit boolean settings")
+        entry, raw = knowledge_packs.load(ident)
+        version = (f"{entry['publisher']} {entry['source_version']}; notes {entry['revision']}; "
+                   f"reviewed {entry['reviewed_on']}; review by {entry['review_by']}")
+        return self._index(f"SORA-reference-{ident}.md", f"sora-pack:{ident}", raw,
+                           share=share, replace=replace, version=version, url=entry["url"])
 
     def ingest_upload(self, name, raw, *, approve=False, share=False):
         if approve is not True:

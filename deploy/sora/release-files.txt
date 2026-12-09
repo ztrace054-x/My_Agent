@@ -29,6 +29,7 @@ app/conversation/finding_triage.py
 app/conversation/instructions.py
 app/conversation/knowledge.py
 app/conversation/knowledge_cli.py
+app/conversation/knowledge_packs.py
 app/conversation/memory.py
 app/conversation/memory_cli.py
 app/conversation/operations.py
@@ -68,6 +69,14 @@ app/security/scope.py
 app/security/scope_policy.py
 app/workflows/durable_review.py
 app/workflows/review.py
+config/knowledge-packs/api-resource-limits.md
+config/knowledge-packs/authenticator-assurance.md
+config/knowledge-packs/catalog.json
+config/knowledge-packs/dependency-alert-coverage.md
+config/knowledge-packs/postgresql-hba.md
+config/knowledge-packs/secure-code-review.md
+config/knowledge-packs/server-authorization.md
+config/knowledge-packs/web-cookie-controls.md
 config/phase07.example.json
 config/prompt_profiles/bug-bounty.md
 config/prompt_profiles/deep-research.md
@@ -124,6 +133,7 @@ docs/SORA_BACKEND.md
 docs/SORA_BACKUP_RESTORE.md
 docs/SORA_DEEP_RESEARCH.md
 docs/SORA_FINAL_ACCEPTANCE.md
+docs/SORA_KNOWLEDGE_PACKS.md
 docs/SORA_OPERATIONS.md
 docs/SORA_OWNER_AUTH.md
 docs/SORA_PRODUCTION_ACCEPTANCE.md
