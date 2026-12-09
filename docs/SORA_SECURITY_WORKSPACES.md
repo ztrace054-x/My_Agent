@@ -84,3 +84,75 @@ endpoint. Optional public intelligence comes from exact-ID cache matches.
 All sections have separate UTF-8 context caps. Context resolution stays local,
 and the HTTP route cannot write owner memory or send project context to a
 provider.
+
+## Import security artifacts
+
+Open **Workspaces**, select a project with a registered target, and use
+**Import security artifact**. Select the target ID, report format, and an
+owner-provided UTF-8 file. Browse **Artifact imports** for the import history
+or open **Findings** to see linked evidence. Nmap and HAR entries describe
+observed services and traffic. All imported claims start unreviewed.
+
+| Format | Accepted input | Stored observations |
+| --- | --- | --- |
+| `burp` | Burp Suite issue XML with an `issues` root | Issue title, narrative, reported severity and confidence, and CWE IDs |
+| `nmap` | Nmap XML with an `nmaprun` root | Open port, protocol, and service name for the selected IP |
+| `zap` | OWASP ZAP traditional JSON (`site` array) or XML (`OWASPZAPReport`) | Alert, risk, rule ID, CWE ID, and narrative for the selected site |
+| `har` | Sanitized HAR 1.2 JSON | Distinct HTTP method and response status pairs for the selected host |
+| `sarif` | SARIF 2.1.0 JSON with inline `message.text` results | Rule ID, reported level, and message |
+| `evidence` | Version 1 structured JSON | Owner-supplied title, description, and evidence |
+
+The importers use the [Burp XML export](https://portswigger.net/burp/documentation/desktop/running-scans/reporting/report-settings) and the [ZAP traditional XML format](https://www.zaproxy.org/docs/desktop/addons/report-generation/report-traditional-xml/).
+
+Structured JSON requires exactly these keys and string fields.
+
+```json
+{
+  "version": 1,
+  "findings": [
+    {
+      "title": "Header policy observation",
+      "description": "An owner-provided report recorded an unexpected header.",
+      "evidence": "The synthetic fixture includes the header in its response summary."
+    }
+  ]
+}
+```
+
+The owner-attested target for SARIF and structured JSON is the selected
+registered target. For Burp, Nmap, ZAP, and HAR, only observations with
+an exact canonical hostname or IP match enter that target's records. Nmap
+matches addresses in the report without resolving names.
+
+The importer validates the upload envelope and the fields each adapter reads.
+Files are capped at 480 KiB, with up to 250 normalized observations before host
+filtering, 40 levels of nesting, and 60,000 parser nodes. The parser rejects
+XML entity declarations and never resolves external resources. Submit
+sanitized reports, especially HAR and any free text. The importer keeps
+selected fields, masks recognizable credentials, and drops raw exchanges,
+URL contents, script output, SARIF locations, and filenames. It performs
+no target connections or subprocess calls.
+
+`POST /api/v1/workspaces/{project}/artifacts/import` takes exactly
+`target` (registered target ID), `format` (table key), and `content`
+(Base64 file bytes). The response includes the import `id`, `duplicate`,
+`findings_created`, `evidence_created`, and `skipped` (observations for
+other hosts). A new import returns 201 and an equivalent retry returns 200.
+Invalid files or batches with no matching observations return 400. Inputs
+that exceed size or complexity limits return 413.
+
+`GET /api/v1/workspaces/{project}/artifact_import?after=<seq>` lists import
+manifests. Each manifest identifies the format, target, digest of the
+normalized redacted batch, and linked finding and evidence IDs. The
+transaction reuses exact normalized findings within the target and exact
+evidence text within each finding. Equivalent batches reuse their manifest.
+Each newly created evidence record retains its own text digest. Manifests
+and records use the existing SQLite schema and backup.
+
+Select **Include matching workspace evidence** in **Resolve project context**
+to retrieve project-local excerpts. In **Analysis**, the existing
+`evidence_review` scope grant enables evidence reports and owner review.
+**Load project memory, shared knowledge and cached advisories** resolves
+background references from the existing local retrieval and exact-ID
+vulnerability cache. Reported severity and advisory matches leave the review
+decision to the owner.

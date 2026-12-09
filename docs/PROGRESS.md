@@ -69,3 +69,5 @@ Append one entry per merged PR; newest last. Status lives here and in [HANDOFF.m
 - Open for review · Improve [public advisory cache quality](SORA_VULNERABILITY_INTELLIGENCE.md#offline-cache-evaluation) with version-aware selection, anti-rollback handling and incremental refresh writes.
 
 - Open for review · Improve [terminal write recovery](SORA_OPERATIONS.md#offline-fault-injection-results) with fair local reconciliation, durable outcome preservation, and an offline fault-injection benchmark.
+
+- Open for review · Import owner-supplied security artifacts as redacted, deduplicated workspace findings and evidence with import provenance. See [Import security artifacts](SORA_SECURITY_WORKSPACES.md#import-security-artifacts).

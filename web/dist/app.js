@@ -885,7 +885,7 @@ function makeForm(title       , fields        , label       , complete          
         control.maxLength = 36;
         wrapper.append(suggestions);
       }
-      if (field.type === 'file') control.accept = '.txt,.md,.json,.html,.htm,.docx,.pdf';
+      if (field.type === 'file') control.accept = field.accept ?? '.txt,.md,.json,.html,.htm,.docx,.pdf';
       if (!field.type || field.type === 'search') control.maxLength = field.max ?? 200;
     }
     control.name = field.name;
@@ -1036,7 +1036,13 @@ function recordCard(record            ) {
   const element = card(String(title));
   for (const [key,value] of Object.entries(record.data)) {
     if (['title','name','host'].includes(key)) continue;
-    element.append(node('p',key.replaceAll('_',' ')+': '+String(value),'record-content'));
+    if (record.kind === 'artifact_import' && key === 'records') {
+      for (const link of value                                      ) {
+        element.append(node('p','Finding '+link.finding+' · Evidence '+link.evidence,'record-content'));
+      }
+    } else {
+      element.append(node('p',key.replaceAll('_',' ')+': '+String(value),'record-content'));
+    }
   }
   element.append(node('small',record.created+' · '+record.id,'empty'));
   return element;
@@ -1074,15 +1080,41 @@ async function workspaceDetails() {
       result.replaceChildren(card(outcome.allowed ? 'Within recorded scope' : 'Scope denied',
         describe(new Error(outcome.reason))+(outcome.authorization?' · Authorization '+outcome.authorization:'')));
     });
+    const artifactResult = node('p','','empty');
+    artifactResult.setAttribute('role','status');
+    const importArtifact = makeForm('Import security artifact',[
+      t,selection('format','Artifact format',[
+        ['burp','Burp Suite XML'],['nmap','Nmap XML'],['zap','OWASP ZAP JSON or XML'],
+        ['har','Sanitized HAR'],['sarif','SARIF 2.1.0'],['evidence','Structured evidence JSON']
+      ]),{name:'artifact',label:'Report file (up to 480 KiB)',type:'file',accept:'.xml,.json,.har,.sarif'}
+    ],'Import artifact',async (data,form)=>{
+      artifactResult.textContent = '';
+      const file = data.get('artifact');
+      if (!(file instanceof File) || !file.size || file.size > 480 * 1024) {
+        throw new Error('Choose a report file up to 480 KiB.');
+      }
+      const summary = await api(path+'/artifacts/import',{
+        target:data.get('target'),format:data.get('format'),content:await encodeFile(file)
+      });
+      if (version !== workspaceVersion || !form.isConnected) return;
+      form.reset();
+      artifactResult.textContent = (summary.duplicate ? 'Artifact already imported.' :
+        `${summary.findings_created} findings and ${summary.evidence_created} evidence records added.`) +
+        (summary.skipped ? ` ${summary.skipped} observations for other hosts skipped.` : '');
+      browseRecords();
+    });
     const context = node('div');
     const resolveContext = makeForm('Resolve project context',[
-      field('query','Query',1000),check('include_shared_knowledge','Include shared Knowledge Base excerpts')
+      field('query','Query',1000),check('include_shared_knowledge','Include shared Knowledge Base excerpts'),
+      check('include_evidence','Include matching workspace evidence')
     ],'Resolve context',async data=>{
       const records = await api(path+'/context/resolve',{
-        query:data.get('query'),include_shared_knowledge:data.has('include_shared_knowledge')
+        query:data.get('query'),include_shared_knowledge:data.has('include_shared_knowledge'),
+        include_evidence:data.has('include_evidence')
       });
       context.replaceChildren(
         ...records.notes.map(recordCard),
+        ...(records.evidence ?? []).map(recordCard),
         ...records.memory.map(row=>card(row.topic,row.content)),
         ...records.knowledge.map(row=>card(row.citation+' · '+row.name,row.body))
       );
@@ -1105,13 +1137,14 @@ async function workspaceDetails() {
       scope,result,
       mutate('plan',[t,field('title','Title'),long('notes','Assessment plan')],'Save assessment plan'),
       mutate('finding',[t,field('title','Title'),long('description','Description')],'Record finding'),
+      ...(targets.length ? [importArtifact,artifactResult] : []),
       button('Open project findings',()=>window.soraShow('findings'),'btn ghost')
     );
     const browse = node('section');
     const kind = node('select');
     kind.setAttribute('aria-label','Workspace record type');
     for (const [value,label] of [['history','Audit history'],['target','Registered targets'],['authorization','Written authorizations'],
-      ['revocation','Revocations'],['plan','Assessment plans'],['context','Project notes']]) kind.append(new Option(label,value));
+      ['revocation','Revocations'],['plan','Assessment plans'],['context','Project notes'],['artifact_import','Artifact imports']]) kind.append(new Option(label,value));
     const records = node('div');
     function browseRecords() {
       const page = node('div');
