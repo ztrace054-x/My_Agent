@@ -48,7 +48,9 @@ def test_independent_multilingual_personal_context_benchmark(tmp_path, monkeypat
     with store.tx() as db:
         for owner, project, kind, topic, text, share, source, expires in records:
             ident = str(uuid4())
-            db.execute("INSERT INTO owner_memories VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            db.execute("""INSERT INTO owner_memories
+                (id,owner,project,category,topic,content,normalized,share,source,created,updated,expires,version)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                        (ident, owner, project, kind, topic, text, text.casefold(), share,
                         source, timestamp, timestamp, expires, 1))
             db.executemany("INSERT INTO memory_terms VALUES(?,?)",

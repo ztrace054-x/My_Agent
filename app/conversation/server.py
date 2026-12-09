@@ -24,7 +24,7 @@ from .store import Store, Problem
 from .engine import Engine
 from .instructions import SKILLS
 from .reasoning import DEFENSIVE_REVIEW_SKILLS
-from . import knowledge_packs
+from . import knowledge_packs, productivity
 from .documents import MAX_TEXT
 from .providers import configured_provider, configured_provider_options, ProviderRouter
 from .routing import CLOUD_PROVIDERS
@@ -235,6 +235,8 @@ class Handler(BaseHTTPRequestHandler):
             token = self.server.auth.login(obj["password"])
             return self.reply(200, {"authenticated": True}, session_cookie(token, self.server.secure))
         self.authorize()
+        if path == "productivity/review" and self.command == "POST" and not query:
+            return self.reply(200, productivity.review(self.server.engine, self.body(4096)))
         if path == "workspaces" or path.startswith("workspaces/"):
             return workspace_route(self, self.server.engine, path, query)
         if query and (self.command != "GET" or not (

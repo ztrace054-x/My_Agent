@@ -29,6 +29,9 @@ RECALL_CUES = {
 RECALL_CATEGORY = {fold_intent(cue): kind for kind, cues in RECALL_CUES.items() for cue in cues}
 INFERRED_SOURCE = "owner-inference"
 KEEP_EXPIRY = object()
+PLAN_STATES = ("open", "in_progress", "blocked", "done")
+PLAN_PRIORITIES = ("low", "normal", "high")
+PLAN_FIELDS = {"state", "priority", "due"}
 AUDIT_METADATA = {
     "memory": "TEXT REFERENCES owner_memories(id) ON DELETE CASCADE",
     "revision": "INTEGER",
@@ -88,8 +91,38 @@ def rebuild_term_index(db):
     return count
 
 
+def planning_metadata(previous, changes):
+    if changes is not None and (type(changes) is not dict or changes.keys() - PLAN_FIELDS):
+        raise ValueError("Invalid planning fields")
+    if previous is None and changes is None:
+        return None
+    result = {"state": "open", "priority": "normal", "due": None}
+    if previous is not None:
+        saved = json.loads(previous)
+        if type(saved) is not dict or saved.keys() != PLAN_FIELDS:
+            raise ValueError("Invalid planning fields")
+        result.update(saved)
+    if changes is not None:
+        result.update(changes)
+    if (result["state"] not in PLAN_STATES or result["priority"] not in PLAN_PRIORITIES
+            or (result["due"] is not None and type(result["due"]) is not str)):
+        raise ValueError("Invalid planning status, priority, or deadline")
+    if result["due"] is not None:
+        try:
+            due = datetime.fromisoformat(result["due"])
+            if due.utcoffset() is None:
+                raise ValueError
+            result["due"] = due.astimezone(timezone.utc).isoformat(timespec="microseconds")
+        except (ValueError, OverflowError):
+            raise ValueError("Use an ISO deadline with an explicit timezone") from None
+    return result
+
+
 def initialize_memory(db):
     """Add metadata-only revision links; older aggregate events stay unlinked."""
+    columns = {row[1] for row in db.execute("PRAGMA table_info(owner_memories)")}
+    if "planning" not in columns:
+        db.execute("ALTER TABLE owner_memories ADD COLUMN planning TEXT")
     columns = {row[1] for row in db.execute("PRAGMA table_info(memory_audit)")}
     for name, declaration in AUDIT_METADATA.items():
         if name not in columns:
@@ -152,7 +185,7 @@ class Memory:
                    WHERE owner=? AND memory=? ORDER BY id DESC LIMIT ?""", (self.owner, ident, limit))]
 
     def save(self, category, project, topic, content, *, confirmed=False, share=False,
-             expires=KEEP_EXPIRY, ident=None, version=None, feedback=False, inferred=None):
+             expires=KEEP_EXPIRY, ident=None, version=None, feedback=False, inferred=None, planning=None):
         if confirmed is not True:
             raise ValueError("Owner confirmation required")
         if (type(share) is not bool or type(feedback) is not bool
@@ -180,13 +213,17 @@ class Memory:
         try:
             with self.tx() as db:
                 old = None
-                if ident is not None and (inferred is None or expires is KEEP_EXPIRY):
-                    old = db.execute("SELECT source,expires FROM owner_memories WHERE owner=? AND id=?",
+                if ident is not None:
+                    old = db.execute("SELECT source,expires,planning FROM owner_memories WHERE owner=? AND id=?",
                                      (self.owner, ident)).fetchone()
                 if inferred is None:
                     inferred = bool(old and old["source"] == INFERRED_SOURCE)
                 if expires is KEEP_EXPIRY:
                     expires = old["expires"] if old else None
+                meta = planning_metadata(old["planning"] if old else None, planning)
+                if meta is not None and (category not in {"goal", "task"} or not project or share or inferred):
+                    raise ValueError("Planning metadata requires a private project goal or task")
+                packed = json.dumps(meta, separators=(",", ":")) if meta is not None else None
                 if inferred and (category != "preference" or project or share):
                     raise ValueError("Inferred preferences must stay private and personal")
                 source = INFERRED_SOURCE if inferred else "owner-feedback" if feedback else "owner-cli"
@@ -196,15 +233,18 @@ class Memory:
                     raise ValueError("Unknown workspace")
                 if ident is None:
                     ident=str(uuid.uuid4())
-                    db.execute("INSERT INTO owner_memories VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                        (ident,self.owner,project,category,topic,content,content.casefold(),int(share),source,now,now,expires,1))
+                    db.execute("""INSERT INTO owner_memories
+                        (id,owner,project,category,topic,content,normalized,share,source,created,updated,expires,version,planning)
+                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (ident,self.owner,project,category,topic,content,content.casefold(),int(share),source,
+                         now,now,expires,1,packed))
                     op, revision = "create", 1
                 else:
                     changed = db.execute("""UPDATE owner_memories
-                        SET content=?,normalized=?,share=?,source=?,updated=?,expires=?,version=version+1
+                        SET content=?,normalized=?,share=?,source=?,updated=?,expires=?,planning=?,version=version+1
                         WHERE owner=? AND id=? AND version=? AND category=? AND project=? AND topic=?
                         RETURNING version""",
-                        (content,content.casefold(),int(share),source,now,expires,self.owner,ident,
+                        (content,content.casefold(),int(share),source,now,expires,packed,self.owner,ident,
                          version,category,project,topic)).fetchone()
                     if not changed:
                         raise ValueError("Missing memory, stale version, or mismatched scope")
@@ -247,7 +287,7 @@ class Memory:
         args = [self.owner, project, stamp()]
         if shared:
             # Defense in depth for inconsistent rows and unrecognized provenance.
-            scope += " AND share=1 AND source IN ('owner-cli','owner-feedback')"
+            scope += " AND share=1 AND planning IS NULL AND source IN ('owner-cli','owner-feedback')"
         if category:
             scope += " AND category=?"
             args.append(category)
