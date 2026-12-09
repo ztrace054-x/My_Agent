@@ -134,3 +134,8 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - Open for review · Keep local service readiness independent of model
   configuration, warn separately on unavailable inference, and show approved
   inspection results when model-assisted review cannot start.
+
+- Open for review · Resolve short English/Bengali follow-ups only against
+  eligible recent context. Fence explicit topic changes, redact reused history,
+  and keep missing or over-budget references local. The offline check improved
+  from 3/22 to 22/22 without new provider calls or approval changes.

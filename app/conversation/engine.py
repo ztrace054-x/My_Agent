@@ -210,7 +210,7 @@ class Engine:
             if query == "/kb":
                 terminal_text = "Use /kb followed by a question about your approved knowledge base."
                 return
-            plan = classify(query, has_history=len(history) > 1, prior=history[:-1])
+            plan = classify(query, prior=history[:-1])
             control.category = plan.category
             control.check()
             if plan.kind in {"clarify", "clarify-skill"}:
@@ -264,6 +264,9 @@ class Engine:
                              history_chars=self.context_chars, budget=self.prompt_bytes,
                              memory_limit=self.memory_limit, memory_budget=self.memory_budget,
                              knowledge_limit=self.knowledge_limit, artifact=artifact)
+            if prompt is None:
+                terminal_text = CLARIFY
+                return
             control.prompt = prompt
             control.memory, control.knowledge = prompt.memory, prompt.knowledge
             control.skill_references = prompt.references

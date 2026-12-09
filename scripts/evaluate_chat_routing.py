@@ -52,7 +52,8 @@ CASES = (
     Case("en-underspecified", "Fix this.", "clarify"),
     Case("bn-underspecified", "এটা ঠিক করে দাও।", "clarify"),
     Case("bn-underspecified-debug", "ওটা ডিবাগ করো!", "clarify"),
-    Case("contextual-repair", "Fix this.", "direct", prior=(("user", "The footer is misaligned."),)),
+    Case("contextual-repair", "Fix this.", "direct", prior=(("user", "The footer is misaligned."),
+                                        ("assistant", "The layout rule is the likely cause."))),
     Case("en-advisory-bare", "Security advisory for the Junco component",
          "defensive-advisory", "advisory-analysis"),
     Case("en-advisory-action", "Analyze the security advisory about Junco.",
@@ -119,7 +120,7 @@ def evaluate(knowledge, memory, samples):
         history = [*prior, {"role": "user", "text": case.query}]
         for i in range(samples + 2):
             start = perf_counter_ns()
-            plan = classify(case.query, bool(prior), prior=prior)
+            plan = classify(case.query, prior=prior)
             if i >= 2:
                 timing.append((perf_counter_ns() - start) / 1e6)
         # /research uses a separate pipeline; no prompt or dispatch proxy for it here.
