@@ -11,6 +11,7 @@ The server opens `MY_AGENT_DB`, defaulting to `~/.local/share/my-agent/conversat
 - `chats` — `id`, `title`, `created`.
 - `messages` — `seq`, unique `id`, `chat`, `request`, `role`, `text`, `time`, `state`, `error`, `provider`, `model`. The request and role identify a message within a chat.
 - `events` — `seq`, `message`, `event`, `time`.
+- `agent_tasks` — durable owner-stepped plans in the conversation database. A composite workspace/finding foreign key scopes each record. The service stores the original grants, executor instance, deadline, plan state and budgets, and intermediate checkpoints. Startup adds the table transactionally to existing databases. Paired backups include it, and older backups migrate on restore. See [Local agent plans](SORA_BACKEND.md#local-agent-plans).
 - `model_usage` — `id`, `message`, `attempt_index`, start and finish times, provider/first-byte/app timings, success, context counts, token counts, `external_calls`, `task_category`.
 
 The server and conversation engine write through `app.conversation.store`. Chat deletion removes its messages and events, and usage rows cascade with message deletion. Automatic age-based pruning is unclear. The same backup includes chat and usage. Operational telemetry events are structured logs from `app.conversation.operations`.

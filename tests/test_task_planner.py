@@ -80,3 +80,101 @@ def test_budget_failure_is_terminal(setup, monkeypatch):
     state = planner.action(project, ident, "status", {})
     assert [s["state"] for s in state["steps"]] == ["failed", "skipped"]
     assert state["result"] is None
+
+
+def restart(planner):
+    store = Store(planner.ws.store.path)
+    return TaskPlanner(store, Memory(store.tx), Knowledge(store.tx))
+
+
+def test_restart_resumes_from_checkpoint_with_fresh_approval(setup):
+    planner, project, finding, evidence = setup
+    ident = planner.create(project, dict(goal="research_remediation", finding=finding))["id"]
+    planner.action(project, ident, "approve", {"approve": True})
+    checkpoint = planner.action(project, ident, "advance", {"step": "inspect_evidence"})
+    service = restart(planner)
+    task, = service.list_for_finding(project, finding)
+    assert task["state"] == "interrupted" and task["attempts"] == 1
+    assert task["steps"][0]["state"] == "completed"
+    assert task["output_bytes"] == checkpoint["output_bytes"] > 0
+    with pytest.raises(Problem, match="task_state_conflict"):
+        service.action(project, ident, "approve", {"approve": True})
+    stale_generation = task["generation"]
+    service = restart(service)
+    with pytest.raises(Problem, match="task_state_conflict"):
+        service.action(project, ident, "resume", {"approve": True, "generation": stale_generation})
+    token = {"generation": service.action(project, ident, "status", {})["generation"]}
+    service.action(project, ident, "resume", {"approve": True, **token})
+    with pytest.raises(Problem, match="task_state_conflict"):
+        service.action(project, ident, "advance", {"step": "retrieve_references"})
+    for step in ("retrieve_references", "synthesize"):
+        result = service.action(project, ident, "advance", {"step": step, **token})
+    assert result["attempts"] == result["step_budget"] == 3
+    assert result["result"]["observations"][0]["id"] == evidence["id"]
+    assert restart(service).action(project, ident, "status", {}) == result
+    other = service.ws.create(dict(kind="pentest", name="Separate"))["id"]
+    with pytest.raises(Problem, match="not_found"):
+        service.list_for_finding(other, finding)
+
+
+def test_restart_fences_inflight_step_and_rejects_duplicate(setup, monkeypatch):
+    planner, project, finding, _ = setup
+    ident = planner.create(project, dict(goal="review_evidence", finding=finding))["id"]
+    planner.action(project, ident, "approve", {"approve": True})
+    started, release = Event(), Event()
+    def slow(*args):
+        started.set()
+        assert release.wait(4)
+        return {}
+    monkeypatch.setattr(planner, "_execute", slow)
+    with ThreadPoolExecutor() as pool:
+        future = pool.submit(planner.action, project, ident, "advance", {"step": "inspect_evidence"})
+        assert started.wait(3)
+        with pytest.raises(Problem, match="task_state_conflict"):
+            planner.action(project, ident, "advance", {"step": "inspect_evidence"})
+        service = restart(planner)
+        release.set()
+        with pytest.raises(Problem, match="task_stopped"):
+            future.result()
+    status = service.action(project, ident, "status", {})
+    assert status["error"] == "task_step_outcome_unknown" and status["attempts"] == 1
+    assert status["result"] is None and status["state"] == "failed"
+
+
+def test_expiry_and_changed_scope_after_restart(setup, monkeypatch):
+    planner, project, finding, _ = setup
+    plan = planner.create(project, dict(goal="review_evidence", finding=finding))
+    service = restart(planner)
+    interrupted = service.action(project, plan["id"], "status", {})
+    service.ws.add(project, "authorization", dict(target=plan["target"], written_permission="Replacement",
+           rules_of_engagement="Local review", expires="2099-01-01T00:00:00Z",
+           operations=["assessment_plan", "evidence_review"], approve=True))
+    with pytest.raises(Problem, match="task_authorization_changed"):
+        service.action(project, plan["id"], "resume", {"approve": True, "generation": interrupted["generation"]})
+    plan = service.create(project, dict(goal="review_evidence", finding=finding))
+    monkeypatch.setattr("app.conversation.task_planner.time", lambda: plan["expires"] + 1)
+    assert service.action(project, plan["id"], "status", {})["state"] == "expired"
+    with pytest.raises(Problem, match="task_state_conflict"):
+        service.action(project, plan["id"], "approve", {"approve": True})
+
+
+def test_task_backup_restore_retains_checkpoint(setup, tmp_path):
+    from app.conversation import backup
+    from app.conversation.auth import auth_path, initialize
+    planner, project, finding, _ = setup
+    ident = planner.create(project, dict(goal="review_evidence", finding=finding))["id"]
+    planner.action(project, ident, "approve", {"approve": True})
+    planner.action(project, ident, "advance", {"step": "inspect_evidence"})
+    database = planner.ws.store.path
+    database.chmod(0o600)
+    initialize(auth_path(database), "synthetic task backup password")
+    archive = tmp_path / "archive"
+    backup.create(database, archive)
+    restored = backup.restore(archive, tmp_path / "restored")
+    store = Store(restored["conversation_database"])
+    service = TaskPlanner(store, Memory(store.tx), Knowledge(store.tx))
+    status = service.action(project, ident, "status", {})
+    assert status["state"] == "interrupted"
+    token = {"generation": status["generation"]}
+    service.action(project, ident, "resume", {"approve": True, **token})
+    assert service.action(project, ident, "advance", {"step": "synthesize", **token})["state"] == "completed"

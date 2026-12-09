@@ -1271,6 +1271,54 @@ function triageSection(triage       , project       ) {
   return section;
 }
 
+function findingTasks(path       , finding       ) {
+  const section = card('Agent tasks');
+  const rows = node('div');
+  const status = node('p','','empty');
+  status.setAttribute('role','status');
+  async function refresh() {
+    const tasks = await api(path+'/findings/'+finding+'/tasks');
+    rows.replaceChildren();
+    for (const task of tasks) {
+      const item = card(task.goal.replaceAll('_',' '),task.state.replaceAll('_',' '));
+      item.append(node('p',task.steps.map(step=>step.capability+' · '+step.state).join(' / ')),
+        node('p','Attempts '+task.attempts+'/'+task.step_budget+' · Output '+task.output_bytes+'/'+task.byte_budget+
+          ' bytes · Expires '+new Date(task.expires*1000).toLocaleString()));
+      if (task.error) item.append(node('p',task.error.replaceAll('_',' ')));
+      const token = task.generation ? {generation:task.generation} : {};
+      function action(label       , action       , body       ) {
+        item.append(button(label,async ()=>{
+          try {
+            await api(path+'/tasks/'+task.id+'/'+action,body);
+            await refresh();
+          } catch(error) { status.textContent = describe(error); }
+        },'btn ghost'));
+      }
+      if (task.state === 'awaiting_approval') action('Approve plan','approve',{approve:true});
+      if (task.state === 'interrupted') action('Authorize resume','resume',{approve:true,...token});
+      const next = task.steps.find(step=>step.state==='pending');
+      if (task.state === 'ready' && next) action('Run '+next.capability,'advance',{step:next.capability,...token});
+      if (['awaiting_approval','interrupted','ready','running'].includes(task.state)) action('Cancel task','cancel',{});
+      if (task.state === 'completed') item.append(button('View result',async ()=>{
+        try {
+          const current = await api(path+'/tasks/'+task.id);
+          status.textContent = JSON.stringify(current.result,null,2);
+        } catch(error) { status.textContent = describe(error); }
+      },'btn ghost'));
+      rows.append(item);
+    }
+  }
+  section.append(makeForm('Create task',[selection('goal','Goal',[
+    ['review_evidence','Review evidence'],['research_remediation','Research remediation']
+  ])],'Create plan',async data=>{
+    await api(path+'/tasks',{finding,goal:data.get('goal')});
+    await refresh();
+  }),button('Refresh tasks',()=>void refresh().catch(error=>{status.textContent=describe(error);}),
+    'btn ghost'),status,rows);
+  void refresh().catch(error=>{status.textContent=describe(error);});
+  return section;
+}
+
 async function showFinding(project       ,id       ) {
   if (project !== selectedProject) return;
   const version = ++analysisVersion;
@@ -1316,6 +1364,7 @@ async function showFinding(project       ,id       ) {
     if (report.review) analysis.append(node('p',report.review.reason));
     if (report.review?.risk) analysis.append(node('p','Owner-reported CVSS '+report.review.risk.version+
       ': '+report.review.risk.score+' ('+report.review.risk.severity+')'));
+    host.append(findingTasks(path,id));
     if (report.triage) analysis.append(triageSection(report.triage,project));
     analysis.append(makeForm('Owner review',[
       selection('outcome','Decision',[['inconclusive','Inconclusive'],['false_positive','False positive'],['verified','Verify finding']]),

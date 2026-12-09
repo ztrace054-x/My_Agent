@@ -73,3 +73,5 @@ Append one entry per merged PR; newest last. Status lives here and in [HANDOFF.m
 - Open for review · Import owner-supplied security artifacts as redacted, deduplicated workspace findings and evidence with import provenance. See [Import security artifacts](SORA_SECURITY_WORKSPACES.md#import-security-artifacts).
 
 - Open for review · Add local, version-aware finding triage with cross-tool evidence links, false-positive review signals, priority rationale, and source-listed remediation candidates. See [Finding triage](SORA_SECURITY_WORKSPACES.md#finding-triage).
+
+- Open for review · Persist bounded agent plans and checkpoints in SQLite, fence interrupted execution, and expose explicit recovery and progress controls in finding Analysis. See [Local agent plans](SORA_BACKEND.md#local-agent-plans).

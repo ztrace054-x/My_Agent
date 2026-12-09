@@ -136,6 +136,9 @@ def test_owner_api_and_isolated_context(tmp_path):
         status, task, _ = send("POST", root + "/tasks", body)
         assert status == 201
         task_path = root + "/tasks/" + task["id"]
+        assert send("GET", endpoint + "/tasks")[1][0]["id"] == task["id"]
+        assert send("GET", other + "/findings/" + finding["id"] + "/tasks")[0] == 404
+        assert send("GET", other + "/tasks/" + task["id"])[0] == 404
         assert send("POST", task_path + "/approve", {"approve": True})[0] == 200
         assert send("POST", task_path + "/cancel", {})[0] == 200
         assert send("GET", task_path)[1]["state"] == "cancelled"
