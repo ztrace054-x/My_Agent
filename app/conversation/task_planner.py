@@ -15,6 +15,10 @@ MAX_BYTES = 32768
 TERMINAL = {"completed", "cancelled", "failed", "expired"}
 
 
+def next_pending(plan):
+    return next((step for step in plan["steps"] if step["state"] == "pending"), None)
+
+
 def stop(plan, state, error=None):
     plan["state"] = state
     if error:
@@ -103,6 +107,38 @@ class TaskPlanner:
                 """SELECT json_remove(plan,'$.result') FROM agent_tasks WHERE project=? AND finding=?
                    AND grants=? ORDER BY rowid DESC LIMIT 32""", (project, finding, json.dumps(grants)))]
 
+    def assessment_progress(self, db, project, target, authorization, evidence):
+        """One bounded, read-only projection; never load task outputs or mutate expiry."""
+        if not evidence:
+            return {}
+        placeholders = ",".join("?" for _ in evidence)
+        # Assessment scope has already required the same latest grant for both
+        # operations in this transaction. Compare both saved grant slots.
+        rows = db.execute(f"""
+            SELECT id, finding, json_remove(plan,'$.result') AS summary,
+                   json_extract(checkpoints,'$.inspect_evidence.snapshot') AS snapshot,
+                   json_extract(checkpoints,'$.inspect_evidence.review') AS review
+            FROM agent_tasks WHERE project=? AND finding IN ({placeholders})
+               AND json_extract(plan,'$.target')=? AND grants=? AND expires>? AND active=1
+            ORDER BY rowid DESC LIMIT ?
+        """, (project, *evidence, target, json.dumps([authorization, authorization]), time(), MAX_TASKS))
+        result = {}
+        for row in rows:
+            finding = row["finding"]
+            if finding in result:
+                continue
+            plan = json.loads(row["summary"])
+            window = evidence[finding]
+            prior_review = json.loads(row["review"]) if row["review"] is not None else None
+            result[finding] = {
+                "id": row["id"], "state": plan["state"], "goal": plan["goal"],
+                "next_capability": (next_pending(plan) or {}).get("capability"),
+                "checkpoint_reason": plan.get("checkpoint_reason"),
+                "checkpoint_changed": row["snapshot"] is not None and
+                    (row["snapshot"] != window.snapshot or prior_review != window.review),
+            }
+        return result
+
     @staticmethod
     def _row(db, project, ident):
         row = db.execute("SELECT * FROM agent_tasks WHERE project=? AND id=?", (project, ident)).fetchone()
@@ -184,7 +220,7 @@ class TaskPlanner:
                 return plan
             if action != "advance" or type(body) is not dict or "step" not in body:
                 raise Problem(400, "invalid_task_action")
-            step = next((s for s in plan["steps"] if s["state"] == "pending"), None)
+            step = next_pending(plan)
             if (plan["state"] != "ready" or not step or body != {"step": step["capability"], **generation}
                     or any(dep not in outputs for dep in step["depends_on"])
                     or plan["attempts"] >= plan["step_budget"]):
@@ -200,9 +236,6 @@ class TaskPlanner:
             self._save(db, plan, outputs)
 
         try:
-            if approval and name == "retrieve_references":
-                if self.ws.assessment(project, plan["finding"]) != outputs["inspect_evidence"]:
-                    raise Problem(409, "task_evidence_changed")
             output = self._execute(project, plan, name, outputs)
             size = json_bytes(output)
             if size > MAX_BYTES or plan["output_bytes"] + size > plan["byte_budget"]:
@@ -251,13 +284,14 @@ class TaskPlanner:
         if name == "inspect_evidence":
             return self.ws.assessment(project, plan["finding"])
         report = inputs["inspect_evidence"]
+        if name not in {"retrieve_references", "synthesize"}:
+            raise Problem(400, "unsupported_capability")
+        # Both the manual and owner-approved automated path must use a
+        # current checkpoint before loading any background references.
+        if self.ws.assessment(project, plan["finding"]) != report:
+            raise Problem(409, "task_evidence_changed")
         if name == "retrieve_references":
             return self.ws.references(project, report, self.memory, self.knowledge)
-        if name != "synthesize":
-            raise Problem(400, "unsupported_capability")
-        current = self.ws.assessment(project, plan["finding"])
-        if current != report:
-            raise Problem(409, "task_evidence_changed")
         return dict(finding=report["finding"], hypothesis=report["hypothesis"], status=report["status"],
                     confidence=report["confidence"], observations=report["observations"],
                     integrity_failures=report["integrity_failures"], complete=report["complete"],

@@ -267,3 +267,22 @@ def test_pause_during_automated_read_preserves_checkpoint(setup, monkeypatch):
     assert plan["steps"][1]["state"] == "pending"
     restored = restart(planner).action(project, ident, "status", {})
     assert restored["state"] == "interrupted" and restored["generation"] != plan["generation"]
+
+
+def test_owner_reference_step_rejects_a_stale_review_before_retrieval(setup, monkeypatch):
+    planner, project, finding, _ = setup
+    ident = planner.create(project, {"goal": "research_remediation", "finding": finding})["id"]
+    planner.action(project, ident, "approve", {"approve": True})
+    inspected = planner.action(project, ident, "advance", {"step": "inspect_evidence"})
+    snapshot = inspected["steps"][0]["snapshot"]
+    planner.ws.assessment(project, finding, {"snapshot": snapshot, "outcome": "verified",
+        "reason": "Owner checked the fixture", "approve": True, "cvss_score": None, "cvss_version": None})
+    assert planner.ws.assessment(project, finding)["snapshot"] == snapshot
+    loaded = []
+    monkeypatch.setattr(planner.ws, "references", lambda *_: loaded.append(True) or {})
+    with pytest.raises(Problem, match="task_evidence_changed"):
+        planner.action(project, ident, "advance", {"step": "retrieve_references"})
+    assert not loaded
+    state = planner.action(project, ident, "status", {})
+    assert state["state"] == "failed"
+    assert state["result"] is None

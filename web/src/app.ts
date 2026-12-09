@@ -1663,6 +1663,12 @@ function assessmentTools(project:string,targets:RecordEntry[]) {
       summary.append(node('p',finding.distinct_evidence_in_window+' distinct evidence records · '+
         (finding.owner_decision ? label(finding.owner_decision) : 'Unreviewed')+
         (finding.gaps.length ? ' · '+finding.gaps.map(label).join(', ') : '')));
+      if (finding.handoff) {
+        const task = finding.handoff.task;
+        const context = task ? 'Local task: '+label(task.state)+
+          (task.next_capability && !task.checkpoint_changed ? ' · Next: '+label(task.next_capability) : '')+'. ' : '';
+        summary.append(node('p',context+finding.handoff.advice));
+      }
       summary.append(button('Open finding '+finding.finding,()=>void showFinding(project,finding.finding),'btn ghost'));
       for (const id of finding.integrity_failures) summary.append(node('p','Integrity check failed: '+id));
     }

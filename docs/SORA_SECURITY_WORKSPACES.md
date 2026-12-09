@@ -109,6 +109,20 @@ observation, or owner decision is created, and nothing runs on a target.
   or a new grant invalidates old decisions. Only a current owner decision
   counts as reviewed. An integrity failure, missing evidence, inconclusive
   decision, or incomplete window is visible, not treated as verified.
+- Each finding has a read-only `handoff` with an action cue and, when
+  applicable, the most recent active task for that exact target and current
+  grant. The assessment card displays the cue next to **Open finding**.
+  It can point to attaching an existing artifact, reviewing a paused task,
+  drafting a report, or optionally retaining a private process lesson.
+  Task expiry is checked without writing, and neither checkpoint contents nor
+  resume tokens are returned. Open the finding's existing task controls for
+  any approved action. A conversation inspection grant remains separate.
+- When evidence or the owner decision changes after inspection, the handoff
+  points to cancelling the old task and creating a fresh plan if needed.
+  Manual and workflow reference retrieval and synthesis recheck the full
+  inspection checkpoint before use. Guidance can detect evidence/review drift
+  but is not an approval and does not guarantee that a later step will pass.
+  A fresh approval, current authorization, and existing budgets still apply.
 - Up to five recommendations prioritize evidence integrity and coverage
   gaps, then planning or owner review. Priority is **review order**, not
   vulnerability severity. Snapshot IDs, finding IDs, and failed-evidence

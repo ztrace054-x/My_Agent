@@ -54,6 +54,39 @@ def finding_progress(ident, evidence):
     }
 
 
+def finding_handoff(progress, task):
+    """Explain a next owner action without granting or invoking any capability."""
+    gaps = progress["gaps"]
+    if any(code in gaps for code in ("integrity_failure", "evidence_window_limited")):
+        code, advice = "check_evidence", "Open the finding and review its recorded evidence before continuing."
+    elif "missing_evidence" in gaps:
+        code, advice = "attach_evidence", (
+            "Attach redacted evidence or import an existing approved artifact. "
+            "A local inspection still requires its own conversation grant.")
+    elif task and task["checkpoint_changed"]:
+        code, advice = "replace_stale_task", (
+            "The evidence or owner decision changed. Cancel the old task and create a fresh plan if needed.")
+    elif task and task["state"] == "running":
+        code, advice = "check_task_progress", "Open the finding to check the running task."
+    elif task and task["state"] == "awaiting_approval":
+        code, advice = "review_task_plan", "Open the finding to review and, if appropriate, approve the task plan."
+    elif task and task["state"] == "paused" and task["checkpoint_reason"] == "owner_review_required":
+        code, advice = "review_checkpoint", (
+            "Open the finding and review the uncertain evidence before deciding whether to continue.")
+    elif task and task["state"] in {"paused", "interrupted"}:
+        code, advice = "review_resume", "Open the finding to review the checkpoint before authorizing a resume."
+    elif task and task["state"] == "ready":
+        code, advice = "review_next_step", "Open the finding to review the next local task step."
+    elif gaps or progress["owner_decision"] is None:
+        code, advice = "review_finding", "Open the finding and record a decision on the current evidence snapshot."
+    elif progress["owner_decision"] == "verified":
+        code, advice = "draft_or_retain", (
+            "Draft the target report or, if useful, approve a private process lesson in the finding.")
+    else:
+        code, advice = "draft_report", "If ready, draft the target report with the recorded decision."
+    return {"code": code, "advice": advice, "task": task}
+
+
 def summarize(findings, *, truncated, current_plan):
     steps = [(row["gaps"][0], row["finding"]) for row in findings if row["gaps"]]
     if truncated:
