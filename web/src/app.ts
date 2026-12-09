@@ -156,11 +156,11 @@ async function loadHistory(reset=true) {
   renderHistory();
 }
 
-function renderProvider() {
+function renderProvider(selection?:string) {
   const select = $<HTMLSelectElement>('provider-select');
   const choices = provider?.available ?? [];
   select.replaceChildren(...choices.map(item=>new Option(item.provider+' · '+item.model,item.provider)));
-  select.value = provider?.provider ?? '';
+  select.value = selection && choices.some(item=>item.provider === selection) ? selection : (provider?.provider ?? '');
   select.disabled = switching || !choices.length;
   $('modelName').textContent = 'SORA · '+(provider?.model || 'Provider unavailable');
   if (provider?.state && provider.state !== 'LIVE') $('modelName').append(' · '+provider.state);
@@ -168,10 +168,12 @@ function renderProvider() {
 }
 
 async function loadProvider() {
+  const previous = provider;
   const observed = await api('provider');
-  if (!switching) {
+  if (!switching && provider === previous) {
+    const selection = $<HTMLSelectElement>('provider-select').value;
     provider = observed;
-    renderProvider();
+    renderProvider(selection === previous?.provider ? undefined : selection);
   }
 }
 

@@ -73,9 +73,32 @@ export async function checkWorkspaceCapabilities({js,until,expand,submit,click,f
   await submit(artifact,{approve:true});
   await until(`${workspaceText}.includes('External image review is unavailable for the active model.')`);
   assert(posts('/artifacts/review').every(entry=>!entry.body.transmit));
+  await js(`(() => {
+    const fetchProvider = window.fetch;
+    window.fetch = async (url, options) => {
+      const response = await fetchProvider(url, options);
+      if (String(url) === '/api/v1/provider' && !options?.method) {
+        window.fetch = fetchProvider;
+        await new Promise(resolve => { window.releaseProviderRefresh = resolve; });
+      }
+      return response;
+    };
+  })()`);
   await navigate('models');
+  await until("typeof window.releaseProviderRefresh === 'function'");
   await until("!document.querySelector('#mSave').disabled");
   await fill('#provider-select','OpenAI');
+  await js(`(() => {
+    const select = document.querySelector('#provider-select');
+    const observer = new MutationObserver(() => {
+      observer.disconnect();
+      window.providerRefreshed = true;
+    });
+    observer.observe(select,{childList:true});
+    window.releaseProviderRefresh();
+  })()`);
+  await until("window.providerRefreshed");
+  assert.equal(await js("document.querySelector('#provider-select').value"),'OpenAI');
   await click('#mSave');
   await until("document.querySelector('#modelName').textContent.includes('fixture-vision')");
   await navigate('manual');
