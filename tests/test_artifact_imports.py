@@ -200,6 +200,8 @@ def test_owner_api_retrieval_and_reporting(tmp_path, monkeypatch):
         status, report, _ = send("GET", report_path + "/report")
         assert status == 200 and report["status"] == "unreviewed"
         assert report["integrity_failures"] == []
+        assert report["triage"]["applicability"] == "indeterminate"
+        assert report["triage"]["identifiers"] == ["CVE-2024-12345"]
         assert report["observations"][0]["id"] == link["evidence"]
         assert result["id"] in report["observations"][0]["source"]
         query = {"query": "header configuration", "include_evidence": True, "include_shared_knowledge": False}
@@ -213,6 +215,9 @@ def test_owner_api_retrieval_and_reporting(tmp_path, monkeypatch):
         assert cache.store(advisory.source, advisory.id, [advisory], time())
         monkeypatch.setenv(CACHE_ENV, str(cache_path))
         refs = send("POST", report_path + "/references", {})[1]
+        _, report, _ = send("GET", report_path + "/report")
+        assert report["triage"]["advisories"][0]["id"] == advisory.id
+        assert report["triage"]["applicability"] == "indeterminate"
         assert refs["knowledge"]
         assert refs["intelligence"][0]["excerpt"] == advisory.summary
     finally:

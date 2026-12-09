@@ -11,7 +11,8 @@ import os
 import re
 
 from .artifact_adapters import MAX_ARTIFACT_BODY
-from .artifact_imports import attach, request_data
+from .artifact_imports import attach, request_data, valid_evidence
+from .finding_triage import assess, imported_observation
 from .memory import PROJECT_SCOPE, memory_excerpt, words
 from .retrieval import excerpt, json_bytes, pack_evidence
 from .store import Problem, now, uid
@@ -254,7 +255,7 @@ class Workspaces:
             result = attach(db, project, target, kind, matched)
             return result | {"skipped": len(rows) - len(matched)}
 
-    def assessment(self, project, ident, decision=None):
+    def assessment(self, project, ident, decision=None, *, triage=False):
         with self.store.tx(write=decision is not None) as db:
             finding = self._record(db, project, ident, "finding")
             scope = self._scope(db, project, finding["parent"], "evidence_review")
@@ -265,17 +266,25 @@ class Workspaces:
                     """SELECT * FROM security_records WHERE project=? AND kind=? AND parent=?
                        ORDER BY seq DESC LIMIT ?""", (project, kind, parent, limit))]
             rows = attached(ident, "evidence", 41)
-            facts, failed, seen = [], [], {}
+            facts, failed, seen, own_text, own_imports = [], [], {}, [], []
             for row in rows[:40]:
                 data = row["data"]
-                digest = sha256(data["text"].encode()).hexdigest()
-                if digest != data["sha256"]:
+                if not valid_evidence(data):
                     failed.append(row["id"])
                     continue
-                facts.append(dict(id=row["id"], source=redact_evidence(data.get("source", data["name"])),
-                                  created=row["created"], sha256=digest, duplicate_of=seen.get(digest),
-                                  excerpt=redact_evidence(data["text"])[:320]))
-                seen.setdefault(digest, row["id"])
+                digest = data["sha256"]
+                evidence_key = data.get("component_sha256", digest)
+                fact = dict(id=row["id"], source=redact_evidence(data.get("source", data["name"])),
+                            created=row["created"], sha256=digest, duplicate_of=seen.get(evidence_key),
+                            excerpt=redact_evidence(data["text"])[:320])
+                if "component_sha256" in data:
+                    fact["component_sha256"] = evidence_key
+                facts.append(fact)
+                seen.setdefault(evidence_key, row["id"])
+                if triage:
+                    own_text.append(data["text"])
+                    if observation := imported_observation(finding, row):
+                        own_imports.append(observation)
             snapshot = sha256(json.dumps([facts, failed, scope["authorization"]]).encode()).hexdigest()
             complete = len(rows) <= 40
             reviews = attached(ident, "review", 1)
@@ -297,22 +306,37 @@ class Workspaces:
                                  "risk": asdict(risk) if risk else None}
                 db.execute("""INSERT INTO security_records(project,id,kind,parent,data,created)
                               VALUES(?,?,?,?,?,?)""", (project, uid(), "review", ident, json.dumps(review), now()))
-            related = []
-            for other in attached(finding["parent"], "finding", 20):
+            related, other_imports = [], []
+            others = attached(finding["parent"], "finding", 21 if triage else 20)
+            candidates_complete = len(others) <= 20
+            for other in others[:20]:
                 if other["id"] == ident:
                     continue
-                for item in attached(other["id"], "evidence", 10):
-                    data = item["data"]
-                    if data["sha256"] in seen and sha256(data["text"].encode()).hexdigest() == data["sha256"]:
-                        related.append(dict(finding=other["id"], evidence=item["id"], matches=seen[data["sha256"]]))
-                        break
+                candidates = attached(other["id"], "evidence", 11 if triage else 10)
+                candidates_complete &= len(candidates) <= 10
+                matched = False
+                for item in candidates[:10]:
+                    if not valid_evidence(item["data"]):
+                        continue
+                    if triage and (observation := imported_observation(other, item)):
+                        other_imports.append(observation)
+                    key = item["data"].get("component_sha256", item["data"]["sha256"])
+                    if key in seen and not matched:
+                        related.append(dict(finding=other["id"], evidence=item["id"], matches=seen[key]))
+                        matched = True
+                        if not triage:
+                            break
             profile = "bug-bounty" if self._project(db, project)["kind"] == "bug_bounty" else "penetration-testing"
-            return dict(finding=ident, hypothesis=redact_evidence(finding["data"]["description"]),
-                        observations=facts, integrity_failures=failed, complete=complete, related=related,
-                        snapshot=snapshot, status=review["outcome"] if review else "unreviewed",
-                        confidence="owner_verified" if review and review["outcome"] == "verified"
-                        else "limited" if seen and not failed else "insufficient",
-                        review=review, guidance=domain_instructions(profile))
+            report = dict(finding=ident, hypothesis=redact_evidence(finding["data"]["description"]),
+                          observations=facts, integrity_failures=failed, complete=complete, related=related,
+                          snapshot=snapshot, status=review["outcome"] if review else "unreviewed",
+                          confidence="owner_verified" if review and review["outcome"] == "verified"
+                          else "limited" if seen and not failed else "insufficient",
+                          review=review, guidance=domain_instructions(profile))
+        if triage:
+            report["triage"] = assess(finding, own_text, own_imports, other_imports, review,
+                                      complete and candidates_complete and not failed)
+        return report
 
     def references(self, project, report, memory, knowledge):
         query_text = report["hypothesis"][:1000].strip()
@@ -403,7 +427,7 @@ def route(handler, engine, path, query):
                 return handler.reply(200, engine.planner.action(project, task[1], task[2], handler.body()))
         if item := re.fullmatch(r"findings/(" + ID + r")/(report|review|references)", resource or ""):
             if method == "GET" and item[2] == "report":
-                return handler.reply(200, workspaces.assessment(project, item[1]))
+                return handler.reply(200, workspaces.assessment(project, item[1], triage=True))
             if method == "POST" and item[2] == "references":
                 report = workspaces.assessment(project, item[1])
                 return handler.reply(200, workspaces.references(project, report, engine.memory, engine.knowledge))
