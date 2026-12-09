@@ -3,6 +3,7 @@ export type Conversation = {id:string, title:string, created?:string, updated?:s
 export type ProviderStatus = {state:string, provider:string, model:string, available?:{provider:string, model:string}[]};
 
 const workspace = new AbortController();
+export const sessionSignal = workspace.signal;
 
 export class ApiError extends Error {
   readonly status:number;

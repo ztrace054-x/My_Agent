@@ -76,14 +76,19 @@
     <div class="composer">
       <textarea id="input" maxlength="4000" rows="2" placeholder="Ask SORA anything…" aria-label="Your message"></textarea>
       <p id="chat-status" class="empty" role="status"></p>
+      <p id="voice-status" class="empty" role="status"></p>
       <div class="bar">
         <button class="ico" id="attach" aria-label="Add to Knowledge Base" title="Add to Knowledge Base"><svg viewBox="0 0 24 24"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7-7l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg></button>
         <button class="chip" data-mode="reasoning" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V16h8v-1.3A7 7 0 0 0 12 2z"/></svg>Reasoning</button>
         <button class="chip" data-mode="research" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>Deep Research</button>
         <span class="spacer"></span>
-        <button class="ico" id="voice-info" aria-label="Voice input unavailable" title="Voice input unavailable"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
-        <button class="chip" id="stop" hidden>Stop</button>
-        <button class="send" id="send" disabled aria-label="Send"><svg viewBox="0 0 24 24"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/></svg></button>
+        <div class="composer-actions">
+          <select id="voice-language" aria-label="Voice language"><option value="en">English</option><option value="bn" lang="bn">বাংলা</option></select>
+          <button class="ico" id="voice-input" type="button" disabled aria-pressed="false" aria-label="Hold to dictate" aria-describedby="voice-status" title="Hold to dictate locally with pointer, Space, or Enter"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+          <button class="ico" id="voice-read" type="button" disabled aria-pressed="false" aria-label="Read last reply" aria-describedby="voice-status" title="Read last reply"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5L6 9H3v6h3l5 4zM15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12"/></svg></button>
+          <button class="chip" id="stop" hidden>Stop</button>
+          <button class="send" id="send" disabled aria-label="Send"><svg viewBox="0 0 24 24"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/></svg></button>
+        </div>
       </div>
     </div>
   </main>

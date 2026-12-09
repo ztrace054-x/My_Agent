@@ -23,11 +23,34 @@ assets run without Node.
   paste its ID from Workspace records. Resolve project context here to
   inspect notes and scoped memory, optionally with shared Knowledge Base
   matches. Review findings and attach text evidence in **Findings**.
-- Voice, automated finding analysis, and active target testing are unavailable.
+- Automated finding analysis and active target testing are unavailable.
   Workspace context is resolved separately from chat.
 
 See [Deep Research](../docs/SORA_DEEP_RESEARCH.md) and
 [Security Workspaces](../docs/SORA_SECURITY_WORKSPACES.md) for backend behavior.
+
+## Voice in AI Chat
+
+Select **English** or **বাংলা** in the composer. Hold the microphone button
+with a pointer, Space, or Enter, then release to finish. Review and edit the
+transcript in the message box before choosing Send. The same chat provider,
+context approval, stream, and Stop control apply after you send the text.
+The microphone stops after at most 30 seconds. Escape, leaving chat, or
+losing page focus cancels the capture and discards unfinished dictation.
+
+**Read last reply** speaks the most recent completed assistant reply in the
+open conversation. Press the same button again or Escape to stop. Playback
+also stops when chat or the owner session closes. The language setting
+selects a speech recognizer and voice. It does not translate messages.
+
+Use an HTTPS or loopback origin. Dictation requires a browser with verified
+on-device recognition, an installed language pack, and microphone permission.
+Playback needs a device voice marked local for the selected language. These
+capabilities are detected independently, and missing capabilities are disabled
+in the composer. Install supported language packs and voices in the browser
+or OS and reopen chat to check again. SORA does not install packs, capture or
+store audio files, or offer external voice processing. Only text you send
+becomes a chat message.
 
 ## Development and integration QA
 
@@ -43,3 +66,6 @@ Chromium profile with local remote debugging enabled on port 9222. Run
 `node web/qa/conversation.mjs` from the repository root. Override
 `SORA_QA_PORT` and `SORA_QA_DEBUG_PORT` when using other ports. This runs
 against a temporary database, fixture providers, and a one-file local inspection grant.
+Voice checks inject browser speech doubles to exercise hold and release, draft
+editing, language and local-service gating, permission denial, and playback
+cancellation. They require neither microphone access nor an installed voice.

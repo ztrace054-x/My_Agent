@@ -3,6 +3,7 @@
 
 
 const workspace = new AbortController();
+export const sessionSignal = workspace.signal;
 
 export class ApiError extends Error {
            status       ;

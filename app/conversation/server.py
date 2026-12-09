@@ -32,7 +32,7 @@ from .operations import configure, event
 from .security_workspaces import route as workspace_route
 
 ASSETS=Path(__file__).resolve().parents[2]/"web/dist"
-TYPES={"index.html":"text/html","style.css":"text/css","app.js":"text/javascript","live.js":"text/javascript","manrope.woff2":"font/woff2","hind-siliguri-400.woff2":"font/woff2",
+TYPES={"index.html":"text/html","style.css":"text/css","app.js":"text/javascript","live.js":"text/javascript","voice.js":"text/javascript","manrope.woff2":"font/woff2","hind-siliguri-400.woff2":"font/woff2",
        "hind-siliguri-500.woff2":"font/woff2","hind-siliguri-600.woff2":"font/woff2"}
 ROOT="/api/v1/"
 ID=r"[a-f0-9-]{36}"

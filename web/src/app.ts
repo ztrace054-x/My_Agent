@@ -1,5 +1,6 @@
-import {api, ApiError, endSession, follow, requestId} from './live.js';
+import {api, ApiError, endSession, follow, requestId, sessionSignal} from './live.js';
 import type {Conversation, Message, ProviderStatus} from './live.js';
+import {ChatVoice} from './voice.js';
 
 declare global {
   interface Window {
@@ -30,6 +31,23 @@ let request: {chat:string,text:string,id:string}|null = null;
 let historyOffset = 0;
 let moreChats = false;
 
+const voice = new ChatVoice({
+  input, mic:$<HTMLButtonElement>('voice-input'), read:$<HTMLButtonElement>('voice-read'),
+  language:$<HTMLSelectElement>('voice-language'), status:$('voice-status'),
+  allowed:()=>!$('sora-app').inert && !$('v-chat').hidden && !document.hidden && !busy && !switching,
+  reply:()=>current?.messages.findLast(message=>message.role === 'assistant' && message.state === 'completed' && message.text.trim())?.text ?? '',
+  stateChanged:state=>{
+    if (state === 'starting') setOrb('processing','Starting microphone');
+    else if (state === 'listening') setOrb('processing','Listening');
+    else if (state === 'ready') setOrb('processing','Release to finish');
+    else if (state === 'transcribing') setOrb('processing','Transcribing');
+    else if (state === 'speaking') setOrb('responding','Speaking');
+    else setOrb('idle');
+    syncChat();
+  },
+});
+sessionSignal.addEventListener('abort',()=>voice.cancel());
+
 function describe(error:unknown) {
   return (error instanceof Error ? error.message : 'Service unavailable').replaceAll('_',' ');
 }
@@ -51,6 +69,7 @@ function button(text:string, action:()=>void, className='btn') {
 function showView(view:string) {
   if (!views.includes(view)) return;
   for (const name of views) $('v-'+name).hidden = name !== view;
+  if (view !== 'chat') voice.cancel();
   $('sora-app').dataset.screen = view;
   $('history').classList.remove('history-open');
   window.soraMenuSync?.(view);
@@ -59,6 +78,7 @@ function showView(view:string) {
     else selector.removeAttribute('aria-current');
   }
   if ($('sora-app').inert) return;
+  if (view === 'chat') void voice.refresh();
   if (view === 'findings' || view === 'manual') void loadProjects(view);
   if (view === 'knowledge') void refreshKnowledge();
   if (view === 'models' && !switching) void loadProvider().catch(error=>notice(describe(error)));
@@ -69,6 +89,7 @@ for (const item of document.querySelectorAll<HTMLButtonElement>('[data-view]')) 
 }
 
 async function signOut() {
+  voice.cancel();
   try {
     await api('auth/logout',{});
     endSession();
@@ -78,14 +99,14 @@ async function signOut() {
   }
 }
 
-function setOrb(state:string) {
+function setOrb(state:string, label=state) {
   $('v-chat').dataset.orbState = state;
   $('orb-status').hidden = state === 'idle';
-  $('orb-status').textContent = state === 'idle' ? '' : state;
+  $('orb-status').textContent = state === 'idle' ? '' : label;
 }
 
 function syncChat() {
-  $<HTMLButtonElement>('send').disabled = busy || switching || !provider || !input.value.trim();
+  $<HTMLButtonElement>('send').disabled = busy || switching || voice.capturing || !provider || !input.value.trim();
   $<HTMLButtonElement>('new').disabled = busy;
   for (const id of ['rename-chat','delete-chat']) {
     const action = $<HTMLButtonElement>(id);
@@ -95,6 +116,7 @@ function syncChat() {
   $<HTMLButtonElement>('stop').hidden = !messageId;
   input.readOnly = sending;
   $<HTMLButtonElement>('mSave').disabled = busy || switching || !provider;
+  voice.sync();
 }
 
 function renderHistory() {
@@ -254,6 +276,7 @@ async function watch(id:string) {
 
 async function openChat(id?:string) {
   if (busy) return;
+  voice.cancel();
   busy = true;
   syncChat();
   $('chat-status').textContent = '';
@@ -295,7 +318,7 @@ function chatText(text:string) {
 }
 
 async function send() {
-  if (busy || switching || !provider || !input.value.trim()) return;
+  if (busy || switching || voice.capturing || !provider || !input.value.trim()) return;
   const text = chatText(input.value.trim());
   if (text.length > 4000) {
     $('chat-status').textContent = 'The message and mode prefix must fit within 4,000 characters.';
@@ -304,6 +327,7 @@ async function send() {
   const selected = provider.provider;
   const cloud = ['Gemini', 'GroqCloud', 'OpenAI'].includes(selected);
   if (cloud && !confirm('Approve sending this request and applicable conversation context to '+selected+'? Deep Research may also search Wikipedia if enabled on the server.')) return;
+  voice.cancel();
   busy = true;
   sending = true;
   $('chat-status').textContent = '';
@@ -369,6 +393,7 @@ $('rename-chat').onclick = async ()=>{
 };
 $('delete-chat').onclick = async ()=>{
   if (!current || busy || !confirm('Delete this conversation and its messages?')) return;
+  voice.cancel();
   const id = current.id;
   busy = true;
   syncChat();
@@ -412,7 +437,7 @@ document.querySelector('#welcome h1')!.textContent = (hour<5?'Good night':hour<1
     document.body.classList.remove('sora-locked');app.inert=false;app.removeAttribute('aria-hidden');
     show('dashboard');void refreshHome();requestAnimationFrame(()=>(app.querySelector('.sora-menu-mark') || app.querySelector('.logo')).focus({preventScroll:true}));
   };
-  window.lockSora=()=>{app.inert=true;app.setAttribute('aria-hidden','true');document.body.classList.add('sora-locked');panel(false);};
+  window.lockSora=()=>{app.inert=true;voice.cancel();app.setAttribute('aria-hidden','true');document.body.classList.add('sora-locked');panel(false);};
   window.soraShow=(view)=>{panel(false);show(view);};
   function openChat(mode){
     document.querySelectorAll('.chip[data-mode]').forEach(b=>{const on=mode===b.dataset.mode;if(on!==(b.getAttribute('aria-pressed')==='true'))b.click()});
@@ -430,7 +455,6 @@ document.querySelector('#welcome h1')!.textContent = (hour<5?'Good night':hour<1
   document.getElementById('log-out').addEventListener('click',()=>signOut());
   document.getElementById('chat-help').addEventListener('click',()=>void showSecuritySkills());
   document.getElementById('attach').addEventListener('click',()=>window.soraShow('knowledge'));
-  document.getElementById('voice-info').addEventListener('click',()=>notice('Voice input is unavailable.'));
   // Restore the dashboard label and active rail state at initial load.
   show('dashboard');
 })();

@@ -166,6 +166,7 @@ web/dist/live.js
 web/dist/manrope-OFL.txt
 web/dist/manrope.woff2.b64
 web/dist/style.css
+web/dist/voice.js
 web/package-lock.json
 web/package.json
 web/src/app.ts

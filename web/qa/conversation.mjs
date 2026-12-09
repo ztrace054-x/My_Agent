@@ -3,14 +3,15 @@ import {fileURLToPath} from 'node:url';
 import {mkdtemp, readdir, readFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {checkVoice, installVoiceFixture} from './voice.mjs';
 const debugPort=process.env.SORA_QA_DEBUG_PORT || '9222';
 const appPort=process.env.SORA_QA_PORT || '8001';
 let pages=[];
 for(let i=0;i<100&&!pages.length;i++){try{pages=(await(await fetch('http://127.0.0.1:'+debugPort+'/json/list')).json()).filter(target=>target.type==='page' && !target.url.startsWith('chrome-extension:'))}catch{} await new Promise(r=>setTimeout(r,200));}
 const ws=new WebSocket(pages[0].webSocketDebuggerUrl);
 await new Promise(r=>ws.onopen=r);
-let id=0;const pending=new Map(),urls=new Set(),errors=[],policyErrors=[];
-ws.onmessage=({data})=>{const msg=JSON.parse(data);if(msg.id){pending.get(msg.id)(msg);pending.delete(msg.id)}if(msg.method==='Network.requestWillBeSent')urls.add(msg.params.request.url);if(msg.method==='Log.entryAdded' && msg.params.entry.source==='security')policyErrors.push(msg.params.entry.text);if(msg.method==='Runtime.exceptionThrown')errors.push(msg.params.exceptionDetails.text);};
+let id=0,messagePosts=0;const pending=new Map(),urls=new Set(),errors=[],policyErrors=[];
+ws.onmessage=({data})=>{const msg=JSON.parse(data);if(msg.id){pending.get(msg.id)(msg);pending.delete(msg.id)}if(msg.method==='Network.requestWillBeSent'){const {url,method}=msg.params.request;urls.add(url);if(method==='POST'&&/\/conversations\/[^/]+\/messages$/.test(url))messagePosts++;}if(msg.method==='Log.entryAdded' && msg.params.entry.source==='security')policyErrors.push(msg.params.entry.text);if(msg.method==='Runtime.exceptionThrown')errors.push(msg.params.exceptionDetails.text);};
 async function cmd(method,params={}){const key=++id;const result=new Promise(r=>pending.set(key,r));ws.send(JSON.stringify({id:key,method,params}));const msg=await result;if(msg.error)throw Error(JSON.stringify(msg.error));return msg.result;}
 async function js(expression){const r=await cmd('Runtime.evaluate',{expression,returnByValue:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);return r.result.value;}
 async function until(e){for(let i=0;i<60;i++){if(await js(e))return;await new Promise(r=>setTimeout(r,80));}throw Error('Timeout '+e+' at '+await js('location.href')+' '+JSON.stringify(errors));}
@@ -55,6 +56,8 @@ try {
   await cmd('Network.enable');
   await cmd('Runtime.enable');
   await cmd('Log.enable');
+  await cmd('Page.enable');
+  await cmd('Page.addScriptToEvaluateOnNewDocument',{source:`(${installVoiceFixture.toString()})();`});
   await size(1366,860);
   await cmd('Page.navigate',{url:origin+'/'});
   await until("!!document.querySelector('.se-pull')");
@@ -83,6 +86,7 @@ try {
   await click('#orb-popover [data-chat-mode="normal"]');
   await send('Browser integration');
   await until("document.querySelector('#stream').textContent.includes('Synthetic reply') && document.querySelector('#stop').hidden");
+  await checkVoice({cmd,js,until,click,fill,navigate,messagePosts:()=>messagePosts});
   await until("!!document.querySelector('#list .item')");
   await click('#new');
   await click('#list .item');
@@ -249,7 +253,9 @@ try {
   assert.equal(await js("document.querySelector('#aBody').textContent.includes('Fixture evidence')"),false);
 
   await size(390,844);
+  await navigate('chat');
   assert(await js('document.documentElement.scrollWidth<=innerWidth'));
+  assert(await js("document.querySelector('#voice-input').getBoundingClientRect().right<=innerWidth"));
   await js("document.querySelector('[data-chat-history]').click()");
   assert(await js("getComputedStyle(document.querySelector('#history')).display==='flex'"));
   await click('#log-out');
@@ -261,7 +267,7 @@ try {
   const external = [...urls].filter(url=>!url.startsWith(origin+'/') &&
     !url.startsWith('blob:'+origin+'/') && !url.startsWith('data:image/') && url!=='data:,');
   assert.deepEqual(external,[]);
-  console.log('PASS real owner auth, chat history, SSE and cancellation, provider switching, Knowledge Base, cited RAG and research, workspace scope, findings, evidence isolation, approved inspections, knowledge packs, assessment guidance, private lesson revisions, approved exports, mobile history, and local assets');
+  console.log('PASS real owner auth, chat history, SSE and cancellation, controlled local voice, provider switching, Knowledge Base, cited RAG and research, workspace scope, findings, evidence isolation, approved inspections, knowledge packs, assessment guidance, private lesson revisions, approved exports, mobile history, and local assets');
 } catch(error) {
   console.error(await js("[...document.querySelectorAll('#mNote,#chat-status,#stream .msg:last-child,#workspace-body [role=status],#aBody [role=status]')].map(el=>el.textContent).filter(Boolean)"));
   throw error;

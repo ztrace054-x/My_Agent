@@ -122,7 +122,7 @@ preferences, metadata-only revision history, and private hypotheses.
 ## Pending
 
 - Knowledge Base workflow hints in the web UI ([PR #16](https://github.com/ztrace054-x/My_Agent/pull/16)); document management is already available.
-- Voice.
+- Owner-device acceptance of [local chat voice](../web/README.md#voice-in-ai-chat) with installed English and Bengali language support.
 - Live Gemini quality, latency, and quota checks.
 - VPS drills for monitoring, backup/restore, and rollback. See [owner-run production acceptance](SORA_PRODUCTION_ACCEPTANCE.md#owner-run-acceptance-for-the-reviewed-candidate).
 - Broader multilingual QA with representative Bengali and English prompts and documents.

@@ -159,3 +159,8 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - Open for review · Preview owner-uploaded documents and security reports
   locally. Add opt-in screenshot review with metadata stripping, exact
   destination consent and unverified results kept out of stored evidence.
+
+- Open for review · Add [local chat voice](../web/README.md#voice-in-ai-chat)
+  with held dictation, editable drafts, English and Bengali capability checks,
+  and cancellable playback through device voices. Keep sending and streaming
+  on the existing authenticated chat path.
