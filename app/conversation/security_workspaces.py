@@ -1,7 +1,7 @@
 """Owner-managed assessment records and deterministic, planning-only scope decisions."""
 from dataclasses import asdict, dataclass
 from app.security.redaction import redact_evidence
-from .instructions import domain_instructions
+from .instructions import SKILLS, domain_instructions
 from .vulnerability_records import cvss
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -10,12 +10,13 @@ import json
 import os
 import re
 
-from . import assessment_reporting
+from . import assessment_lessons, assessment_reporting
 from .artifact_adapters import MAX_ARTIFACT_BODY
 from .artifact_imports import attach, request_data, valid_evidence
 from .assessment_guidance import FINDING_LIMIT, finding_progress, methodology, summarize
 from .finding_triage import assess, imported_observation
 from .memory import PROJECT_SCOPE, memory_excerpt, words
+from .reasoning import DEFENSIVE_REVIEW_SKILLS
 from .retrieval import excerpt, json_bytes, pack_evidence
 from .store import Problem, now, uid
 from .vulnerability_intelligence import cached_evidence
@@ -142,6 +143,7 @@ class EvidenceWindow:
     complete: bool
     review: dict | None
     stale_review: bool
+    review_id: str | None
 
 
 class Workspaces:
@@ -297,7 +299,7 @@ class Workspaces:
         reviews = self._attached(db, project, ident, "review", 1)
         review = reviews[0]["data"] if reviews and reviews[0]["data"]["snapshot"] == snapshot else None
         return EvidenceWindow(facts, failed, seen, valid_rows, snapshot, len(rows) <= 40,
-                              review, bool(reviews and review is None))
+                              review, bool(reviews and review is None), reviews[0]['id'] if review else None)
 
     def _assessment_scope(self, db, project, target):
         for operation in ("assessment_plan", "evidence_review"):
@@ -315,25 +317,29 @@ class Workspaces:
 
     def assessment_guidance(self, project, target, obj, memory, knowledge):
         keys = obj.keys() if type(obj) is dict else ()
-        flag = "include_background"
-        if flag in keys and type(obj[flag]) is not bool:
+        flags = tuple(key for key in ("include_background", "include_lessons") if key in keys)
+        if any(type(obj[key]) is not bool for key in flags):
             raise Problem(400, "invalid_workspace_record")
-        query = fields(obj, {"query": 1000} if "query" in keys else {},
-                       extra=(flag,) if flag in keys else ()).get("query", "")
-        if obj.get(flag) and not query:
+        query = fields(obj, {"query": 1000} if "query" in keys else {}, extra=flags).get("query", "")
+        if any(obj.get(key) for key in flags) and not query:
             raise Problem(400, "invalid_workspace_record")
+        query = redact_evidence(re.sub(PROJECT_SCOPE, " ", query, flags=re.I)).strip()
+        lessons = None
         with self.store.tx(write=False) as db:
             authorization = self._assessment_scope(db, project, target)
             kind, plan, rows = self._assessment_records(db, project, target, authorization)
             findings = [finding_progress(row["id"], self._evidence_window(db, project, row["id"], authorization))
                         for row in rows[:FINDING_LIMIT]]
-        query = redact_evidence(re.sub(PROJECT_SCOPE, " ", query, flags=re.I)).strip()
-        method = methodology(kind, query)
+            method = methodology(kind, query)
+            if obj.get("include_lessons") and query and not method["needs_focus"]:
+                lessons = self._lesson_matches(db, project, target, authorization, query, method["specialization"])
         result = {
             "target": target, "authorization": authorization, "advisory_only": True,
             "methodology": method, "findings": findings, "plan": plan,
         } | summarize(findings, truncated=len(rows) > FINDING_LIMIT, current_plan=plan["current"])
-        if obj.get(flag) and query and not method["needs_focus"]:
+        if lessons is not None:
+            result["lessons"] = lessons
+        if obj.get("include_background") and query and not method["needs_focus"]:
             result["background"] = self._background(project, query, memory, knowledge,
                                                     shared=True, intelligence=True)
             # A new grant makes the earlier evidence window stale; don't return mixed context.
@@ -341,6 +347,105 @@ class Workspaces:
                 if self._assessment_scope(db, project, target) != authorization:
                     raise Problem(409, "assessment_scope_changed")
         return result
+
+    def _lesson_scope(self, db, project, finding):
+        scope = self._scope(db, project, finding["parent"], "evidence_review")
+        if not scope["allowed"]:
+            raise Problem(403, scope["reason"])
+        return scope["authorization"]
+
+    def lesson_history(self, project, finding_id, after=0):
+        with self.store.tx(write=False) as db:
+            finding = self._record(db, project, finding_id, "finding")
+            self._lesson_scope(db, project, finding)
+            return [record(row) for row in db.execute("""SELECT * FROM security_records
+                WHERE project=? AND parent=? AND kind=? AND seq>? ORDER BY seq LIMIT 50""",
+                (project, finding_id, assessment_lessons.RECORD_KIND, after))]
+
+    def save_lesson(self, project, finding_id, obj):
+        rollback = type(obj) is dict and "restore_version" in obj
+        limits = {"snapshot": 64, "reason": 240, "expires": 20}
+        if not rollback:
+            limits.update(skill=64, title=120, guidance=600)
+        options = fields(obj, limits, extra=("approve", "base_version", "restore_version")
+                         if rollback else ("approve", "base_version"))
+        base = obj["base_version"]
+        if (obj["approve"] is not True or type(base) is not int or not 0 <= base < 2**31
+                or not re.fullmatch(r"[0-9a-f]{64}", options["snapshot"])):
+            raise Problem(400, "invalid_lesson_approval")
+        if rollback and (type(obj["restore_version"]) is not int or not 1 <= obj["restore_version"] < base):
+            raise Problem(400, "invalid_lesson_version")
+        with self.store.tx() as db:
+            if expiry(options["expires"]) <= datetime.now(timezone.utc):
+                raise Problem(400, "invalid_workspace_expiry")
+            finding = self._record(db, project, finding_id, "finding")
+            authorization = self._lesson_scope(db, project, finding)
+            evidence = self._evidence_window(db, project, finding_id, authorization)
+            if (evidence.snapshot != options["snapshot"] or not evidence.complete or evidence.invalid
+                    or not evidence.unique or not evidence.review or evidence.review["outcome"] != "verified"):
+                raise Problem(409, "verified_lesson_source_required")
+            kind = assessment_lessons.RECORD_KIND
+            latest = self._attached(db, project, finding_id, kind, 1)
+            current = latest[0]["data"]["version"] if latest else 0
+            if current != base:
+                raise Problem(409, "lesson_version_changed")
+            restored_from = None
+            if rollback:
+                row = db.execute("""SELECT * FROM security_records
+                    WHERE project=? AND parent=? AND kind=? AND json_extract(data,'$.version')=? LIMIT 1""",
+                    (project, finding_id, kind, obj["restore_version"])).fetchone()
+                if row is None:
+                    raise Problem(404, "not_found")
+                previous = record(row)
+                restored_from = previous["id"]
+                options.update({key: previous["data"][key] for key in ("title", "guidance", "skill")})
+            skill = options["skill"]
+            if skill not in DEFENSIVE_REVIEW_SKILLS or skill not in SKILLS.entries:
+                raise Problem(400, "invalid_lesson_skill")
+            try:
+                for key in ("title", "guidance", "reason"):
+                    options[key] = assessment_lessons.retained_text(options[key])
+            except ValueError:
+                raise Problem(400, "invalid_lesson_text") from None
+            data = options | {"source": "owner-approved-assessment-lesson", "version": base + 1,
+                              "skill_version": SKILLS.entries[skill]["version"],
+                              "supersedes": latest[0]["id"] if latest else None, "restored_from": restored_from,
+                              "review": evidence.review_id, "authorization": authorization}
+            ident = uid()
+            db.execute("""INSERT INTO security_records(project,id,kind,parent,data,created)
+                          VALUES(?,?,?,?,?,?)""", (project, ident, kind, finding_id, json.dumps(data), now()))
+            return self._record(db, project, ident)
+
+    def _lesson_matches(self, db, project, target, authorization, query, focus):
+        rows = [record(row) for row in db.execute("""SELECT l.* FROM security_records l
+            JOIN security_records f ON f.id=l.parent AND f.project=l.project
+            WHERE l.project=? AND l.kind=? AND f.kind='finding' AND f.parent=?
+            AND json_extract(l.data,'$.authorization')=? AND json_extract(l.data,'$.expires')>?
+            AND NOT EXISTS (SELECT 1 FROM security_records newer WHERE newer.project=l.project
+                AND newer.kind=l.kind AND newer.parent=l.parent AND newer.seq>l.seq)
+            ORDER BY l.seq DESC LIMIT ?""",
+            (project, assessment_lessons.RECORD_KIND, target, authorization,
+             datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), assessment_lessons.CANDIDATE_LIMIT + 1))]
+        matches, seen = [], set()
+        for row in assessment_lessons.rank(query, focus, rows[:assessment_lessons.CANDIDATE_LIMIT]):
+            entry = row["data"]
+            skill = SKILLS.entries.get(entry["skill"])
+            key = entry["skill"], entry["guidance"].casefold()
+            if not skill or skill["version"] != entry["skill_version"] or key in seen:
+                continue
+            evidence = self._evidence_window(db, project, row["parent"], authorization)
+            if (not evidence.complete or evidence.invalid or not evidence.unique or not evidence.review
+                    or evidence.review["outcome"] != "verified" or evidence.review_id != entry["review"]
+                    or evidence.snapshot != entry["snapshot"]):
+                continue
+            item = assessment_lessons.excerpt(row)
+            if json_bytes(matches + [item]) <= assessment_lessons.BYTE_BUDGET:
+                matches.append(item)
+                seen.add(key)
+            if len(matches) >= assessment_lessons.RESULT_LIMIT:
+                break
+        return {"source": "private_owner_lessons_not_findings", "items": matches,
+                "candidate_window_truncated": len(rows) > assessment_lessons.CANDIDATE_LIMIT}
 
     def assessment(self, project, ident, decision=None, *, triage=False):
         with self.store.tx(write=decision is not None) as db:
@@ -543,6 +648,11 @@ def route(handler, engine, path, query):
             return handler.reply(200, workspaces.history(project, cursor(query, "after", 19), resource))
         if method == "POST" and not query:
             return handler.reply(201, workspaces.add(project, resource, handler.body()))
+    if item := re.fullmatch(r"findings/(" + ID + r")/lessons", resource or ""):
+        if method == "GET":
+            return handler.reply(200, workspaces.lesson_history(project, item[1], cursor(query, "after", 19)))
+        if method == "POST" and not query:
+            return handler.reply(201, workspaces.save_lesson(project, item[1], handler.body()))
     if not query:
         if method == "GET" and resource is None:
             return handler.reply(200, workspaces.project(project))

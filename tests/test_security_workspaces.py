@@ -156,6 +156,33 @@ def test_owner_api_and_isolated_context(tmp_path):
         })
         assert status == 200 and exported["approval"]["id"]
         assert exported["report"] == draft["report"]
+        _, lesson_source, _ = send("POST", root + "/finding", {
+            "target": target["id"], "title": "Lesson source", "description": "Defensive fixture",
+        })
+        source_id = lesson_source["id"]
+        assert send("POST", root + "/evidence", evidence | {"finding": source_id})[0] == 201
+        lesson_endpoint = root + "/findings/" + source_id
+        route = lesson_endpoint + "/lessons"
+        status, snapshot, _ = send("GET", lesson_endpoint + "/report")
+        assert status == 200
+        lesson_body = {"snapshot": snapshot["snapshot"], "reason": "Owner learning review",
+                "expires": FUTURE, "title": "Evidence retention", "guidance": "Link evidence to session controls.",
+                "skill": "authentication-review", "base_version": 0, "approve": True}
+        assert send("POST", route, lesson_body)[0] == 409  # Receipt does not verify a finding.
+        assert send("POST", lesson_endpoint + "/review", {
+            "snapshot": snapshot["snapshot"], "approve": True, "outcome": "verified",
+            "reason": "Reviewed under new authorization", "cvss_score": None, "cvss_version": None,
+        })[0] == 201
+        status, lesson, _ = send("POST", route, lesson_body)
+        assert status == 201 and lesson["data"]["version"] == 1
+        assert send("GET", route)[1][0]["id"] == lesson["id"]
+        assert send("GET", route + "?after=" + str(lesson["seq"]))[1] == []
+        assert send("GET", other + "/findings/" + source_id + "/lessons")[0] == 404
+        status, context, _ = send("POST", assessment, {
+            "query": "Review authentication: session controls", "include_lessons": True,
+        })
+        assert status == 200 and context["lessons"]["items"][0]["id"] == lesson["id"]
+
         status, task, _ = send("POST", root + "/tasks", body)
         assert status == 201
         task_path = root + "/tasks/" + task["id"]

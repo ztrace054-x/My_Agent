@@ -9,6 +9,7 @@ For opt-in background notes, see [cybersecurity knowledge packs](SORA_KNOWLEDGE_
 
 Use [defensive assessment guidance](SORA_SECURITY_WORKSPACES.md#defensive-assessment-guidance) to review recorded coverage for an authorized target.
 Use [local report exports](SORA_SECURITY_WORKSPACES.md#local-report-exports) for owner-approved Markdown and JSON.
+Use [owner-approved assessment lessons](SORA_SECURITY_WORKSPACES.md#owner-approved-assessment-lessons) to retrieve private guidance from reviewed evidence.
 
 ## Repository map
 
