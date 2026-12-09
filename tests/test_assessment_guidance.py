@@ -8,6 +8,7 @@ from app.conversation.assessment_guidance import FINDING_LIMIT
 from app.conversation.security_workspaces import Workspaces
 from app.conversation.store import Problem
 from test_reasoning import service
+from test_owner_auth import service as http_service
 from test_security_workspaces import grant
 
 
@@ -163,3 +164,144 @@ def test_assessment_reads_without_writing_or_reusing_superseded_plan(assessment)
         clock.now.return_value = datetime(2099, 1, 1, tzinfo=timezone.utc)
         with pytest.raises(Problem, match="authorization_expired"):
             lookup()
+
+
+def test_owner_http_handoffs_from_import_to_review_report_and_private_lesson(
+        tmp_path, monkeypatch, http_service):
+    from test_artifact_imports import upload
+    from test_owner_auth import PASSWORD
+
+    server, provider, request = http_service()
+    status, cookie, _ = request("POST", "auth/login", {"password": PASSWORD})
+    assert status == 200
+
+    def call(method, path, body=None, status=200):
+        code, _, raw = request(method, path, body, cookie)
+        assert code == status, (code, raw)
+        return json.loads(raw)
+
+    def post(path, body, status=201):
+        return call("POST", path, body, status)
+
+    focus = "Review access control: missing authorization CWE-862"
+    project = post("workspaces", {"kind": "pentest", "name": "Local handoff fixture"})["id"]
+    root = f"workspaces/{project}"
+    target = post(root+"/target", {"host": "fixture.example"})["id"]
+    target_url = root+f"/targets/{target}"
+    grant_body = grant(target, operations=["assessment_plan", "evidence_review"])
+    post(root+"/authorization", grant_body)
+    post(root+"/plan", {"target": target, "title": "Review permitted artifacts",
+                        "notes": "Local evidence review only."})
+    imported = post(root+"/artifacts/import", upload(target, artifact={"version": 1, "findings": [{
+        "title": "Fixture access control review", "description": focus,
+        "evidence": "Observed fixture access control configuration.",
+    }]}))
+    manifest = call("GET", root+"/records/"+imported["id"])
+    linked, = manifest["data"]["records"]
+    finding = linked["finding"]
+    evidence = linked["evidence"]
+    finding_url = root+f"/findings/{finding}"
+    engine = server.engine
+    engine.memory.save("project", project, "authorization",
+                       "Missing authorization project context", confirmed=True)
+    engine.knowledge.ingest_upload("shared.txt", b"Missing authorization shared fixture reference.",
+                                   approve=True, share=True)
+    intel_root = tmp_path / "fixture-advisory"
+    cache = intel.Cache(intel_root, create=True)
+    assert intel.refresh(cache, "CWE-862", ("cwe",), download=lambda *_: {"Weaknesses": [{
+        "ID": "862", "Name": "Fixture CWE", "Description": "Synthetic classification.",
+    }]}) == {"cwe": "updated"}
+    monkeypatch.setenv(intel.CACHE_ENV, str(intel_root))
+
+    def summary(**options):
+        return post(target_url+"/assessment", {"query": focus, **options}, 200)
+
+    def handoff(**options):
+        result = summary(**options)
+        assert "Observed fixture access control configuration." not in json.dumps(result)
+        row, = result["findings"]
+        assert row["finding"] == finding
+        return row["handoff"]
+
+    assert handoff()["code"] == "review_finding"
+    task = post(root+"/tasks", {"goal": "research_remediation", "finding": finding})["id"]
+    task_url = root+"/tasks/"+task
+    assert handoff()["task"]["id"] == task
+    assert handoff()["code"] == "review_task_plan"
+    assert post(task_url+"/advance", {"step": "inspect_evidence"}, 409)["error"] == "task_state_conflict"
+    post(task_url+"/approve", {"approve": True}, 200)
+    assert handoff()["task"]["next_capability"] == "inspect_evidence"
+    paused = post(task_url+"/automate", {"approve": True, "steps": ["inspect_evidence"]}, 200)
+    preview = handoff()
+    assert preview["code"] == "review_checkpoint"
+    assert "generation" not in preview["task"] and "result" not in preview["task"]
+    assert call("GET", task_url) == paused  # Guidance does not advance the task.
+    with monkeypatch.context() as clock:
+        clock.setattr("app.conversation.task_planner.time", lambda: paused["expires"] + 1)
+        assert handoff()["task"] is None
+    assert call("GET", task_url) == paused  # The advisory read did not persist expiration.
+
+    second = post(root+"/target", {"host": "other.example"})["id"]
+    post(root+"/authorization", grant(second, operations=["assessment_plan", "evidence_review"]))
+    assert post(root+f"/targets/{second}/assessment", {}, 200)["findings"] == []
+
+    observed = call("GET", finding_url+"/report")
+    assert observed["observations"][0]["id"] == evidence
+    post(finding_url+"/review", {"snapshot": observed["snapshot"], "outcome": "verified",
+         "approve": True, "reason": "Owner checked fixture evidence", "cvss_score": None,
+         "cvss_version": None})
+    changed = handoff()
+    assert changed["code"] == "replace_stale_task" and changed["task"]["checkpoint_changed"]
+    assert call("GET", finding_url+"/report")["snapshot"] == observed["snapshot"]
+
+    # Even a new resume approval cannot make an old evidence checkpoint current.
+    generation = {"generation": paused["generation"]}
+    post(task_url+"/resume", {"approve": True, **generation}, 200)
+    original_refs = engine.planner.ws.references
+    references_called = []
+
+    def record_reference(*args, **kwargs):
+        references_called.append(True)
+        return original_refs(*args, **kwargs)
+
+    monkeypatch.setattr(engine.planner.ws, "references", record_reference)
+    error = post(task_url+"/advance", {"step": "retrieve_references", **generation}, 409)
+    assert error["error"] == "task_evidence_changed"
+    assert not references_called
+
+    new_task = post(root+"/tasks", {"goal": "research_remediation", "finding": finding})["id"]
+    next_url = root+"/tasks/"+new_task
+    post(next_url+"/approve", {"approve": True}, 200)
+    for step in ("inspect_evidence", "retrieve_references", "synthesize"):
+        completed = post(next_url+"/advance", {"step": step}, 200)
+    assert completed["state"] == "completed"
+    assert completed["result"]["status"] == "verified"
+    assert completed["result"]["observations"][0]["id"] == evidence
+    assert set(completed["result"]["background"]) == {"memory", "knowledge", "notes", "intelligence"}
+    assert len(references_called) == 1
+    assert handoff()["code"] == "draft_or_retain"
+
+    draft = post(target_url+"/report/draft", {}, 200)
+    assert draft["approval"] is None
+    approved = post(target_url+"/report/finalize", {"snapshot": draft["snapshot"], "approve": True}, 200)
+    assert approved["approval"]["id"]
+    lesson = post(finding_url+"/lessons", {"base_version": 0, "approve": True,
+        "snapshot": observed["snapshot"], "skill": "access-control-review", "title": "Authorization review",
+        "guidance": "Record the missing authorization decision.", "reason": "Owner retained a process lesson",
+        "expires": "2098-01-01T00:00:00Z"})
+    assert "background" not in summary() and "lessons" not in summary()
+    full = summary(include_background=True, include_lessons=True)
+    assert full["methodology"]["specialization"] == "access-control-review"
+    assert full["lessons"]["items"][0]["id"] == lesson["id"]
+    assert full["background"]["memory"] and full["background"]["knowledge"]
+    assert full["background"]["intelligence"][0]["public_intel"] is True
+    assert provider.calls == 0
+    assert post(target_url+"/assessment", {"include_lessons": True}, 400)["error"] == "invalid_workspace_record"
+
+    unrelated = post("workspaces", {"kind": "pentest", "name": "Other fixture"})["id"]
+    assert post(f"workspaces/{unrelated}/targets/{target}/assessment", {}, 404)["error"] == "not_found"
+    post(root+"/revocation", {"target": target, "reason": "Close fixture scope"})
+    assert post(target_url+"/assessment", {}, 403)["error"] == "authorization_required"
+    post(root+"/authorization", grant_body)
+    assert handoff()["task"] is None
+    assert summary(include_lessons=True)["lessons"]["items"] == []

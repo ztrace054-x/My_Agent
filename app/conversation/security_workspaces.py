@@ -13,7 +13,7 @@ import re
 from . import assessment_lessons, assessment_reporting
 from .artifact_adapters import MAX_ARTIFACT_BODY
 from .artifact_imports import attach, request_data, valid_evidence
-from .assessment_guidance import FINDING_LIMIT, finding_progress, methodology, summarize
+from .assessment_guidance import FINDING_LIMIT, finding_handoff, finding_progress, methodology, summarize
 from .finding_triage import assess, imported_observation
 from .memory import PROJECT_SCOPE, memory_excerpt, words
 from .reasoning import DEFENSIVE_REVIEW_SKILLS
@@ -315,7 +315,7 @@ class Workspaces:
                 "current": bool(plans and plans[0]["data"]["authorization"] == authorization)}
         return kind, plan, self._attached(db, project, target, "finding", FINDING_LIMIT + 1)
 
-    def assessment_guidance(self, project, target, obj, memory, knowledge):
+    def assessment_guidance(self, project, target, obj, memory, knowledge, *, planner=None):
         keys = obj.keys() if type(obj) is dict else ()
         flags = tuple(key for key in ("include_background", "include_lessons") if key in keys)
         if any(type(obj[key]) is not bool for key in flags):
@@ -328,8 +328,13 @@ class Workspaces:
         with self.store.tx(write=False) as db:
             authorization = self._assessment_scope(db, project, target)
             kind, plan, rows = self._assessment_records(db, project, target, authorization)
-            findings = [finding_progress(row["id"], self._evidence_window(db, project, row["id"], authorization))
-                        for row in rows[:FINDING_LIMIT]]
+            evidence = {row["id"]: self._evidence_window(db, project, row["id"], authorization)
+                        for row in rows[:FINDING_LIMIT]}
+            tasks = planner.assessment_progress(db, project, target, authorization, evidence) if planner else {}
+            findings = []
+            for ident, window in evidence.items():
+                progress = finding_progress(ident, window)
+                findings.append(progress | {"handoff": finding_handoff(progress, tasks.get(ident))})
             method = methodology(kind, query)
             if obj.get("include_lessons") and query and not method["needs_focus"]:
                 lessons = self._lesson_matches(db, project, target, authorization, query, method["specialization"])
@@ -688,7 +693,8 @@ def route(handler, engine, path, query):
             return handler.reply(200, result)
         if method == "POST" and (item := re.fullmatch(r"targets/(" + ID + r")/assessment", resource or "")):
             return handler.reply(200, workspaces.assessment_guidance(project, item[1], handler.body(),
-                                                                    engine.memory, engine.knowledge))
+                                                                    engine.memory, engine.knowledge,
+                                                                    planner=engine.planner))
         if method == "POST" and resource == "scope":
             return handler.reply(200, workspaces.scope(project, handler.body()))
         if method == "POST" and resource == "context/resolve":

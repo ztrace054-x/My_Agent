@@ -121,3 +121,7 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - Open for review · Enforce bundled knowledge freshness at retrieval, avoid
   chunk reindexing for unchanged pack bytes, preserve changed-content citation
   identity, and support snapshot-approved owner-local retirement.
+
+- Open for review · Connect scoped assessment guidance to current local task
+  checkpoints and existing finding, report, and lesson actions. Reject stale
+  checkpoints on both manual and workflow reference retrieval.
