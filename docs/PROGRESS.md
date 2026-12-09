@@ -109,3 +109,7 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 
 - PR #63 CI follow-up · Exercise report redaction through the real provider router
   with and without a model profile; keep provider transport scripted and offline.
+
+- PR #63 CI follow-up · Synchronize the management test before its fixture writes
+  output, so its active-turn and authorization checks do not race a SQLite commit.
+  The existing lock-timeout test and production transaction behavior are unchanged.
