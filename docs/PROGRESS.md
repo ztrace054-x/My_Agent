@@ -139,3 +139,7 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   eligible recent context. Fence explicit topic changes, redact reused history,
   and keep missing or over-budget references local. The offline check improved
   from 3/22 to 22/22 without new provider calls or approval changes.
+
+- Open for review · Add a disabled-by-default OpenAI text-streaming adapter
+  with exact destination consent, bounded model profiles, and offline wire
+  verification. Preserve manual selection, Gemini, Groq, and local workflows.

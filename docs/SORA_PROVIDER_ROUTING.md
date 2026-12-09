@@ -42,7 +42,46 @@ budget; the numbers do **not** describe Gemini’s published limits or free tier
   single-step research path, the owner can set `SORA_RESEARCH_MAX_STEPS=1`.
 - Missing profiles mean no recommendation for that model; they do not disable
   manual use or change its existing limits. Invalid profile metadata fails
-  startup. No provider credentials or fixture profiles are bundled.
+  startup. OpenAI uses a bounded default profile described below. No provider
+  credentials or fixture profiles are bundled.
+
+## Optional OpenAI adapter
+
+OpenAI is disabled by default, even if an OpenAI credential is present. For a
+later owner-approved setup, enable it only after verifying no-cost API usage
+for the chosen project. All three process settings are required:
+
+| Setting | Purpose |
+| --- | --- |
+| `SORA_OPENAI_FREE_CONFIRMED=yes` | Explicit opt-in and owner confirmation of no-cost usage. SORA cannot verify account-wide spend or remaining credits. |
+| `SORA_OPENAI_MODEL` | An exact Chat Completions model ID compatible with text streaming and developer messages. There is no default model. |
+| `OPENAI_API_KEY` | Owner-managed credential supplied through the private process environment, never the browser, chat, logs, or Git. |
+
+Restart the ordinary SORA server after configuration. Choose OpenAI manually
+in the existing provider picker, or set `MY_AGENT_PROVIDER=OpenAI` to make it
+the startup selection. Gemini and Groq settings remain independent. If OpenAI
+is selected but incomplete or disabled, local workflows still work; SORA does
+not select another provider. The supplied managed VPS preflight remains
+Gemini-only. This change does not deploy or reconfigure that service.
+
+The adapter posts only to `https://api.openai.com/v1/chat/completions` and
+ignores endpoint overrides. It uses text SSE, developer messages for SORA's
+system instructions, `store: false`, `max_completion_tokens`, and the final
+usage chunk when available. It does not send tools, follow redirects, or
+require the OpenAI SDK. `store: false` is not a claim of zero provider
+retention. Review applicable OpenAI data controls before sharing context.
+See the official [request](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
+and [stream event](https://developers.openai.com/api/reference/resources/chat/subresources/completions/streaming-events/)
+contracts.
+
+Without an exact OpenAI model profile, the existing budget enforces 65,536
+UTF-8 message-array bytes per attempt and 131,072 per turn, up to two attempts
+with no retry, and at most 2,048 completion tokens per attempt, including
+reasoning tokens. The default advertises SORA's text workflows (chat,
+structured, grounded) at priority 100, not a guarantee of any model's
+availability or answer quality. Set an exact `SORA_MODEL_PROFILES` entry for
+different local limits or recommendations. Missing usage on interrupted
+streams is unknown, not zero.
 
 ## Preview and consent
 
@@ -88,3 +127,8 @@ go from two scripted calls to zero. Tests cover unknown/stale quota,
 exact-provider consent, per-call and total byte limits, oversize output, and
 call limits. This measures deterministic policy fit, not model quality, real
 quota, cost, or production behavior.
+
+Run `python -m pytest -q tests/test_openai_provider.py` for the offline
+OpenAI wire and admission contracts. It uses a scripted transport and no real
+credential. Live compatibility and quota for the owner's selected model are
+unverified.

@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from .instructions import wire_messages
 from .usage import Attempt, monotonic, utc
-from .routing import load_profiles, prompt_size
+from .routing import CAPABILITIES, Profile, load_profiles, prompt_size
 
 class ProviderFailure(Exception):
     pass
@@ -250,6 +250,14 @@ class ChatCompletions:
         self.name,self.model,self.timeout=config.name,config.model,config.timeout
         self.configured=bool(config.base and config.key and config.model)
 
+    def request_payload(self, messages, output_tokens):
+        payload = dict(model=self.model, messages=messages, stream=True)
+        if output_tokens is not None:
+            payload["max_tokens"] = output_tokens
+        if self.name == "Gemini":
+            payload["stream_options"] = {"include_usage": True}
+        return payload
+
     def stream(self,messages,control):
         u=urlsplit(self.config.base)
         transport=http.client.HTTPSConnection if u.scheme=="https" else http.client.HTTPConnection
@@ -272,11 +280,7 @@ class ChatCompletions:
             assembled = control.prompt.messages if control.prompt is not None else wire_messages(
                 messages, control.memory, control.knowledge, references=control.skill_references
             )
-            payload = dict(model=self.model, messages=assembled, stream=True)
-            if control.max_output_tokens is not None:
-                payload["max_tokens"] = control.max_output_tokens
-            if self.name == "Gemini":
-                payload["stream_options"] = {"include_usage": True}
+            payload = self.request_payload(assembled, control.max_output_tokens)
             body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
             attempt = Attempt(context_messages=len(assembled),
                               context_chars=sum(len(row["content"]) for row in assembled))
@@ -458,6 +462,43 @@ class Gemini(ChatCompletions):
             "https://generativelanguage.googleapis.com/v1beta/openai", key, timeout))
 
 
+class OpenAI(ChatCompletions):
+    """Opt-in, text-only Chat Completions at the fixed OpenAI API origin."""
+
+    # Conservative SORA limits, not claims about model capabilities or quota.
+    default_profile = Profile(frozenset(CAPABILITIES), 65536, 2048, 131072, 2, 100)
+
+    def __init__(self, timeout):
+        model = key = ""
+        if os.getenv("SORA_OPENAI_FREE_CONFIRMED") == "yes":
+            model = os.getenv("SORA_OPENAI_MODEL", "")
+            key = os.getenv("OPENAI_API_KEY", "")
+            if (model and (not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}", model)
+                           or model.lower().startswith("sk-") or model == key)
+                    or any(not 33 <= ord(c) <= 126 for c in key)):
+                raise ValueError("invalid_provider_configuration")
+        super().__init__(Config("OpenAI", model, "https://api.openai.com/v1", key, timeout))
+
+    @staticmethod
+    def prompt_size(prompt):
+        # The serialized role changes by exactly three ASCII bytes per system row.
+        return prompt_size(prompt) + sum(len("developer") - len("system")
+                                         for row in prompt.messages if row["role"] == "system")
+
+    def request_payload(self, messages, output_tokens):
+        # Retain SORA's reviewed instructions in the modern OpenAI instruction role.
+        messages = [dict(row, role="developer") if row["role"] == "system" else row for row in messages]
+        return dict(model=self.model, messages=messages, stream=True, store=False,
+                    max_completion_tokens=(self.default_profile.output_tokens if output_tokens is None
+                                           else output_tokens),
+                    stream_options={"include_usage": True})
+
+    def stream(self, messages, control):
+        if reason := configuration_failure(self):
+            raise ProviderFailure(reason)
+        yield from super().stream(messages, control)
+
+
 class InvalidProfile:
     name = "Invalid configuration"
     model = ""
@@ -477,6 +518,8 @@ def configured_provider():
             return Gemini(timeout)
         if selected in ("groq", "groqcloud"):
             return GroqFree(timeout)
+        if selected == "openai":
+            return OpenAI(timeout)
         raise ValueError("invalid_provider_configuration")
     except ValueError:
         return InvalidProfile()
@@ -488,7 +531,7 @@ def configured_provider_options(active):
     except ValueError:
         return ()
     options = []
-    for factory in (Gemini, GroqFree):
+    for factory in (Gemini, GroqFree, OpenAI):
         try:
             provider = active if isinstance(active, factory) else factory(timeout)
         except ValueError:
@@ -537,7 +580,10 @@ class ProviderRouter:
             return result
 
     def model_profile(self, provider):
-        return self.profiles.get((provider.name, provider.model))
+        profile = self.profiles.get((provider.name, provider.model))
+        if profile is None and isinstance(provider, OpenAI) and provider.configured:
+            return provider.default_profile
+        return profile
 
     @staticmethod
     def availability(provider):

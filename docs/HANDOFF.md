@@ -63,6 +63,8 @@ SORA replies in English by default; the owner runs `python3 scripts/gemini_smoke
 
 Gemini is the server default when `MY_AGENT_PROVIDER` is unset. Set `MY_AGENT_PROVIDER=Gemini` to select it explicitly. The owner supplies `GEMINI_API_KEY` privately to the backend process. `MY_AGENT_MODEL` defaults to `gemini-2.5-flash` for Gemini. Restart after changing server configuration. See [Gemini setup](GEMINI.md).
 
+OpenAI is separately opt-in; see the [adapter contract](SORA_PROVIDER_ROUTING.md#optional-openai-adapter). No API key is needed for offline verification.
+
 The chat header lets the owner switch between configured providers and models. The selection is held in memory and resets to the server configuration on restart. See [provider recommendations and budgets](SORA_PROVIDER_ROUTING.md) for the optional local preview and model profile limits.
 
 ## SORA phases
