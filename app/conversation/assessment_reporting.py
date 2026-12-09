@@ -64,25 +64,12 @@ def finding_section(record, assessment):
     # An export links to validated stored artifacts; it does not reproduce their contents.
     links = [{"id": row["id"], "source": clean(row["source"], 120),
               "sha256": row["sha256"], "recorded_at": row["created"]} for row in linked]
-    ids = {row["id"] for row in links}
     advisories = [{
         "key": row["key"], "id": row["id"], "source": row["source"],
         "url": published_link(row["url"], ("nvd.nist.gov", "cwe.mitre.org", "www.cisa.gov",
                                             "github.com", "osv.dev")),
         "retrieved": row["retrieved"], "modified": row["modified"], "active": row["active"],
     } for row in triage["advisories"][:4]]
-    sources = {row["key"] for row in advisories}
-    candidates = []
-    for row in triage["recommendations"]:
-        evidence = sorted(ids.intersection(row["evidence"]))
-        if evidence and row["advisory"] in sources:
-            component = row["component"]
-            candidates.append({"advisory": row["advisory"], "evidence": evidence,
-                               "component": clean(component["name"], 100),
-                               "observed_version": clean(component["version"], 100),
-                               "candidate_version": clean(row["fixed_version"], 100)})
-        if len(candidates) == 3:
-            break
     return {
         "id": assessment["finding"], "title": clean(record["data"]["title"], 160),
         "reported_hypothesis": clean(assessment["hypothesis"], 640),
@@ -93,8 +80,37 @@ def finding_section(record, assessment):
         "owner_rationale": clean(review["reason"]) if review else None,
         "priority": triage["priority"], "applicability": triage["applicability"],
         "triage_complete": triage["complete"], "advisories": advisories,
-        "remediation_candidates": candidates,
     }
+
+
+def link_remediation(findings, recommendations, eligible_related):
+    """Attach only candidates whose provenance is represented in this export."""
+    related = {obs["id"]: finding["id"] for finding in findings
+               if finding["id"] in eligible_related for obs in finding["observations"]}
+    for finding in findings:
+        own = {obs["id"] for obs in finding["observations"]}
+        advisories = {row["key"] for row in finding["advisories"]}
+        candidates, omitted = [], 0
+        for row in recommendations[finding["id"]]:
+            ids = set(row["evidence"])
+            # Preserve direct links first, then bounded cross-finding references.
+            direct = sorted(ids & own)
+            shared = sorted((ids - own) & related.keys())[:EVIDENCE_LINK_LIMIT - len(direct)]
+            if row["advisory"] not in advisories or not (direct or shared):
+                omitted += 1
+                continue
+            if len(candidates) >= 3:
+                continue
+            component = row["component"]
+            candidates.append({
+                "advisory": row["advisory"], "evidence": direct + shared,
+                "related_evidence": [{"finding": related[ident], "evidence": ident} for ident in shared],
+                "component": clean(component["name"], 100),
+                "observed_version": clean(component["version"], 100),
+                "candidate_version": clean(row["fixed_version"], 100),
+            })
+        finding["remediation_candidates"] = candidates
+        finding["remediation_candidates_without_export_links"] = omitted
 
 
 def build(kind, scope, progress, findings, references):
@@ -113,12 +129,18 @@ def build(kind, scope, progress, findings, references):
         limitations.append("Some evidence or advisory correlation could not be fully evaluated.")
     if any(row["omitted_evidence_links"] for row in findings):
         limitations.append("Some valid evidence links were omitted to keep the export bounded.")
+    if any(row["remediation_candidates_without_export_links"] for row in findings):
+        limitations.append("Some candidate fixes were omitted because an advisory or supporting record was not eligible for export.")
     stages = []
     for row in findings:
         if row["disposition"] == "owner_verified":
+            candidates = row["remediation_candidates"]
+            action = ("Review owner-approved post-change build or inventory evidence against the observed component "
+                      "and cached advisory. A candidate version does not establish remediation."
+                      if candidates else
+                      "Choose a preventive correction, assign an owner, and verify with approved offline evidence.")
             stages.append({"finding": row["id"], "stage": "plan_and_verify",
-                           "action": "Choose a preventive correction, assign an owner, and verify with approved offline evidence.",
-                           "candidates": row["remediation_candidates"]})
+                           "action": action, "candidates": candidates})
         elif row["disposition"] != "owner_marked_false_positive":
             stages.append({"finding": row["id"], "stage": "reconcile_evidence",
                            "action": "Resolve the evidence or applicability gap before committing to a fix.",
@@ -174,6 +196,9 @@ def markdown(report):
         for item in stage["candidates"]:
             lines.append(f"  - Candidate {md(item['candidate_version'])} for {md(item['component'])}; "
                          f"{md(item['advisory'])}; evidence {md(', '.join(item['evidence']))}.")
+            for link in item["related_evidence"]:
+                lines.append(f"  - Supporting observation from finding {md(link['finding'])}: "
+                             f"{md(link['evidence'])}.")
     if report["review_priorities"]:
         lines += ["", "## Evidence follow-up", ""]
         for item in report["review_priorities"]:

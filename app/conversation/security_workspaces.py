@@ -533,11 +533,17 @@ class Workspaces:
             authorization = self._assessment_scope(db, project, target)
             kind, plan, rows = self._assessment_records(db, project, target, authorization)
             coverage, sections = [], []
+            recommendations, eligible_related = {}, set()
             for finding in rows[:FINDING_LIMIT]:
-                evidence = self._evidence_window(db, project, finding["id"], authorization)
-                coverage.append(finding_progress(finding["id"], evidence))
+                ident = finding["id"]
+                evidence = self._evidence_window(db, project, ident, authorization)
+                coverage.append(finding_progress(ident, evidence))
                 assessed = self._finding_assessment(db, project, finding, authorization, evidence, triage=True)
                 sections.append(assessment_reporting.finding_section(finding, assessed))
+                recommendations[ident] = assessed["triage"]["recommendations"]
+                if evidence.complete and not evidence.invalid and assessed["status"] != "false_positive":
+                    eligible_related.add(ident)
+            assessment_reporting.link_remediation(sections, recommendations, eligible_related)
             refs = []
             if query := options.get("reference_query"):
                 query = redact_evidence(re.sub(PROJECT_SCOPE, " ", query, flags=re.I)).strip()

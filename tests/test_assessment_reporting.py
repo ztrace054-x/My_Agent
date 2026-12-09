@@ -7,7 +7,7 @@ from app.conversation import knowledge_packs
 from app.conversation.knowledge import Knowledge
 from app.conversation.security_workspaces import Workspaces
 from app.conversation.store import Problem
-from test_finding_triage import CVE, GHSA, inventory, observed, store_github, workspace
+from test_finding_triage import CVE, GHSA, imported, inventory, observed, store_github, workspace
 from test_reasoning import service
 from test_security_workspaces import grant
 
@@ -160,3 +160,85 @@ def test_incomplete_window_is_visible_in_both_exports(service):
     assert len(item["observations"]) == 6 and item["omitted_evidence_links"] == 2
     assert "window is incomplete" in result["markdown"]
     assert "valid evidence links were omitted" in result["markdown"]
+
+
+@pytest.mark.parametrize("kind", ["pentest", "bug_bounty"])
+def test_import_to_triage_to_export_preserves_related_inventory_provenance(
+        service, tmp_path, monkeypatch, kind):
+    from app.conversation.vulnerability_intelligence import CACHE_ENV, Cache
+
+    engine, provider = service
+    ws, project, target = setup(engine, kind)
+    cache_dir = tmp_path / "local-advisories"
+    monkeypatch.setenv(CACHE_ENV, str(cache_dir))
+    store_github(Cache(cache_dir, create=True))
+    ws.add(project, "plan", {"target": target, "title": "Local artifact review",
+                            "notes": "Review the imported observations against the written scope."})
+    claim = imported(ws, project, target, "evidence", {"version": 1, "findings": [{
+        "title": "Advisory review fixture", "description": CVE,
+        "evidence": "Observed behavior in the approved record.",
+    }]})
+    component = inventory(ws, project, target, observed("1.5.0"))
+    sibling = ws.add(project, "target", {"host": "other-report-fixture.example"})["id"]
+    other_inventory = inventory(ws, project, sibling, observed("1.5.0"), CVE)
+    decision(ws, project, claim["finding"])
+    triage = ws.assessment(project, claim["finding"], triage=True)
+    assert triage["triage"]["recommendations"][0]["evidence"] == [component["evidence"]]
+    guide = ws.assessment_guidance(project, target, {}, engine.memory, engine.knowledge,
+                                   planner=engine.planner)
+    states = {row["finding"]: row for row in guide["findings"]}
+    assert states[claim["finding"]]["owner_decision"] == "verified"
+    assert states[component["finding"]]["owner_decision"] is None
+    preview = ws.report_export(project, target, {}, engine.knowledge)
+    rows = {row["id"]: row for row in preview["report"]["findings"]}
+    primary, supporting = rows[claim["finding"]], rows[component["finding"]]
+    candidate, = primary["remediation_candidates"]
+    assert candidate["evidence"] == [component["evidence"]]
+    assert candidate["related_evidence"] == [{"finding": component["finding"], "evidence": component["evidence"]}]
+    assert candidate["advisory"] == "github:" + GHSA
+    assert primary["evidence_snapshot"] == triage["snapshot"]
+    assert primary["observations"][0]["id"] == claim["evidence"]
+    assert supporting["observations"][0]["id"] == component["evidence"]
+    assert primary["disposition"] == "owner_verified" and supporting["disposition"] == "unreviewed"
+    assert other_inventory["evidence"] not in json.dumps(preview)
+    assert "Supporting observation from finding" in preview["markdown"]
+    assert "A candidate version does not establish remediation" in preview["markdown"]
+    assert "Synthetic software inventory" not in json.dumps(preview)
+
+    approved = ws.report_export(project, target, {"snapshot": preview["snapshot"], "approve": True},
+                                engine.knowledge, finalize=True)
+    assert approved["report"] == preview["report"] and approved["approval"]
+    decision(ws, project, component["finding"], outcome="false_positive", score=None)
+    revised = ws.report_export(project, target, {}, engine.knowledge)
+    row = next(row for row in revised["report"]["findings"] if row["id"] == claim["finding"])
+    assert not row["remediation_candidates"]
+    assert row["remediation_candidates_without_export_links"] == 1
+    assert row["evidence_snapshot"] == primary["evidence_snapshot"]
+    with pytest.raises(Problem, match="report_snapshot_changed"):
+        ws.report_export(project, target, {"snapshot": preview["snapshot"], "approve": True},
+                         engine.knowledge, finalize=True)
+    assert not provider.prompts
+
+
+def test_candidate_requires_an_exported_observation(service, workspace):
+    engine, _ = service
+    ws, project, target, cache = workspace
+    ws.add(project, "authorization", grant(target, operations=["assessment_plan", "evidence_review"]))
+    store_github(cache)
+    inventory_row = inventory(ws, project, target, observed("1.5.0"))
+    primary = imported(ws, project, target, "evidence", {"version": 1, "findings": [{
+        "title": "Recorded advisory", "description": CVE, "evidence": "Synthetic behavioral record.",
+    }]})["finding"]
+    # The component finding is within the triage scan, but its supporting
+    # observation is no longer in the six redacted links selected for export.
+    for index in range(6):
+        ws.add(project, "evidence", {"finding": inventory_row["finding"], "name": "Local record",
+                                    "text": f"Supplemental document {index}."})
+    analysis = ws.assessment(project, primary, triage=True)
+    assert analysis["triage"]["recommendations"]
+    result = ws.report_export(project, target, {}, engine.knowledge)
+    row = next(row for row in result["report"]["findings"] if row["id"] == primary)
+    assert not row["remediation_candidates"]
+    assert row["remediation_candidates_without_export_links"] == 1
+    assert inventory_row["evidence"] not in json.dumps(result)
+    assert "supporting record was not eligible for export" in result["markdown"]
