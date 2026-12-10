@@ -244,3 +244,9 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   comparisons only exclude the observed version. Triage and draft reports
   preserve individual comparisons. Synthetic cases cover missing, stale,
   incomparable, fully comparable, and alias-linked advisories.
+
+- Local candidate · Redesign the authenticated workspace around Chat, with a
+  liquid-glass welcome orb, responsive navigation, collapsible history, a
+  contextual composer, and safe Markdown for completed replies. Rebuild the
+  shipped assets and extend offline browser coverage for the new entry point,
+  responsive controls, and untrusted reply rendering.

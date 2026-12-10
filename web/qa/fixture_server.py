@@ -59,6 +59,11 @@ class BrowserProvider(Fixture):
                 control.check()
                 time.sleep(.025)
             yield "and tail"
+        elif history[-1]["text"] == "Markdown display fixture":
+            yield ("# Report\n\n**Verified** [K1] [reference](https://example.invalid/reference) "
+                   "[unsafe](javascript:alert) <img src=x>\n\n"
+                   "| Check | Finding | Evidence | Notes |\n| --- | --- | --- | --- |\n"
+                   "| Fixture | Clear | Local | Ready |\n\n```text\n<literal>\n```")
         elif history[-1]["text"] == "Edited voice draft":
             yield "<speak>" + "Long fixture reply. " * 22 + "</speak>"
         else:

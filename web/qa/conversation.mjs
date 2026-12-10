@@ -40,7 +40,14 @@ if (process.env.SORA_QA_RELEASE) {
 async function cmd(method,params={}){const key=++id;const result=new Promise(r=>pending.set(key,r));ws.send(JSON.stringify({id:key,method,params}));const msg=await result;if(msg.error)throw Error(JSON.stringify(msg.error));return msg.result;}
 async function js(expression){const r=await cmd('Runtime.evaluate',{expression,returnByValue:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);return r.result.value;}
 async function until(e){for(let i=0;i<60;i++){if(await js(e))return;await new Promise(r=>setTimeout(r,80));}throw Error('Timeout '+e+' at '+await js('location.href')+' '+JSON.stringify(errors));}
-async function click(s){await js('document.querySelector('+JSON.stringify(s)+').click()');}
+async function click(s) {
+  if (s === '#new' || s.startsWith('#list ')) {
+    if (await js("document.querySelector('#history').hidden")) await click('#toolbar-history');
+  }
+  const disclosure = {'#chat-help':'#conversation-actions', '#owner-memory':'#conversation-actions', '#voice-read':'#voice-options'}[s];
+  if (disclosure && !await js(`document.querySelector('${disclosure}').open`)) await click(disclosure+' summary');
+  await js('document.querySelector('+JSON.stringify(s)+').click()');
+}
 async function size(width,height){await cmd('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});}
 
 async function fill(selector,value) {
@@ -138,12 +145,28 @@ async function run() {
   }
   await until("document.querySelector('#modelName').textContent.includes('fixture')");
   await until("[...document.fonts].some(font=>font.family==='Manrope' && font.status==='loaded')");
-  await until("document.querySelector('.orb-flight')?.hidden");
-  assert(await js("!document.getElementById('sora-app').inert && !!document.querySelector('#orb-trigger')"));
-  await click('#orb-trigger');
-  await click('#orb-popover [data-chat-mode="normal"]');
+  assert(await js("!document.querySelector('#v-chat').hidden && !document.querySelector('#welcome').hidden && document.querySelector('#history').hidden"));
+  assert(await js("document.querySelector('.hero-orb').getBoundingClientRect().width >= 180"));
+  await click('.suggestion[data-chat-mode="research"]');
+  assert(await js("document.activeElement.id === 'input' && document.activeElement.value === 'Research ' && document.querySelector('[data-mode=research]').getAttribute('aria-pressed') === 'true'"));
+  assert.equal(messagePosts,0);
+  await click('[data-mode=research]');
+  await js(`(() => {
+    const fetchMessage = window.fetch;
+    window.fetch = async (url, options) => {
+      if (String(url).endsWith('/messages') && options?.method === 'POST') {
+        window.fetch = fetchMessage;
+        await new Promise(resolve=>{window.releaseFixtureSubmission = resolve;});
+      }
+      return fetchMessage(url, options);
+    };
+  })()`);
   await send('Browser integration');
+  await until("typeof window.releaseFixtureSubmission === 'function'");
+  assert(await js("document.querySelector('#v-chat').dataset.orbState === 'thinking' && document.querySelector('#send').disabled && !document.querySelector('#welcome').hidden"));
+  await js('window.releaseFixtureSubmission()');
   await until("document.querySelector('#stream').textContent.includes('Synthetic reply') && document.querySelector('#stop').hidden");
+  assert(await js("document.querySelector('#welcome').hidden && document.querySelector('#v-chat').dataset.orbState === 'idle'"));
   const beforeMemory = messagePosts;
   const attemptsBeforeRemember = release ? (await release.attempts()).length : 0;
   if (release) assert.deepEqual(await release.api('memory/settings', {}), {status:200, body:{enabled:false}});
@@ -256,6 +279,7 @@ async function run() {
     attempts: release ? (await release.attempts()).length : 0};
   await enter('Reconnect fixture');
   await until("document.querySelector('#stream').textContent.includes('Reconnect prefix') && !document.querySelector('#stop').hidden");
+  assert(await js("document.querySelector('#v-chat').dataset.orbState === 'responding' && document.querySelector('#welcome').hidden"));
   await cmd('Runtime.evaluate',{expression:"new Promise(resolve=>{window.failChatSnapshot=true; window.releaseOlderPage(); requestAnimationFrame(()=>requestAnimationFrame(resolve));})",awaitPromise:true});
   assert(await js("document.querySelector('#stream').textContent.includes('Reconnect prefix')"),'an older page must not detach the active stream');
   await until("document.querySelector('#stream').textContent.includes('and tail') || document.querySelector('#stop').hidden");
@@ -284,6 +308,7 @@ async function run() {
   }
   await send('fail');
   await until("document.querySelector('#stream').textContent.includes('provider error') && !document.querySelector('#new').disabled");
+  assert(await js("document.querySelector('#v-chat').dataset.orbState === 'error' && !!document.querySelector('#stream .message-status.chat-error')"));
   assert.equal(await js("document.querySelector('#list [aria-current=true]').textContent"),activeTitle);
   assert.equal(conversationCreates,createsBeforeNavigationCheck);
   assert.equal(chatPostPaths.at(-1),chatPostPaths.at(-2),'Enter and Send must submit to the same chat');
@@ -479,13 +504,47 @@ async function run() {
   await checkWorkspaceCapabilities({js,until,expand,submit,click,fill,navigate,
     posts:path=>capabilityPosts.filter(entry=>entry.url.includes(path))});
 
-  await size(390,844);
+  await navigate('models');
+  await fill('#provider-select','Fixture alternate');
+  await click('#mSave');
+  await until("document.querySelector('#modelName').textContent.includes('fixture-alternate')");
   await navigate('chat');
-  assert(await js('document.documentElement.scrollWidth<=innerWidth'));
-  assert(await js("document.querySelector('#voice-input').getBoundingClientRect().right<=innerWidth"));
-  await js("document.querySelector('[data-chat-history]').click()");
-  assert(await js("getComputedStyle(document.querySelector('#history')).display==='flex'"));
-  await click('#log-out');
+  await size(768,1024);
+  assert(await js("document.querySelector('.sora-top-links').getBoundingClientRect().right <= innerWidth"));
+  for (const [width,height] of [[390,844],[320,568]]) {
+    await size(width,height);
+    await until("document.querySelector('#workspace-nav').hidden");
+    assert(await js('document.documentElement.scrollWidth<=innerWidth'));
+    assert(await js("document.querySelector('#send').getBoundingClientRect().right<=innerWidth"));
+    await click('#toolbar-history');
+    assert(await js("!document.querySelector('#history').hidden && document.activeElement.id==='q'"));
+    await cmd('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'Escape',windowsVirtualKeyCode:27});
+    assert(await js("document.querySelector('#history').hidden && document.activeElement.id==='toolbar-history'"));
+  }
+  await click('#rail-toggle');
+  assert(await js("!document.querySelector('#workspace-nav').hidden && document.querySelector('#workspace-nav').contains(document.activeElement)"));
+  await cmd('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'Escape',windowsVirtualKeyCode:27});
+  assert(await js("document.querySelector('#workspace-nav').hidden && document.activeElement.id==='rail-toggle'"));
+  await click('#new');
+  await until("!document.querySelector('#welcome').hidden");
+  await cmd('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  assert.equal(await js("getComputedStyle(document.querySelector('.hero-orb')).animationName"),'none');
+  if (await js("!!document.querySelector('[data-mode=research][aria-pressed=true]')")) await click('[data-mode=research]');
+  await send('Markdown display fixture');
+  await until("document.querySelector('#stream .message-table table') && document.querySelector('#stop').hidden");
+  assert(await js(`(() => {
+    const body = document.querySelector('#stream .message-body');
+    return body.querySelector('h2')?.textContent === 'Report'
+      && body.querySelector('thead th')?.textContent === 'Check'
+      && body.querySelector('pre code')?.textContent === '<literal>'
+      && body.querySelector('.citation-token')?.textContent === '[K1]'
+      && body.querySelector('a')?.href === 'https://example.invalid/reference'
+      && body.querySelectorAll('a').length === 1 && !body.querySelector('img')
+      && body.textContent.includes('<img src=x>') && body.textContent.includes('[unsafe](javascript:alert)');
+  })()`));
+  assert(await js("document.querySelector('#stream').scrollWidth <= document.querySelector('#stream').clientWidth"));
+  await click('[data-sora-open=account]');
+  await click('#sora-menu-account [data-sora-lock]');
   await until("!!document.querySelector('.se-pull') && document.getElementById('sora-app').inert");
   const session = await cmd('Runtime.evaluate',{expression:"fetch('/api/v1/auth/session').then(r=>r.status)",awaitPromise:true,returnByValue:true});
   assert.equal(session.result.value,401);

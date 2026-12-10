@@ -6,10 +6,15 @@ and enter the existing owner password. Sign-out revokes the session on the
 server. The workspace uses same-origin APIs and self-hosted fonts. Shipped
 assets run without Node.
 
-- **AI Chat** opens saved conversations, streams replies, and can stop an
-  active turn. Enter submits and Shift+Enter inserts a line break. Reopen an
-  in-flight conversation to reconnect. Use **Help → Chat history** at narrow
-  widths. Cloud providers require explicit context approval before sending.
+- **Chat** opens to the welcome view after sign-in. Coding, Research, and
+  Planning prepare editable drafts. Security opens the scoped Workspaces
+  view. Use **Workspace navigation** to collapse the rail and **Chat history**
+  to open, search, or start conversations at any width.
+- Enter submits and Shift+Enter inserts a line break. Use **Stop** during an
+  active turn or reopen an in-flight conversation to reconnect. Completed
+  replies display Markdown headings, lists, tables, code blocks, citations,
+  and HTTP(S) links. HTML and embedded images remain literal. Cloud providers
+  require explicit context approval before sending.
 - **Models** switches among server-configured providers and models for new
   turns. Reasoning adds an instruction to the turn. Independent model slots
   per mode are unavailable. **Provider recommendation** checks a standalone
@@ -49,19 +54,21 @@ See [Deep Research](../docs/SORA_DEEP_RESEARCH.md) and
   resource text is displayed literally. Configuration and revocation use the
   [existing owner setup](../docs/SORA_MCP.md).
 
-In AI Chat, open chat help for editable response-style drafts. They use the
-same explicit Send and provider consent flow as typed messages.
+Open **Conversation actions** by the transcript to find Chat help and skills
+and, when available, private Memory and conversation management. Response-style
+drafts use the same explicit Send and provider consent flow as typed messages.
+The composer attachment button opens Knowledge Base for approved document upload.
 
 ## Voice in AI Chat
 
-Select **English** or **বাংলা** in the composer. Hold the microphone button
+Open **Voice options** in the composer to select **English** or **বাংলা**. Hold the microphone button
 with a pointer, Space, or Enter, then release to finish. Review and edit the
 transcript in the message box before choosing Send. The same chat provider,
 context approval, stream, and Stop control apply after you send the text.
 The microphone stops after at most 30 seconds. Escape, leaving chat, or
 losing page focus cancels the capture and discards unfinished dictation.
 
-**Read last reply** speaks the most recent completed assistant reply in the
+**Read last reply** in Voice options speaks the most recent completed assistant reply in the
 open conversation. Press the same button again or Escape to stop. Playback
 also stops when chat or the owner session closes. The language setting
 selects a speech recognizer and voice. It does not translate messages.

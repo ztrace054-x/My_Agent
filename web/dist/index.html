@@ -6,27 +6,55 @@
 <title>SORA AI · Workspace</title>
 <meta name="color-scheme" content="dark">
 
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
 </head>
 <body class="sora-locked">
-<div class="app" id="sora-app" data-screen="dashboard" inert aria-hidden="true">
-  <nav class="rail glass" aria-label="Sections">
-    <button class="logo" data-view="dashboard" title="Dashboard" aria-label="Dashboard"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M14 2v24M2 14h24M5.5 5.5l17 17m0-17-17 17"/><circle cx="14" cy="14" r="6"/></svg></button>
-    <button class="ico" aria-current="true" aria-label="Chat" data-view="chat" title="Chat"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg></button>
-    <button class="ico" aria-label="Findings" data-view="findings" title="Findings"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
-    <button class="ico" aria-label="Workspaces" data-view="manual" title="Workspaces"><svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/></svg></button>
-    <button class="ico" aria-label="Analysis" data-view="analysis" title="Analysis"><svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM4 19V5M9 7h6"/></svg></button>
-    <button class="ico" aria-label="Models" data-view="models" title="Models"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></button>
-    <button class="ico" data-view="knowledge" aria-label="Knowledge Base" title="Knowledge Base">▤</button>
+<div class="app" id="sora-app" data-screen="chat" inert aria-hidden="true">
+  <nav class="rail" id="workspace-nav" aria-label="Workspace shortcuts">
+    <button class="logo" data-view="dashboard" title="Dashboard" aria-label="Dashboard"><span class="orb brand-orb" aria-hidden="true"><span class="orb-core"><i></i><b></b></span></span></button>
+    <button class="ico" data-view="chat" aria-label="Chat" title="Chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 12 3l9 8M5 10v10h5v-6h4v6h5V10"/></svg></button>
+    <button class="ico" data-new-chat aria-label="New chat" title="New chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-12.3 7.6L3 21l1.9-5.7A8.5 8.5 0 1 1 21 11.5Z"/></svg><svg class="nav-plus" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button class="ico" data-view="manual" aria-label="Workspaces" title="Workspaces"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5"/></svg></button>
+    <button class="ico" data-view="findings" aria-label="Findings" title="Findings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></button>
+    <button class="ico" data-view="knowledge" aria-label="Knowledge Base" title="Knowledge Base"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0 0 4h14M8 7h8m-8 4h5"/></svg></button>
+    <div class="rail-divider"></div>
+    <button class="ico" data-chat-history aria-controls="history" aria-expanded="false" aria-label="Chat history" title="Chat history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8v5h5M3.6 12a8.5 8.5 0 1 1 1.7 5m6.7-10v5l3 2"/></svg></button>
     <div class="spacer"></div>
-    <button class="ico" data-view="models" aria-label="Model settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
-    <button class="ico extra" id="log-out" aria-label="Log out"><svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg></button>
+    <button class="ico rail-utility" data-view="models" aria-label="Models" title="Models"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2" fill="#0b1830"/><circle cx="15" cy="12" r="2" fill="#0b1830"/><circle cx="10" cy="18" r="2" fill="#0b1830"/></svg></button>
+    <button class="ico rail-utility" id="log-out" aria-label="Sign out" title="Sign out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg></button>
   </nav>
 
-  <header class="top"></header>
+  <header class="top sora-menu-root">
+    <nav class="sora-topbar" aria-label="Main">
+      <div class="sora-top-start">
+        <button class="ico" id="rail-toggle" aria-label="Workspace navigation" aria-controls="workspace-nav" aria-expanded="true" title="Workspace navigation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM9 5v14"/></svg></button>
+        <span id="workspace-title" tabindex="-1">SORA AI</span>
+      </div>
+      <div class="sora-top-links">
+        <button class="sora-menu-link" data-sora-route="chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-12.3 7.6L3 21l1.9-5.7A8.5 8.5 0 1 1 21 11.5Z"/></svg><span>Chat</span></button>
+        <button class="sora-menu-link" data-sora-route="manual"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5"/></svg><span>Workspaces</span></button>
+        <button class="sora-menu-link" data-sora-route="knowledge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><span>Knowledge</span></button>
+        <button class="sora-menu-link" data-sora-open="tools" aria-controls="sora-menu-tools" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg><span>Tools</span></button>
+      </div>
+      <div class="sora-top-end">
+        <button class="ico" id="toolbar-history" data-chat-history aria-controls="history" aria-expanded="false" aria-label="Chat history" title="Chat history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8v5h5M3.6 12a8.5 8.5 0 1 1 1.7 5m6.7-10v5l3 2"/></svg></button>
+        <button class="sora-menu-link" id="model-control" data-sora-route="models" title="Models"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></svg><span id="modelName">Loading models…</span></button>
+        <button class="sora-menu-link sora-menu-account" data-sora-open="account" aria-controls="sora-menu-account" aria-expanded="false" aria-label="Account">S</button>
+      </div>
+    </nav>
+    <section class="sora-menu-flyout" id="sora-menu-tools" aria-label="Tools" hidden>
+      <button data-sora-route="findings">Findings</button>
+      <button data-sora-route="analysis">Analysis</button>
+      <button data-sora-route="manual">Workspaces</button>
+      <button data-sora-route="knowledge">Knowledge Base</button>
+    </section>
+    <section class="sora-menu-flyout" id="sora-menu-account" data-panel="account" aria-label="Account" hidden>
+      <button data-sora-route="dashboard">Dashboard</button>
+      <button data-sora-route="models">Models</button>
+      <button data-sora-lock>Sign out</button>
+    </section>
+  </header>
 
 <main id="v-dashboard" class="dashboard" aria-label="Dashboard">
   <div class="overview"><div><div class="eyebrow"><span></span> WORKSPACE OVERVIEW</div><h1>Welcome to <span class="wordmark">SORA<span>✦</span></span></h1><p>Pick up where you left off or start something new.</p></div><div class="demo-badge"><i></i> Owner workspace</div></div>
@@ -42,7 +70,7 @@
     <article class="launch">
       <div class="orbital-art" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
       <div class="launch-content"><small><i></i> SORA ASSISTANT</small><h2>What are we<br>working on today?</h2><p>Open a conversation and choose a mode that fits the task.</p><button data-open="chat" class="launch-button">Open AI Chat <span><svg class="diagonal-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19L19 5M8 5h11v11"/></svg></span></button></div>
-      <div class="orb-anchor"><button class="orb sora-mascot" id="orb-trigger" aria-label="Open SORA assistant shortcuts" aria-expanded="false" aria-controls="orb-popover"><span class="orb-core"></span><i></i><b></b></button><span class="orb-shadow"></span></div>
+      <div class="orb-anchor"><button class="orb" id="orb-trigger" aria-label="Open SORA assistant shortcuts" aria-expanded="false" aria-controls="orb-popover"><span class="orb-core"><i></i><b></b></span></button><span class="orb-shadow"></span></div>
       <section id="orb-popover" class="orb-popover" hidden><div><strong>SORA</strong><button id="orb-close" aria-label="Close shortcuts">×</button></div><p>Choose a mode to open the chat.</p><button data-chat-mode="normal">Normal chat <span><svg class="diagonal-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19L19 5M8 5h11v11"/></svg></span></button><button data-chat-mode="reasoning">Reasoning <span><svg class="diagonal-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19L19 5M8 5h11v11"/></svg></span></button><button data-chat-mode="research">Deep Research <span><svg class="diagonal-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19L19 5M8 5h11v11"/></svg></span></button></section>
     </article>
     <article class="quick"><div class="quick-head"><h2>Quick access</h2></div>
@@ -61,31 +89,49 @@
   </section>
 </main>
 
-  <main class="chat glass" id="v-chat" hidden>
+  <main class="chat" id="v-chat" aria-label="AI chat" data-empty="true" data-orb-state="idle" hidden>
     <div class="chat-head">
-      <div class="model"><span class="orb sora-mascot chat-orb" aria-hidden="true"><span class="orb-core"></span><i></i><b></b></span><span id="modelName">SORA · gemini-2.5-flash</span><span id="orb-status" role="status" hidden></span></div>
-      <div class="chat-actions"><button class="btn ghost" id="owner-memory" hidden>Memory</button><button class="btn ghost" id="rename-chat" hidden>Rename</button><button class="btn ghost" id="delete-chat" hidden>Delete</button><button class="ico" id="chat-help" aria-label="Cybersecurity skills and chat help" title="Cybersecurity skills and chat help"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg></button></div>
+      <div class="assistant-status"><span class="orb chat-orb" aria-hidden="true"><span class="orb-core"><i></i><b></b></span></span><span id="orb-status" role="status"></span></div>
+      <details class="chat-actions" id="conversation-actions">
+        <summary aria-label="Conversation actions" title="Conversation actions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2" fill="#0b1830"/><circle cx="15" cy="12" r="2" fill="#0b1830"/><circle cx="10" cy="18" r="2" fill="#0b1830"/></svg></summary>
+        <div class="chat-action-panel">
+          <button class="btn ghost" id="owner-memory" hidden>Memory</button>
+          <button class="btn ghost" id="rename-chat" hidden>Rename</button>
+          <button class="btn ghost" id="delete-chat" hidden>Delete</button>
+          <button class="btn ghost" id="chat-help">Chat help and skills</button>
+        </div>
+      </details>
     </div>
-    <div class="stream" id="stream">
+    <div class="stream" id="stream" role="region" aria-label="Conversation">
       <div class="welcome" id="welcome">
-        <div class="orb sora-mascot" aria-hidden="true"><span class="orb-core"></span><i></i><b></b></div>
-        <h1>Good evening! I’m SORA. How can I assist you?</h1>
-        <p>Ask anything, or pick a mode below.</p>
+        <div class="welcome-orb" aria-hidden="true"><span class="orb hero-orb" ><span class="orb-core"><i></i><b></b></span></span><span class="orb-shadow"></span></div>
+        <h1>Welcome back, <span>Saad</span></h1>
+        <p>How can I assist you today?</p>
+        <div class="suggestions" aria-label="Conversation shortcuts">
+          <button class="suggestion" data-chat-mode="normal" data-draft="Help me build and review "><span class="suggestion-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-3-15-2 18"/></svg></span><span><strong>Coding</strong><small>Build, debug, and improve code</small></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></button>
+          <button class="suggestion" data-chat-mode="research" data-draft="Research "><span class="suggestion-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg></span><span><strong>Research</strong><small>Explore questions and review sources</small></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></button>
+          <button class="suggestion" data-open="manual"><span class="suggestion-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22c5-2 8-5.5 8-10V5a16 16 0 0 1-8-3 16 16 0 0 1-8 3v7c0 4.5 3 8 8 10Zm-3-10 2 2 4-4"/></svg></span><span><strong>Security</strong><small>Review scoped findings and evidence</small></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></button>
+          <button class="suggestion" data-chat-mode="normal" data-draft="Help me plan the next steps for "><span class="suggestion-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18"/></svg></span><span><strong>Planning</strong><small>Set goals and organize next steps</small></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></button>
+        </div>
       </div>
     </div>
     <div class="composer">
-      <textarea id="input" maxlength="4000" rows="2" placeholder="Ask SORA anything…" aria-label="Your message"></textarea>
+      <textarea id="input" maxlength="4000" rows="1" placeholder="Message SORA AI…" aria-label="Your message"></textarea>
       <p id="chat-status" class="empty" role="status"></p>
       <p id="voice-status" class="empty" role="status"></p>
       <div class="bar">
         <button class="ico" id="attach" aria-label="Add to Knowledge Base" title="Add to Knowledge Base"><svg viewBox="0 0 24 24"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7-7l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg></button>
         <button class="chip" data-mode="reasoning" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V16h8v-1.3A7 7 0 0 0 12 2z"/></svg>Reasoning</button>
         <button class="chip" data-mode="research" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>Deep Research</button>
-        <span class="spacer"></span>
         <div class="composer-actions">
-          <select id="voice-language" aria-label="Voice language"><option value="en">English</option><option value="bn" lang="bn">বাংলা</option></select>
           <button class="ico" id="voice-input" type="button" disabled aria-pressed="false" aria-label="Hold to dictate" aria-describedby="voice-status" title="Hold to dictate locally with pointer, Space, or Enter"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
-          <button class="ico" id="voice-read" type="button" disabled aria-pressed="false" aria-label="Read last reply" aria-describedby="voice-status" title="Read last reply"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5L6 9H3v6h3l5 4zM15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12"/></svg></button>
+          <details class="voice-options" id="voice-options">
+            <summary aria-label="Voice options" title="Voice options"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+            <div class="voice-panel">
+              <label class="field">Voice language<select id="voice-language"><option value="en">English</option><option value="bn" lang="bn">বাংলা</option></select></label>
+              <button class="ico" id="voice-read" type="button" disabled aria-pressed="false" aria-label="Read last reply" aria-describedby="voice-status" title="Read last reply"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5L6 9H3v6h3l5 4zM15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12"/></svg><span>Read last reply</span></button>
+            </div>
+          </details>
           <button class="chip" id="stop" hidden>Stop</button>
           <button class="send" id="send" disabled aria-label="Send"><svg viewBox="0 0 24 24"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/></svg></button>
         </div>
@@ -122,8 +168,8 @@
     <div class="v-body" id="knowledge-body"></div>
   </section>
 
-  <aside class="history glass" id="history" aria-label="Chat history">
-    <div class="h-head"><h2>Chat history</h2><button class="btn ghost history-close" id="history-close" aria-label="Close chat history">×</button><button class="new" id="new"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New chat</button></div>
+  <aside class="history" id="history" aria-label="Chat history" hidden>
+    <div class="h-head"><h2>Chat history</h2><button class="new" id="new" data-new-chat><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New chat</button><button class="ico history-close" id="history-close" aria-label="Close chat history">×</button></div>
     <label class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg><input id="q" type="search" aria-label="Search conversations" placeholder="Search conversations"></label>
     <div class="list" id="list"></div>
   </aside>
