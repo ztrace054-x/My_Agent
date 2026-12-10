@@ -250,3 +250,5 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   contextual composer, and safe Markdown for completed replies. Rebuild the
   shipped assets and extend offline browser coverage for the new entry point,
   responsive controls, and untrusted reply rendering.
+
+- Local candidate · Fit the M4 welcome view and composer to the browser viewport, with independent transcript scrolling.
