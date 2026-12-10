@@ -1,6 +1,35 @@
 # Public API intelligence
 
-## Owner configuration and use
+## Chat workflow
+
+In a signed-in chat, ask a direct English lookup question.
+
+| Lookup | Example |
+| --- | --- |
+| Current weather | What is the weather at 12.5, -34.1? |
+| Currency conversion | Convert 25 USD to EUR |
+| Reference rate | Reference exchange rate between EUR and USD |
+| npm version and declared license | Latest npm version of @scope/package |
+| Publication metadata | Look up DOI 10.9999/example |
+
+Send the request. SORA previews the source, its host, and the exact public
+parameters that would leave the service. Choose **Approve lookup** or
+**Cancel lookup**. In currency lookups, the amount stays local. When inputs
+are missing or unsupported, send the full request again with the requested
+values. SORA accepts public coordinates, three-letter currency codes, public
+package names, and bare DOIs. City geocoding, multi-source requests, and
+follow-up parameter inference are outside this grammar. Explicit commands
+such as `/research` retain their usual behavior.
+
+Approvals last up to two minutes, are bound to the current owner session, and
+admit at most one execution. Reopening the chat or reloading clears its local
+lookup bubbles. Lookup text and results stay out of persisted chat history
+and model context. An approved result shows the source link and available
+timestamps. SORA uses the same source throttle and reads a fresh record on
+each admitted lookup. There is no result cache. Opening a source link is a
+separate browser action.
+
+## Owner configuration and programmatic use
 
 All four sources start disabled. For a future owner-approved run, set
 `SORA_PUBLIC_API_SOURCES` in the SORA process environment to a comma-separated
@@ -40,8 +69,8 @@ timestamp, and rates include the date of the underlying reference rate.
 npm's `latest` tag is a publisher choice. Rate dates can lag on holidays or
 for currencies that update less often. Consumers should display returned
 text as plain data. The API leaves chat, Memory, RAG, and workspace evidence
-out of the request and stores no lookup transcript or response. The batch is
-API-only. The existing Research button still uses its KB/Wikipedia flow.
+out of the request and stores no lookup transcript or response. The existing
+Research button still uses its KB/Wikipedia flow.
 
 One fixed HTTPS GET per approved request shares the existing worker limit and
 shutdown signal. The fetch rejects redirects, private or mixed DNS results,

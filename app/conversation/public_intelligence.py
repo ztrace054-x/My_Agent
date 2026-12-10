@@ -3,6 +3,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Context, Decimal, localcontext
+from hashlib import sha256
 import http.client
 import json
 import os
@@ -11,6 +12,7 @@ from threading import Lock
 from time import monotonic, time
 import unicodedata
 from urllib.parse import quote, urlencode
+from uuid import uuid4
 
 from app.core.config import reject_constant, unique_object
 from .providers import PhaseDeadline, ProviderFailure
@@ -21,6 +23,8 @@ from .vulnerability_sources import retry_deadline
 TIMEOUT = 6
 MIN_INTERVAL = 15
 MAX_BYTES = 256 * 1024
+PREVIEW_SECONDS = 120
+MAX_PREVIEWS = 64
 DOI = re.compile(r"10\.[0-9]{4,9}/[-._;()/:A-Za-z0-9]{1,220}")
 PACKAGE = re.compile(r"(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?")
@@ -172,6 +176,7 @@ class PublicIntelligence:
         self.enabled = enabled
         self.lock = Lock()
         self.next_request = {}
+        self.previews = {}
 
     @classmethod
     def from_env(cls):
@@ -187,6 +192,46 @@ class PublicIntelligence:
              "status": "enabled_unprobed" if name in self.enabled else "disabled"}
             for name, source in SOURCES.items()
         ]}
+
+    def preview(self, intent, session):
+        if intent is None:
+            return {"status": "no_match"}
+        name, params, help_text = intent
+        source = SOURCES[name]
+        if name not in self.enabled:
+            return {"status": "disabled", "source": name, "host": source.host}
+        try:
+            if params is None:
+                raise ValueError
+            source.target(params)
+        except ValueError:
+            return {"status": "clarify", "message": help_text}
+        # Store only validated inputs and the binding to the authenticated session.
+        # No conversation context or result enters this in-memory approval store.
+        ident = str(uuid4())
+        binding = sha256(session.encode("ascii")).digest()
+        with self.lock:
+            now = monotonic()
+            self.previews = {key: item for key, item in self.previews.items() if item[0] > now}
+            if len(self.previews) >= MAX_PREVIEWS:
+                del self.previews[next(iter(self.previews))]
+            self.previews[ident] = (now + PREVIEW_SECONDS, binding, name, params)
+        return {"status": "approval_required", "approval_id": ident, "source": name,
+                "host": source.host, "parameters": params}
+
+    def execute_preview(self, engine, body, session, authorize):
+        if (body.keys() != {"approval_id", "approve"} or body["approve"] is not True
+                or type(body["approval_id"]) is not str):
+            raise Problem(403, "public_source_approval_required")
+        ident = body["approval_id"]
+        binding = sha256(session.encode("ascii")).digest()
+        with self.lock:
+            preview = self.previews.get(ident)
+            if preview is None or preview[0] <= monotonic() or preview[1] != binding:
+                raise Problem(409, "public_approval_expired")
+            _, _, name, params = self.previews.pop(ident)
+        return self.lookup(engine, {"source": name, "approved_source": name, "parameters": params},
+                           authorize)
 
     def lookup(self, engine, body, authorize):
         name = body.get("source")

@@ -38,8 +38,14 @@ function toggleHistory(open        , opener             , restoreFocus=false) {
 const notice = (message       ) => window.soraNotify(message);
 let chats                = [];
 let current                   = null;
-// Local recall stays in this view and out of persisted/provider chat history.
-let localRecalls                                                        = [];
+
+
+
+
+
+
+// Local recall and tool turns stay in this view and out of provider history.
+let localTurns             = [];
 let provider                     = null;
 let messageId = '';
 let busy = false;
@@ -164,7 +170,7 @@ async function localMemoryRequest(text       , candidate            , recall    
       const result                          = await api('memory/recall',{text:recall});
       const answer = result.records.map(row=>[row.project,row.content].filter(Boolean).join(' · ')).join('\n')
         || 'No matching current memory was found locally.';
-      localRecalls.push({after:current?.messages.at(-1)?.id ?? null,question:text,answer});
+      localTurns.push({after:current?.messages.at(-1)?.id ?? null,question:text,answer,recall:true});
       status.textContent = '';
       recalled = true;
     } else {
@@ -450,27 +456,126 @@ function bubble(message        ) {
   return item;
 }
 
+const publicSources                       = {
+  crossref:'Crossref', npm:'npm Registry', 'open-meteo':'Open-Meteo (CC BY 4.0)', frankfurter:'Frankfurter'
+};
+
+function lookupText({source, record, retrieved_at}             ) {
+  let text       ;
+  switch (source) {
+    case 'crossref':
+      text = [record.title || 'Title unavailable', record.publication_year, 'DOI '+record.doi].filter(Boolean).join(' · ');
+      break;
+    case 'npm':
+      text = record.package+' · latest '+record.latest_version+(record.declared_license ? ' · '+record.declared_license : '');
+      break;
+    case 'open-meteo':
+      text = `${record.temperature_c} °C · ${record.relative_humidity_percent}% humidity · wind ${record.wind_speed_kmh} km/h\nModel time ${record.model_time}`;
+      break;
+    default:
+      text = `${record.amount} ${record.base} = ${record.converted} ${record.quote}\nReference rate ${record.rate} on ${record.rate_date}`;
+  }
+  return text+'\nRetrieved '+retrieved_at;
+}
+
+const lookupErrors                       = {
+  public_approval_expired:'This approval has expired or was already used. Send the request again to review a new lookup.',
+  public_source_cooldown:'This source is cooling down. Wait before submitting a new lookup.',
+  public_source_rate_limited:'The source is limiting requests. Try again later.',
+  public_source_unavailable:'The source is temporarily unavailable. Try again later.',
+  public_source_timeout:'The source did not respond in time. Try again later.',
+  public_record_not_found:'The source has no matching record. Check the submitted values.',
+  public_source_rejected_lookup:'The source rejected these values. Check the identifier, coordinates, or currency pair.',
+  public_response_limit:'The source response exceeded the lookup size limit.',
+  invalid_public_response:'The source returned an unsupported response.',
+  public_source_http_error:'The source returned an HTTP error. Try again later.',
+};
+
+async function executeLookup(turn          ) {
+  if (busy || !turn.preview) return;
+  const {approval_id} = turn.preview;
+  delete turn.preview;
+  turn.answer = 'Looking up the approved values…';
+  busy = true;
+  setOrb('processing','Looking up');
+  renderChat();
+  try {
+    const result              = await api('public-intelligence/execute',{approval_id,approve:true});
+    turn.result = result;
+    turn.answer = lookupText(result);
+  } catch (error) {
+    turn.answer = error instanceof ApiError
+      ? lookupErrors[error.message] ?? 'Lookup unavailable. Send the request again when ready.'
+      : 'Lookup interrupted. Send the request again to review a new lookup.';
+  } finally {
+    busy = false;
+    setOrb('idle');
+    renderChat();
+    if (!$('v-chat').hidden) input.focus();
+  }
+}
+
+async function previewLookup(text       ) {
+  const response = await api('public-intelligence/preview',{text});
+  if (response.status === 'no_match') return false;
+  const turn           = {after:current?.messages.at(-1)?.id ?? null, question:text, answer:''};
+  if (response.status === 'approval_required') {
+    const preview               = response;
+    const values = Object.entries(preview.parameters)
+      .filter(([key])=>preview.source !== 'frankfurter' || key !== 'amount')
+      .map(([key,value])=>key+' = '+value).join(' · ');
+    turn.preview = preview;
+    turn.answer = 'Send to '+publicSources[preview.source]+' ('+preview.host+')?\n'+values;
+    if (preview.source === 'frankfurter') turn.answer += '\nConvert '+preview.parameters.amount+' locally.';
+  } else if (response.status === 'clarify') turn.answer = response.message;
+  else turn.answer = publicSources[response.source]+' is disabled. The owner can enable it in the server configuration.';
+  localTurns.push(turn);
+  input.value = '';
+  return true;
+}
+
 function renderChat() {
   stream.querySelectorAll('.msg,.older-messages').forEach(item=>item.remove());
   const messages = current?.messages ?? [];
-  const active = !!(messages.length || messageId || localRecalls.length);
+  const active = !!(messages.length || messageId || localTurns.length);
   $('welcome').hidden = active;
   $('v-chat').dataset.empty = String(!active);
   if (messages.length >= 100) {
     stream.append(button('Older messages',()=>void olderMessages(),'btn ghost older-messages'));
   }
-  const addRecall = (recall                            ) => {
+  const addLocalTurn = (turn          ) => {
     const question = node('div','','msg me');
     const answer = node('div','','msg ai');
-    messageBody(question,recall.question);
-    messageBody(answer,recall.answer);
+    if (turn.recall) {
+      messageBody(question,turn.question);
+      messageBody(answer,turn.answer);
+    } else {
+      question.textContent = turn.question;
+      answer.textContent = turn.answer;
+    }
+    if (turn.result) {
+      const link = safeLink('Source · '+publicSources[turn.result.source],turn.result.source_url);
+      if (link) answer.append(node('br'),link);
+    }
+    if (turn.preview) {
+      const approve = button('Approve lookup',()=>void executeLookup(turn),'btn');
+      approve.dataset.lookupApprove = '';
+      const dismiss = button('Cancel lookup',()=>{
+        delete turn.preview;
+        turn.answer = 'Lookup cancelled.';
+        renderChat();
+        input.focus();
+      },'btn ghost');
+      approve.disabled = dismiss.disabled = busy;
+      answer.append(node('br'),approve,dismiss);
+    }
     stream.append(question,answer);
   };
   const messageIds = new Set(messages.map(message=>message.id));
-  localRecalls.filter(recall=>recall.after === null || !messageIds.has(recall.after)).forEach(addRecall);
+  localTurns.filter(turn=>turn.after === null || !messageIds.has(turn.after)).forEach(addLocalTurn);
   for (const message of messages) {
     if (message.id !== messageId) stream.append(bubble(message));
-    localRecalls.filter(recall=>recall.after === message.id).forEach(addRecall);
+    localTurns.filter(turn=>turn.after === message.id).forEach(addLocalTurn);
   }
   stream.scrollTop = stream.scrollHeight;
   renderHistory();
@@ -542,7 +647,7 @@ async function openChat(id        ) {
   let resumed = false;
   try {
     const selected                   = id ? await api('conversations/'+id) : null;
-    if (!id || current?.id !== id) localRecalls = [];
+    if (!id || current?.id !== id) localTurns = [];
     current = selected;
     request = null;
     input.value = '';
@@ -595,7 +700,6 @@ async function send() {
   }
   const selected = provider.provider;
   const cloud = ['Gemini', 'GroqCloud', 'OpenAI'].includes(selected);
-  if (cloud && !confirm('Approve sending this request and applicable conversation context to '+selected+'? Deep Research may also search Wikipedia if enabled on the server.')) return;
   voice.cancel();
   busy = true;
   sending = true;
@@ -603,7 +707,19 @@ async function send() {
   setOrb('thinking','Submitting…');
   syncChat();
   let watching = false;
+  let submittingChat = false;
+  let localLookup = false;
   try {
+    if (!text.startsWith('/') && await previewLookup(text)) {
+      localLookup = true;
+      setOrb('idle');
+      return;
+    }
+    if (cloud && !confirm('Approve sending this request and applicable conversation context to '+selected+'? Deep Research may also search Wikipedia if enabled on the server.')) {
+      setOrb('idle');
+      return;
+    }
+    submittingChat = true;
     if (!current) current = {...await api('conversations',{}),messages:[]};
     if (!request || request.chat !== current.id || request.text !== text) {
       request = {chat:current.id,text,id:requestId()};
@@ -622,15 +738,21 @@ async function send() {
     if (!watching) chatStatus(describe(error),true);
   } finally {
     try {
-      if (current?.id) current = await api('conversations/'+current.id);
-      await Promise.all([loadHistory(),loadProvider()]);
+      if (submittingChat) {
+        if (current?.id) current = await api('conversations/'+current.id);
+        await Promise.all([loadHistory(),loadProvider()]);
+      }
     } catch(error) {
       if (!$('chat-status').textContent) chatStatus(describe(error),true);
     }
     busy = false;
     sending = false;
     renderChat();
-    if (!$('v-chat').hidden) input.focus();
+    if (!$('v-chat').hidden) {
+      const approval = localLookup && localTurns.at(-1)?.preview
+        ? stream.querySelector                   ('.msg.ai:last-child [data-lookup-approve]') : null;
+      (approval ?? input).focus();
+    }
   }
 }
 
@@ -681,7 +803,7 @@ $('delete-chat').onclick = async ()=>{
     await api('conversations/'+id+'/delete',{});
     if (current?.id === id) {
       current = null;
-      localRecalls = [];
+      localTurns = [];
       request = null;
       input.value = '';
       chatStatus();
