@@ -117,6 +117,7 @@ function memoryCandidate(text       ) {
 }
 
 function recallQuery(text       ) {
+  if (/^(?:what are|list) my (?:saved )?preferences[.!?]*$/i.test(text.replace(/\s+/g,' '))) return text;
   const prefix = text.match(/^(?:\/recall(?=\s|$)|what do you remember about\s+)/i);
   return prefix ? text.slice(prefix[0].length).trim() : null;
 }

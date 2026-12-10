@@ -38,7 +38,8 @@ def test_temporal_recall_and_capture_metrics(tmp_path):
         ("Objective @project:cedar-ridge", False, ("objective",)),
         ("Cedar Ridge's objective", True, ()),
         ("Cedar Ridge and project Juniper objectives", False, ()),
-        ("What are my preferences?", False, ("preference", "editor")),
+        ("What are my saved preferences?", False, ("preference", "editor")),
+        ("List my saved preferences.", True, ()),
         ("Juniper", False, ()),
         ("Optical gauge @project:wrong", False, ()),
     )
@@ -62,7 +63,7 @@ def test_temporal_recall_and_capture_metrics(tmp_path):
     assert [row["content"] for row in json.loads(packed)] == [shared]
     print(f"shared tag-free recall: 0 -> 1 matching record; {len(packed.encode())} packed bytes")
     print(f"recall={len(cases)}/{len(cases)} unique cases; duplicate prevention=5/5; "
-          f"local retrieval p50={median(durations):.3f} ms, p95={sorted(durations)[151]:.3f} ms ({len(durations)} lookups); "
+          f"local retrieval p50={median(durations):.3f} ms, p95={sorted(durations)[int(len(durations)*.95)-1]:.3f} ms ({len(durations)} lookups); "
           f"max local result={max(measured)} bytes; cloud injection for automatic records=0 bytes")
 
 
@@ -101,7 +102,7 @@ class TestMemoryCaptureHTTP(fixture.unittest.TestCase):
         self.events(turn["id"])
         self.assertEqual(len(calls), 1)
         self.assertFalse(calls[0].memory)
-        personal, = self.req("POST", "memory/recall", {"text": "What are my preferences?"})[1]["records"]
+        personal, = self.req("POST", "memory/recall", {"text": "What are my saved preferences?"})[1]["records"]
         self.assertEqual(personal["source"], "owner-auto")
         delete = {"project": "cedar-ridge", "id": result["id"], "version": result["version"], "approve": True}
         self.assertEqual(self.req("POST", "memory/delete", delete | {"version": 2})[0], 409)
