@@ -143,7 +143,7 @@ export async function checkVoice({cmd, js, until, click, fill, navigate, message
   await click('#voice-read');
   assert.equal(await js(`${read}.getAttribute('aria-label')`),'Stop playback');
   assert.equal(await js('voiceFixture.played[0].lang'),'bn-IN');
-  assert.match(await js('voiceFixture.played[0].text'),/Synthetic reply/);
+  assert.equal(await js('voiceFixture.played[0].text'),'Reconnect prefix and tail');
   await click('#voice-read');
   assert.equal(await js('voiceFixture.cancels'),1);
   assert.equal(await js(`${read}.getAttribute('aria-label')`),'Read last reply');
@@ -154,7 +154,7 @@ export async function checkVoice({cmd, js, until, click, fill, navigate, message
   await select('en');
   await fill('#input','Edited voice draft');
   await click('#send');
-  await until("[...document.querySelectorAll('#stream .msg.me')].some(el=>el.textContent==='Edited voice draft') && !document.querySelector('#new').disabled");
+  await until("[...document.querySelectorAll('#stream .msg.me .message-text')].some(el=>el.textContent==='Edited voice draft') && !document.querySelector('#new').disabled");
   assert.equal(messagePosts(),pending+1);
   assert.equal(await js('voiceFixture.played.length'),2);
   await click('#voice-read');

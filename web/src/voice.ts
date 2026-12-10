@@ -139,11 +139,14 @@ export class ChatVoice {
     const readLabel = this.playback ? 'Stop playback' : 'Read last reply';
     read.setAttribute('aria-label', readLabel);
     read.title = readLabel;
+    const label = read.querySelector('span');
+    if (label && label.textContent !== readLabel) label.textContent = readLabel;
     const availability = [
       this.checking ? 'Checking local dictation…' : !this.localLanguage ? 'Local dictation unavailable.' : '',
       !voice ? 'Local playback unavailable.' : '',
     ].filter(Boolean).join(' ');
     const text = this.feedback || availability;
+    status.toggleAttribute('data-voice-feedback',!!this.feedback);
     if (status.textContent !== text) status.textContent = text;
   }
 

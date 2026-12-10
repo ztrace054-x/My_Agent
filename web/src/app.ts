@@ -19,6 +19,22 @@ const $ = <T extends HTMLElement = HTMLElement>(id:string) => document.getElemen
 const views = ['dashboard','chat','findings','analysis','manual','models','knowledge'];
 const input = $<HTMLTextAreaElement>('input');
 const stream = $('stream');
+const shell = $('sora-app');
+const history = $('history');
+let historyOpener:HTMLElement|null = null;
+
+function toggleHistory(open:boolean, opener?:HTMLElement, restoreFocus=false) {
+  history.hidden = !open;
+  document.querySelectorAll('[data-chat-history]').forEach(control=>control.setAttribute('aria-expanded',String(open)));
+  if (open) {
+    historyOpener = opener ?? null;
+    $('q').focus();
+  } else {
+    const trigger = opener ?? historyOpener;
+    if (restoreFocus) (trigger?.getClientRects().length ? trigger : $('toolbar-history')).focus();
+    historyOpener = null;
+  }
+}
 const notice = (message:string) => window.soraNotify(message);
 let chats:Conversation[] = [];
 let current:Conversation|null = null;
@@ -77,7 +93,9 @@ function showView(view:string) {
   for (const name of views) $('v-'+name).hidden = name !== view;
   if (view !== 'chat') voice.cancel();
   $('sora-app').dataset.screen = view;
-  $('history').classList.remove('history-open');
+  toggleHistory(false);
+  $<HTMLDetailsElement>('conversation-actions').open = false;
+  $<HTMLDetailsElement>('voice-options').open = false;
   window.soraMenuSync?.(view);
   for (const selector of document.querySelectorAll('[data-view]')) {
     if (selector.getAttribute('data-view') === view) selector.setAttribute('aria-current','true');
@@ -105,10 +123,16 @@ async function signOut() {
   }
 }
 
-function setOrb(state:string, label=state) {
+function setOrb(state:'idle'|'thinking'|'responding'|'error'|'processing', label='') {
   $('v-chat').dataset.orbState = state;
-  $('orb-status').hidden = state === 'idle';
-  $('orb-status').textContent = state === 'idle' ? '' : label;
+  if ($('orb-status').textContent !== label) $('orb-status').textContent = label;
+}
+
+function chatStatus(text='', error=false) {
+  const status = $('chat-status');
+  status.textContent = text;
+  status.classList.toggle('chat-error',error);
+  if (error) setOrb('error','Needs attention');
 }
 
 const localMemory = location.protocol === 'http:' && ['localhost','127.0.0.1'].includes(location.hostname);
@@ -127,6 +151,8 @@ function recallQuery(text:string) {
 async function localMemoryRequest(text:string, candidate:string|null, recall:string|null) {
   const status = $('chat-status');
   let recalled = false;
+  chatStatus();
+  setOrb('processing','Checking local memory');
   busy = true;
   syncChat();
   try {
@@ -152,8 +178,9 @@ async function localMemoryRequest(text:string, candidate:string|null, recall:str
     }
     if (input.value.trim() === text) input.value = '';
   } catch(error) {
-    status.textContent = describe(error);
+    chatStatus(describe(error),true);
   } finally {
+    if ($('v-chat').dataset.orbState === 'processing') setOrb('idle');
     busy = false;
     if (recalled) renderChat();
     else syncChat();
@@ -162,7 +189,7 @@ async function localMemoryRequest(text:string, candidate:string|null, recall:str
 
 function syncChat() {
   $<HTMLButtonElement>('send').disabled = busy || switching || voice.capturing || (!provider && !(localMemory && (memoryCandidate(input.value.trim()) !== null || recallQuery(input.value.trim()) !== null))) || !input.value.trim();
-  $<HTMLButtonElement>('new').disabled = busy;
+  document.querySelectorAll<HTMLButtonElement>('[data-new-chat]').forEach(control=>{control.disabled = busy;});
   for (const id of ['rename-chat','delete-chat']) {
     const action = $<HTMLButtonElement>(id);
     action.disabled = busy;
@@ -213,8 +240,10 @@ function renderProvider(selection?:string) {
   select.replaceChildren(...choices.map(item=>new Option(item.provider+' · '+item.model,item.provider)));
   select.value = selection && choices.some(item=>item.provider === selection) ? selection : (provider?.provider ?? '');
   select.disabled = switching || !choices.length;
-  $('modelName').textContent = 'SORA · '+(provider?.model || 'Provider unavailable');
+  $('modelName').textContent = provider?.model || 'Provider unavailable';
   if (provider?.state && provider.state !== 'LIVE') $('modelName').append(' · '+provider.state);
+  $('model-control').title = 'Models: '+$('modelName').textContent;
+  $('model-control').setAttribute('aria-label','Models, '+$('modelName').textContent);
   syncChat();
 }
 
@@ -257,30 +286,166 @@ function messageBody(target:HTMLElement, text:string) {
   // Retain literal evidence and only link validated HTTP(S) URLs.
   const parts = text.split(/(https?:\/\/[^\s<>"`]+)/gi);
   target.replaceChildren(...parts.map((part,index)=>{
-    if (index % 2) {
-      try {
-        const url = new URL(part);
-        if ((url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password) {
-          const link = node('a',part);
-          link.href = url.href;
-          link.target = '_blank';
-          link.rel = 'noopener noreferrer';
-          return link;
-        }
-      } catch { /* Keep malformed URLs as text. */ }
-    }
-    return document.createTextNode(part);
+    const link = index % 2 ? safeLink(part,part) : undefined;
+    return link ?? document.createTextNode(part);
   }));
+}
+
+function safeLink(text:string, destination:string) {
+  try {
+    const url = new URL(destination);
+    if ((url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password) {
+      const link = node('a',text);
+      link.href = url.href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      return link;
+    }
+  } catch { /* Keep an invalid or incomplete destination literal. */ }
+}
+
+function markdownInline(target:HTMLElement, text:string) {
+  // Build DOM nodes from a small Markdown subset. HTML and image syntax stay literal.
+  const tokens = /(?:`([^`\n]{1,500})`|!?\[([^\]\n]{1,300})\]\(([^()\s]{1,2048})\)|\*\*([^*\n]{1,500})\*\*|\*([^*\n]{1,500})\*|\[((?:[A-Z]{1,2})\d{1,4})\]|https?:\/\/[^\s<>"`\])]+)/gi;
+  let offset = 0;
+  for (const token of text.matchAll(tokens)) {
+    const [raw,code,label,destination,strong,emphasis,citation] = token;
+    target.append(text.slice(offset,token.index));
+    if (code) target.append(node('code',code));
+    else if (label) target.append((raw.startsWith('!') ? undefined : safeLink(label,destination)) ?? raw);
+    else if (strong) target.append(node('strong',strong));
+    else if (emphasis) target.append(node('em',emphasis));
+    else if (citation) target.append(node('span',raw,'citation-token'));
+    else {
+      const url = raw.replace(/[.,;!?]+$/,'');
+      target.append(safeLink(url,url) ?? url,raw.slice(url.length));
+    }
+    offset = token.index + raw.length;
+  }
+  target.append(text.slice(offset));
+}
+
+function tableCells(line:string) {
+  return line.trim().replace(/^\||\|$/g,'').split(/(?<!\\)\|/).map(cell=>cell.replaceAll('\\|','|').trim());
+}
+
+function renderMarkdown(target:HTMLElement, text:string) {
+  const lines = text.replaceAll('\r\n','\n').split('\n');
+  const output = document.createDocumentFragment();
+  const fenceStart = /^ {0,3}(`{3,}|~{3,})(?:[\w.+-]{1,40})?\s*$/;
+  const heading = /^ {0,3}(#{1,6})\s+(.+)$/;
+  const listItem = /^ {0,3}([-+*]|\d{1,9}\.)\s+(.+)$/;
+  const quote = /^ {0,3}>\s?/;
+  const divider = /^ {0,3}(?:(?:-\s*){3,}|(?:\*\s*){3,})$/;
+  function tableAt(index:number) {
+    if (!lines[index]?.includes('|') || !lines[index + 1]?.includes('|')) return false;
+    const columns = tableCells(lines[index + 1]);
+    return columns.length > 1 && columns.every(cell=>/^:?-{3,}:?$/.test(cell))
+      && tableCells(lines[index]).length === columns.length;
+  }
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index];
+    if (!line.trim()) { index++; continue; }
+    const fence = line.match(fenceStart);
+    const title = line.match(heading);
+    const item = line.match(listItem);
+    if (fence) {
+      index++;
+      const closing = new RegExp('^ {0,3}'+fence[1][0]+'{'+fence[1].length+',}\\s*$');
+      const first = index;
+      while (index < lines.length && !closing.test(lines[index])) index++;
+      const pre = node('pre');
+      pre.tabIndex = 0;
+      pre.setAttribute('role','region');
+      pre.setAttribute('aria-label','Code block');
+      pre.append(node('code',lines.slice(first,index).join('\n')));
+      output.append(pre);
+      index++;
+    } else if (title) {
+      const level = Math.min(6,title[1].length + 1);
+      const section = node('h'+level as 'h2'|'h3'|'h4'|'h5'|'h6');
+      markdownInline(section,title[2]);
+      output.append(section);
+      index++;
+    } else if (divider.test(line)) {
+      output.append(node('hr'));
+      index++;
+    } else if (tableAt(index)) {
+      const scroller = node('div','','message-table');
+      scroller.tabIndex = 0;
+      scroller.setAttribute('role','region');
+      scroller.setAttribute('aria-label','Response table');
+      const table = node('table');
+      const header = table.createTHead().insertRow();
+      const columns = tableCells(line);
+      for (const cell of columns) {
+        const th = node('th');
+        th.scope = 'col';
+        markdownInline(th,cell);
+        header.append(th);
+      }
+      const body = table.createTBody();
+      index += 2;
+      while (lines[index]?.includes('|')) {
+        const cells = tableCells(lines[index]);
+        if (cells.length !== columns.length) break;
+        const row = body.insertRow();
+        cells.forEach(cell=>markdownInline(row.insertCell(),cell));
+        index++;
+      }
+      scroller.append(table);
+      output.append(scroller);
+    } else if (item) {
+      const ordered = item[1].endsWith('.');
+      const list = ordered ? node('ol') : node('ul');
+      if (list instanceof HTMLOListElement) list.start = Number.parseInt(item[1],10);
+      while (index < lines.length) {
+        const entry = lines[index].match(listItem);
+        if (!entry || entry[1].endsWith('.') !== ordered || divider.test(lines[index])) break;
+        const row = node('li');
+        markdownInline(row,entry[2]);
+        list.append(row);
+        index++;
+      }
+      output.append(list);
+    } else if (quote.test(line)) {
+      const first = index;
+      while (index < lines.length && quote.test(lines[index])) index++;
+      const block = node('blockquote');
+      markdownInline(block,lines.slice(first,index).map(value=>value.replace(quote,'')).join('\n'));
+      output.append(block);
+    } else {
+      const first = index++;
+      while (index < lines.length && lines[index].trim() && !fenceStart.test(lines[index])
+        && !heading.test(lines[index]) && !listItem.test(lines[index])
+        && !quote.test(lines[index]) && !divider.test(lines[index]) && !tableAt(index)) index++;
+      const paragraph = node('p');
+      markdownInline(paragraph,lines.slice(first,index).join('\n'));
+      output.append(paragraph);
+    }
+  }
+  target.replaceChildren(output);
 }
 
 function bubble(message:Message) {
   const item = node('div','','msg '+(message.role === 'user' ? 'me' : 'ai'));
-  messageBody(item,message.text);
+  if (message.role === 'assistant') {
+    const body = node('div','','message-body');
+    if (message.state === 'streaming') body.textContent = message.text;
+    else renderMarkdown(body,message.text);
+    item.append(body);
+  } else {
+    const body = node('span','','message-text');
+    messageBody(body,message.text);
+    item.append(body);
+  }
   if (localMemory && message.role === 'user' && message.state === 'completed') {
     item.append(button('Review as memory',()=>openMemory(memoryCandidate(message.text) ?? message.text),'btn ghost memory-action'));
   }
   if (message.state !== 'completed' && message.state !== 'streaming') {
-    item.append(node('small','\n'+(message.error || message.state).replaceAll('_',' '),'empty'));
+    item.append(node('small',(message.error || message.state).replaceAll('_',' '),
+      message.state === 'cancelled' ? 'message-status' : 'message-status chat-error'));
   }
   return item;
 }
@@ -288,7 +453,9 @@ function bubble(message:Message) {
 function renderChat() {
   stream.querySelectorAll('.msg,.older-messages').forEach(item=>item.remove());
   const messages = current?.messages ?? [];
-  $('welcome').hidden = !!messages.length || !!messageId || !!localRecalls.length;
+  const active = !!(messages.length || messageId || localRecalls.length);
+  $('welcome').hidden = active;
+  $('v-chat').dataset.empty = String(!active);
   if (messages.length >= 100) {
     stream.append(button('Older messages',()=>void olderMessages(),'btn ghost older-messages'));
   }
@@ -335,16 +502,18 @@ async function watch(id:string) {
     chat.messages.push(answer);
   }
   messageId = id;
-  setOrb('thinking');
+  setOrb('thinking','Thinking…');
   renderChat();
   const response = node('div','','msg ai');
-  response.append(node('span','Thinking…','typing'));
+  const body = node('div','Thinking…','message-body');
+  response.append(body);
   stream.append(response);
   try {
     await follow(id,(text,state,error)=>{
       Object.assign(answer,{text,state,error});
-      setOrb('responding');
-      messageBody(response,text);
+      if (text && state === 'streaming') setOrb('responding','Responding…');
+      if (state === 'streaming') body.textContent = text || 'Thinking…';
+      else renderMarkdown(body,text);
       stream.scrollTop = stream.scrollHeight;
     });
   } catch(error) {
@@ -355,7 +524,10 @@ async function watch(id:string) {
     throw error;
   } finally {
     messageId = '';
-    setOrb('idle');
+    if (!['completed','cancelled'].includes(answer.state)) {
+      setOrb('error',(answer.error || 'Response interrupted').replaceAll('_',' '));
+    }
+    else setOrb('idle');
     syncChat();
   }
 }
@@ -365,7 +537,8 @@ async function openChat(id?:string) {
   voice.cancel();
   busy = true;
   syncChat();
-  $('chat-status').textContent = '';
+  chatStatus();
+  setOrb('processing','Opening chat…');
   let resumed = false;
   try {
     const selected:Conversation|null = id ? await api('conversations/'+id) : null;
@@ -379,14 +552,14 @@ async function openChat(id?:string) {
     if (running) {
       resumed = true;
       await watch(running.id);
-    }
+    } else setOrb('idle');
   } catch(error) {
-    $('chat-status').textContent = describe(error);
+    if (!resumed) chatStatus(describe(error),true);
   } finally {
     try {
       if (resumed && current?.id) current = await api('conversations/'+current.id);
     } catch(error) {
-      $('chat-status').textContent ||= describe(error);
+      if (!$('chat-status').textContent) chatStatus(describe(error),true);
     }
     busy = false;
     renderChat();
@@ -417,7 +590,7 @@ async function send() {
   if (!provider) return;
   const text = chatText(input.value.trim());
   if (text.length > 4000) {
-    $('chat-status').textContent = 'The message and mode prefix must fit within 4,000 characters.';
+    chatStatus('The message and mode prefix must fit within 4,000 characters.',true);
     return;
   }
   const selected = provider.provider;
@@ -426,8 +599,10 @@ async function send() {
   voice.cancel();
   busy = true;
   sending = true;
-  $('chat-status').textContent = '';
+  chatStatus();
+  setOrb('thinking','Submitting…');
   syncChat();
+  let watching = false;
   try {
     if (!current) current = {...await api('conversations',{}),messages:[]};
     if (!request || request.chat !== current.id || request.text !== text) {
@@ -441,15 +616,16 @@ async function send() {
     sending = false;
     // Stream immediately. The next snapshot will load the authoritative conversation.
     current.messages.push({id:'pending-user',seq:0,role:'user',text,state:'completed',time:'',error:null,provider:''});
+    watching = true;
     await watch(result.id);
   } catch(error) {
-    $('chat-status').textContent = describe(error);
+    if (!watching) chatStatus(describe(error),true);
   } finally {
     try {
       if (current?.id) current = await api('conversations/'+current.id);
       await Promise.all([loadHistory(),loadProvider()]);
     } catch(error) {
-      $('chat-status').textContent ||= describe(error);
+      if (!$('chat-status').textContent) chatStatus(describe(error),true);
     }
     busy = false;
     sending = false;
@@ -458,7 +634,13 @@ async function send() {
   }
 }
 
-input.addEventListener('input',syncChat);
+input.addEventListener('input',()=>{
+  if ($('chat-status').classList.contains('chat-error')) {
+    chatStatus();
+    setOrb('idle');
+  }
+  syncChat();
+});
 input.addEventListener('keydown',event=>{
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
@@ -471,9 +653,11 @@ $('stop').onclick = async ()=>{
   try { await api('messages/'+messageId+'/cancel',{}); }
   catch(error) { notice(describe(error)); }
 };
-$('new').onclick = ()=>void openChat();
+document.querySelectorAll<HTMLElement>('[data-new-chat]').forEach(control=>{
+  control.onclick = ()=>void openChat();
+});
 $('q').oninput = renderHistory;
-$('history-close').onclick = ()=>$('history').classList.remove('history-open');
+$('history-close').onclick = ()=>toggleHistory(false,undefined,true);
 $('rename-chat').onclick = async ()=>{
   if (!current || busy) return;
   const chat = current;
@@ -500,6 +684,8 @@ $('delete-chat').onclick = async ()=>{
       localRecalls = [];
       request = null;
       input.value = '';
+      chatStatus();
+      setOrb('idle');
     }
     await loadHistory();
   } catch(error) {
@@ -515,9 +701,6 @@ for (const chip of document.querySelectorAll<HTMLButtonElement>('.chip[data-mode
     for (const mode of document.querySelectorAll('.chip[data-mode]')) mode.setAttribute('aria-pressed',String(mode===chip && !wasOn));
   };
 }
-const hour = new Date().getHours();
-document.querySelector('#welcome h1')!.textContent = (hour<5?'Good night':hour<12?'Good morning':hour<17?'Good afternoon':hour<21?'Good evening':'Good night')+'! I’m SORA. How can I assist you?';
-
 (() => {
   'use strict';
   const app=document.getElementById('sora-app');
@@ -532,77 +715,101 @@ document.querySelector('#welcome h1')!.textContent = (hour<5?'Good night':hour<1
   };
   window.enterSora=()=>{
     document.body.classList.remove('sora-locked');app.inert=false;app.removeAttribute('aria-hidden');
-    show('dashboard');void refreshHome();requestAnimationFrame(()=>(app.querySelector('.sora-menu-mark') || app.querySelector('.logo')).focus({preventScroll:true}));
+    show('chat');void refreshHome();
+    requestAnimationFrame(()=>$('workspace-title').focus({preventScroll:true}));
   };
-  window.lockSora=()=>{app.inert=true;voice.cancel();app.setAttribute('aria-hidden','true');document.body.classList.add('sora-locked');panel(false);};
+  window.lockSora=()=>{
+    app.inert=true;voice.cancel();app.setAttribute('aria-hidden','true');
+    document.body.classList.add('sora-locked');toggleHistory(false);panel(false);
+  };
   window.soraShow=(view)=>{panel(false);show(view);};
-  function openChat(mode){
-    document.querySelectorAll('.chip[data-mode]').forEach(b=>{const on=mode===b.dataset.mode;if(on!==(b.getAttribute('aria-pressed')==='true'))b.click()});
-    window.soraShow('chat');document.getElementById('input').focus();
+  function openMode(mode:string, draft?:string) {
+    document.querySelectorAll<HTMLButtonElement>('.chip[data-mode]').forEach(control=>{
+      control.setAttribute('aria-pressed',String(control.dataset.mode === mode));
+    });
+    window.soraShow('chat');
+    if (draft && !input.value && !sending) {
+      input.value = draft;
+      syncChat();
+    }
+    input.focus();
   }
   document.addEventListener('click',e=>{
     const target=e.target.closest('button');
     if(target?.id==='orb-trigger'){panel(pop.hidden,true);return;}
     if(target?.id==='orb-close'){panel(false,true);return;}
-    if(target?.dataset.chatMode){openChat(target.dataset.chatMode);return;}
+    if(target?.dataset.chatMode){openMode(target.dataset.chatMode,target.dataset.draft);return;}
     if(target?.dataset.open){window.soraShow(target.dataset.open);if(target.dataset.open==='chat')document.getElementById('input').focus();return;}
     if(!pop.hidden&&!pop.contains(e.target))panel(false);
   });
   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!pop.hidden)panel(false,true);});
   document.getElementById('log-out').addEventListener('click',()=>signOut());
-  document.getElementById('chat-help').addEventListener('click',()=>void showSecuritySkills());
+  $('chat-help').addEventListener('click',()=>void showSecuritySkills());
   document.getElementById('attach').addEventListener('click',()=>window.soraShow('knowledge'));
-  // Restore the dashboard label and active rail state at initial load.
-  show('dashboard');
+  show('chat');
 })();
 
 
 
 (() => {
   "use strict";
-  const icon = path => '<span class="sora-menu-symbol" aria-hidden="true"><svg viewBox="0 0 24 24">' + path + '</svg></span>';
-  const spark=icon('<path d="M12 2c.8 6.2 3.8 9.2 10 10-6.2.8-9.2 3.8-10 10C11.2 15.8 8.2 12.8 2 12c6.2-.8 9.2-3.8 10-10Z"/>');
-  const dash=icon('<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>');
-  const chat=icon('<path d="M20 11.5A7.7 7.7 0 0 1 12 19c-1.1 0-2.15-.2-3.1-.6L4 20l1.5-4.1A7 7 0 0 1 4 11.5 7.7 7.7 0 0 1 12 4a7.7 7.7 0 0 1 8 7.5Z"/>');
-  const help=icon('<circle cx="12" cy="12" r="8"/><path d="M10 9a2 2 0 1 1 3 1.7c-.7.5-1 .9-1 2.1M12 16h.01"/>');
-  const person=icon('<circle cx="12" cy="8" r="3"/><path d="M5 20v-1.7a4.3 4.3 0 0 1 4.3-4.3h5.4a4.3 4.3 0 0 1 4.3 4.3V20"/>');
-  const chevron='<svg class="sora-menu-chevron" viewBox="0 0 12 12" aria-hidden="true"><path d="m2 4 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+  function init() {
+    const root = document.querySelector('.top')!;
+    const rail = $('workspace-nav');
+    const railControl = $('rail-toggle');
+    const smallScreen = matchMedia('(max-width: 700px)');
 
-  function init(){
-    const root = document.querySelector(".top");
-    if (!root || root.classList.contains("sora-menu-root")) return;
-    root.classList.add("sora-menu-root");
-    root.innerHTML = `<nav class="sora-topbar" aria-label="Main">
-      <div class="sora-top-start">
-        <button type="button" class="sora-menu-mark" data-sora-route="dashboard" aria-label="SORA home">${spark}</button>
-        <div class="sora-top-links">
-          <button type="button" class="sora-menu-link" data-sora-route="dashboard">${dash}Dashboard</button>
-          <button type="button" class="sora-menu-link" data-sora-route="chat">${chat}AI Chat</button>
-          <button type="button" class="sora-menu-link" data-sora-open="help" aria-controls="sora-menu-help" aria-expanded="false">${help}Help ${chevron}</button>
-        </div>
-      </div>
-      <button type="button" class="sora-menu-link sora-menu-account" data-sora-open="account" aria-controls="sora-menu-account" aria-expanded="false">${person}Account ${chevron}</button>
-    </nav>
-    <section class="sora-menu-flyout" id="sora-menu-help" data-panel="help" aria-label="Help" hidden>
-      <div class="sora-menu-kicker">Workspace guide</div>
-      <p>Choose a section in your workspace.</p>
-      <button type="button" data-sora-route="findings">Findings</button>
-      <button type="button" data-sora-route="analysis">Analysis</button>
-      <button type="button" data-sora-route="manual">Workspaces</button>
-      <button type="button" data-sora-route="knowledge">Knowledge Base</button>
-      <button type="button" data-chat-history>Chat history</button>
-    </section>
-    <section class="sora-menu-flyout" id="sora-menu-account" data-panel="account" aria-label="Account" hidden>
-      <div class="sora-menu-kicker">SORA workspace</div>
-      <button type="button" data-sora-route="models">Models</button>
-      <button type="button" data-sora-lock>Sign out</button>
-    </section>`;
-    root.querySelector('[data-chat-history]').addEventListener('click',()=>{
-      window.soraShow('chat');
-      close();
-      $('history').classList.add('history-open');
-      $('q').focus();
+    function setRail(open:boolean) {
+      rail.hidden = !open;
+      railControl.setAttribute('aria-expanded',String(open));
+      shell.dataset.railOpen = String(open);
+    }
+
+    setRail(!smallScreen.matches);
+    smallScreen.addEventListener('change',()=>{
+      if (smallScreen.matches && rail.contains(document.activeElement)) railControl.focus();
+      setRail(!smallScreen.matches);
     });
+    railControl.addEventListener('click',()=>{
+      setRail(rail.hidden);
+      if (!rail.hidden && smallScreen.matches) rail.querySelector('button')?.focus();
+    });
+    rail.addEventListener('click',event=>{
+      const target = (event.target as Element).closest<HTMLElement>('button');
+      if (smallScreen.matches && (target?.dataset.view || target?.hasAttribute('data-new-chat'))) {
+        railControl.focus();
+        setRail(false);
+      }
+    });
+    document.querySelectorAll<HTMLElement>('[data-chat-history]').forEach(control=>{
+      control.addEventListener('click',()=>{
+        if (!history.hidden) {
+          toggleHistory(false,control,true);
+          return;
+        }
+        if ($('v-chat').hidden) window.soraShow('chat');
+        if (smallScreen.matches) setRail(false);
+        toggleHistory(true,control);
+      });
+    });
+    const disclosures = ['conversation-actions','voice-options'].map(id=>$<HTMLDetailsElement>(id));
+    document.addEventListener('click',event=>{
+      const target = event.target as Node;
+      disclosures.forEach(details=>{if (!details.contains(target)) details.open = false;});
+    });
+    document.addEventListener('keydown',event=>{
+      if (event.key !== 'Escape' || event.defaultPrevented || shell.inert) return;
+      const disclosure = disclosures.find(details=>details.open && details.contains(document.activeElement));
+      if (disclosure) {
+        disclosure.open = false;
+        disclosure.querySelector('summary')?.focus();
+      } else if (!history.hidden) toggleHistory(false,undefined,true);
+      else if (smallScreen.matches && !rail.hidden && !opener) {
+        setRail(false);
+        railControl.focus();
+      }
+    });
+
     let opener=null;
     function close(restore=false){
       const old=opener;
@@ -625,21 +832,21 @@ document.querySelector('#welcome h1')!.textContent = (hour<5?'Good night':hour<1
       panel.querySelector("button").focus();
     }
     window.soraMenuSync=view=>{
-      root.querySelectorAll(".sora-top-links [data-sora-route]").forEach(b=>{
+      root.querySelectorAll(".sora-top-links [data-sora-route], #model-control").forEach(b=>{
         if(b.dataset.soraRoute===view)b.setAttribute("aria-current","page");
         else b.removeAttribute("aria-current");
       });
       close();
     };
-    window.soraMenuSync(document.querySelector('.rail [aria-current="true"]')?.dataset.view||"dashboard");
+    window.soraMenuSync(shell.dataset.screen!);
     root.addEventListener("click", e=>{
       const button=e.target.closest("button");
       if(!button)return;
       if(button.hasAttribute("data-sora-open"))open(button);
       else if(button.hasAttribute("data-sora-route")){
         const page=button.dataset.soraRoute;
-        if(typeof window.soraShow==="function")window.soraShow(page);
-        window.soraMenuSync(page);
+        window.soraShow(page);
+        if (button.closest('.sora-menu-flyout')) $('workspace-title').focus();
       }else if(button.hasAttribute("data-sora-lock")){
         close();
         void signOut();
@@ -877,99 +1084,6 @@ document.querySelector('#welcome h1')!.textContent = (hour<5?'Good night':hour<1
 })();
 
 
-
-(() => {
-  const dashboard=document.getElementById('v-dashboard');
-  const trigger=document.getElementById('orb-trigger');
-  const reduce=matchMedia('(prefers-reduced-motion: reduce)');
-  const flight=document.createElement('div');
-  flight.className='orb-flight';
-  flight.hidden=true;
-  flight.setAttribute('aria-hidden','true');
-  flight.innerHTML='<div class="orb sora-mascot"><span class="orb-core"></span><i></i><b></b></div>';
-  const mascot=flight.firstElementChild;
-  document.body.appendChild(flight);
-  let motion, entrance, first=true, frame=0;
-
-  function gaze(orb,x,y){
-    orb.style.setProperty('--gaze-x',x+'px');
-    orb.style.setProperty('--gaze-y',y+'px');
-  }
-  function clearFlight(){
-    clearTimeout(entrance);
-    motion?.cancel();
-    motion=null;
-    flight.hidden=true;
-    trigger.classList.remove('orb-in-transit');
-  }
-  function ready(){
-    return !dashboard.hidden && !document.hidden &&
-      !document.body.classList.contains('sora-locked') && !reduce.matches;
-  }
-  function fly(){
-    if(!ready() || motion || trigger.matches(':focus') || trigger.getAttribute('aria-expanded')==='true')return;
-    const anchor=trigger.parentElement.getBoundingClientRect();
-    const size=trigger.offsetWidth;
-    const x=anchor.left+anchor.width/2-size/2;
-    const y=anchor.top+anchor.height/2-size/2;
-    if(y<0 || y+size>innerHeight)return;
-    const width=innerWidth, height=innerHeight;
-    const pose=(left,top,scale,angle=0)=>`translate3d(${left}px,${top}px,0) rotate(${angle}deg) scale(${scale})`;
-    const route=first?[
-      {transform:pose(width+size,-size,.58,16),opacity:0,offset:0},
-      {transform:pose(width*.72-size/2,height*.23,.86,8),opacity:1,offset:.28},
-      {transform:pose(width*.52-size/2,height*.42-size/2,1.13,-6),offset:.59},
-      {transform:pose(x-12,y-18,.99,-4),offset:.86},
-      {transform:pose(x,y,1),offset:1}
-    ]:[
-      {transform:pose(x-72,y+38,.77,-13),opacity:0,offset:0},
-      {transform:pose(x-30,y-17,1.01,-5),opacity:1,offset:.56},
-      {transform:pose(x,y,1),offset:1}
-    ];
-    mascot.style.setProperty('--orb-size',size+'px');
-    gaze(mascot,first?-3:3,1);
-    trigger.classList.add('orb-in-transit');
-    flight.hidden=false;
-    motion=flight.animate(route,{duration:first?1850:740,easing:'cubic-bezier(.34,.12,.25,1)',fill:'both'});
-    first=false;
-    motion.onfinish=()=>{
-      clearFlight();
-      trigger.animate([{scale:.97},{scale:1.035,offset:.46},{scale:1}],{duration:260,easing:'ease-out'});
-    };
-  }
-  function onViewChange(){
-    clearFlight();
-    if(ready())entrance=setTimeout(fly,first?480:160);
-  }
-  new MutationObserver(onViewChange).observe(dashboard,{attributes:true,attributeFilter:['hidden']});
-  new MutationObserver(onViewChange).observe(document.body,{attributes:true,attributeFilter:['class']});
-  addEventListener('resize',clearFlight);
-  dashboard.addEventListener('scroll',clearFlight,{passive:true});
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)clearFlight();});
-  reduce.addEventListener('change',()=>{clearFlight();gaze(trigger,0,0);});
-  trigger.addEventListener('focus',clearFlight);
-  addEventListener('pointermove',event=>{
-    if(event.pointerType==='touch' || !ready() || motion || frame)return;
-    const {clientX,clientY}=event;
-    frame=requestAnimationFrame(()=>{
-      frame=0;
-      if(!ready() || motion)return;
-      const rect=trigger.getBoundingClientRect();
-      const dx=clientX-rect.left-rect.width/2;
-      const dy=clientY-rect.top-rect.height/2;
-      const distance=Math.max(155,Math.hypot(dx,dy));
-      gaze(trigger,dx/distance*5,dy/distance*4);
-    });
-  },{passive:true});
-  document.documentElement.addEventListener('pointerleave',()=>gaze(trigger,0,0));
-  trigger.addEventListener('click',()=>{
-    clearFlight();
-    if(!reduce.matches)trigger.animate(
-      [{translate:'0 0'},{translate:'0 -8px',offset:.38},{translate:'0 0'}],
-      {duration:410,easing:'cubic-bezier(.22,.75,.28,1)'}
-    );
-  });
-})();
 
 type Project = {id:string,kind:'pentest'|'bug_bounty',name:string};
 type RecordEntry = {id:string,seq:number,kind:string,parent:string|null,created:string,data:Record<string,unknown>};

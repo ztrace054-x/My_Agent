@@ -115,9 +115,10 @@ checks reference provenance and publication-time freshness without a model.
 preferences, metadata-only revision history, and private hypotheses.
 
 The [custom UI guide](../web/README.md#review-tools-in-workspaces) locates
-private project reviews, artifact previews and approved MCP reads. The
-Models view previews local recommendations, and Knowledge Base shows pack
-eligibility.
+private project reviews, artifact previews and approved MCP reads. Chat is the
+first workspace after sign-in, with collapsible navigation and history.
+Conversation actions hold Memory and chat help. The Models view previews local
+recommendations, and Knowledge Base shows pack eligibility.
 
 ## Workflow
 
