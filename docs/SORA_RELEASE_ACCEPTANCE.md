@@ -37,6 +37,45 @@ The evidence above is pinned to the named revisions. For any other candidate
 record its full SHA, artifact digest, workflow results and outstanding gates.
 Do not relabel this artifact as a package of a later commit.
 
+## Release-bound offline browser gate
+
+Run the gate from a trusted SORA checkout with Python 3.12, the candidate's
+pinned Node version and sandboxed headless Chromium available. Supply the
+reviewed Git SHA, the manifest branch label and the approved inner archive
+digest. For a locally built candidate, record the checksum returned by the
+[source-bound builder](SORA_RELEASE_ENGINEERING.md#build-and-inspect).
+
+```sh
+python3.12 -I web/qa/release_browser.py --commit "$APPROVED_SHA" \
+  --branch "$SOURCE_BRANCH" --archive "$RC_ARCHIVE" --sha256 "$APPROVED_DIGEST"
+```
+
+Use `--chrome` or `--node` to select an executable. The launcher verifies the
+archive with the release verifier, then starts the authenticated QA fixture
+with Python imports confined to the extracted application. Chromium loads
+the application with its cache and service workers bypassed. The gate compares
+the actual module responses for `app.js` and `live.js` with the verified
+manifest. A separate extraction with an altered `app.js` must be rejected
+before login or chat dispatch. A browser that fails to start fails the gate.
+
+The clean extraction uses a fresh profile, a synthetic owner and a temporary
+SQLite database. The gate covers unauthorized and invalid-origin mutation,
+explicit remember before and after opt-in, automatic private capture after
+an admitted chat turn, and disconnected recall via Enter and Send in drafts
+and existing chats. It checks that recall clears on reload and produces
+zero chat writes or adapter calls. It also checks streamed output across
+delayed history, failed snapshots and an SSE reconnect, then verifies
+cancellation, duplicate request handling and the next turn. A consented
+scripted provider payload must contain the shared Memory marker and exclude
+the private marker. Missing or mismatched provider consent must block
+dispatch. All provider responses are scripted.
+
+Record the launcher output with the candidate evidence. The browser gate
+runs locally and supplements the release CI rehearsal. Owner-device and
+live checks require separate evidence. To roll back this gate, revert its QA
+launcher, checks, fixture and documentation changes. No application or
+database rollback is required.
+
 ## What is supported
 
 | Area | Supported | Boundary |

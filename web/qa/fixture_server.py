@@ -1,5 +1,6 @@
 """QA only: localhost fixture and temporary SQLite database."""
 from hashlib import sha256
+from ipaddress import ip_address
 import json
 import os
 import sys
@@ -7,20 +8,30 @@ import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-root=Path(__file__).resolve().parents[2]
-sys.path[:0]=[str(root),str(root/"tests")]
-from app.conversation.server import make_server, serve
+source_root = Path(__file__).resolve().parents[2]
+stage = Path(sys.argv[1]).resolve(strict=True) if len(sys.argv) == 2 else None
+root = stage / "candidate" if stage else source_root
+sys.path[:0] = [str(root), str(source_root / "tests")]
+
+if stage:
+    def block_external_socket(event, args):
+        if event not in ("socket.connect", "socket.getaddrinfo", "socket.gethostbyname"):
+            return
+        address = args[0] if event != "socket.connect" else args[1][0]
+        try:
+            local = ip_address(address).is_loopback
+        except ValueError:
+            local = False
+        if not local:
+            (stage / "egress-blocked").touch()
+            raise PermissionError("QA backend is loopback-only")
+
+    sys.addaudithook(block_external_socket)
+
+from app.conversation import server as backend
 from app.conversation.auth import auth_path, initialize
-from app.conversation import mcp_readonly
 from app.conversation.providers import ChatCompletions, Config, OpenAI
-from app.conversation.routing import Profile
-from app.conversation.skill_execution import Approval, Journal, plan_task
-from app.conversation.skills import Registry
-from app.conversation.vulnerability_intelligence import CACHE_ENV, Cache
-from app.conversation.workspace_tools import READ_PERMISSION
-from test_assessment_reporting import decision, setup
 from test_conversation_engine import Fixture
-from test_finding_triage import CVE, imported, inventory, observed, store_github
 
 OPERATION = "cc4601a9-3658-4ca3-9e5f-96aae36e7500"
 EVIDENCE = "The fixture documents a synthetic calibration interval."
@@ -43,7 +54,7 @@ class BrowserProvider(Fixture):
             yield json.dumps({"status": "supported", "passages": [{"citation": "K1", "quote": quote}]})
         elif history[-1]["text"] == "Reconnect fixture":
             yield "Reconnect prefix "
-            end = time.monotonic() + 2.5
+            end = time.monotonic() + (4.5 if stage else 2.5)
             while time.monotonic() < end:
                 control.check()
                 time.sleep(.025)
@@ -57,6 +68,100 @@ class BrowserProvider(Fixture):
 class AlternateProvider(BrowserProvider):
     name = "Fixture alternate"
     model = "fixture-alternate"
+
+
+class ReleaseProvider(BrowserProvider):
+    timeout = 8
+
+    def stream(self, history, control):
+        record = {"provider": self.name}
+        if self.name == "Gemini":
+            payload = self.serializer.request_payload(control.prompt.messages, control.max_output_tokens)
+            wire = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode()
+            record.update(wire_bytes=len(wire), private=b"CUSTARD-PRIVATE-731" in wire,
+                          shared=b"MINT-SHARED-437" in wire)
+        with (stage / "attempts.jsonl").open("a") as output:
+            output.write(json.dumps(record) + "\n")
+        yield from super().stream(history, control)
+
+
+class DisconnectedProvider(ReleaseProvider):
+    name = "Fixture disconnected"
+    model = "fixture-disconnected"
+    demo = False
+
+
+class ConsentProvider(ReleaseProvider):
+    name = "Gemini"
+    model = "fixture-consent"
+    serializer = ChatCompletions(Config(name, model, "https://fixture.invalid/v1", "synthetic"))
+
+
+def release_fixture():
+    db = stage / "state" / "fixture.sqlite3"
+    db.parent.mkdir(mode=0o700)
+    initialize(auth_path(db), "synthetic browser fixture password")
+    active = ReleaseProvider()
+    server = backend.make_server(db, active, 0,
+                                 provider_options=(active, DisconnectedProvider(), ConsentProvider()))
+    for topic, body, shared in (
+        ("rotor-format-a", "Lavender rotor uses CUSTARD-PRIVATE-731", False),
+        ("rotor-format-b", "Lavender rotor approved format is MINT-SHARED-437", True),
+    ):
+        server.engine.memory.save("personal", "", topic, body, confirmed=True, share=shared)
+
+    # Let the existing EventSource reconnect after a real socket close.
+    dropped = False
+    original_stream = backend.Handler.stream
+
+    def drop_first_prefix(handler, mid):
+        nonlocal dropped
+        write = handler.wfile.write
+
+        def write_event(data):
+            nonlocal dropped
+            written = write(data)
+            if not dropped and b"Reconnect prefix " in data:
+                dropped = True
+                raise ConnectionResetError("synthetic SSE disconnect")
+            return written
+
+        handler.wfile.write = write_event
+        try:
+            original_stream(handler, mid)
+        finally:
+            handler.wfile.write = write
+
+    backend.Handler.stream = drop_first_prefix
+    imports = [Path(path).resolve()
+               for name, module in sys.modules.items()
+               if name == "app" or name.startswith("app.")
+               for path in ([module.__file__] if getattr(module, "__file__", None) else module.__path__)]
+    if (Path.cwd() != root or not imports
+            or any(not path.is_relative_to(root / "app") for path in imports)
+            or backend.ASSETS.resolve() != root / "web/dist"):
+        raise RuntimeError("QA backend import or asset root mismatch")
+    receipt = stage / "fixture.json"
+    temp = receipt.with_suffix(".tmp")
+    temp.write_text(json.dumps({"port": server.server_port, "cwd": str(Path.cwd()),
+                                "server": str(Path(backend.__file__).resolve()), "imports": len(imports)}))
+    temp.replace(receipt)
+    return backend.serve(server)
+
+
+if stage:
+    os.environ["SORA_RESEARCH_WEB"] = "0"
+    raise SystemExit(release_fixture())
+
+
+from app.conversation import mcp_readonly
+from app.conversation.routing import Profile
+from app.conversation.skill_execution import Approval, Journal, plan_task
+from app.conversation.skills import Registry
+from app.conversation.vulnerability_intelligence import CACHE_ENV, Cache
+from app.conversation.workspace_tools import READ_PERMISSION
+from test_assessment_reporting import decision, setup
+from test_finding_triage import CVE, imported, inventory, observed, store_github
 
 
 class ImageProvider(OpenAI):
@@ -82,7 +187,7 @@ with TemporaryDirectory() as temp:
     if path_file := os.getenv("SORA_QA_DB_PATH_FILE"):
         Path(path_file).write_text(str(Path(temp) / "fixture.sqlite3"))
     active = BrowserProvider()
-    server = make_server(Path(temp) / "fixture.sqlite3", active,
+    server = backend.make_server(Path(temp) / "fixture.sqlite3", active,
                          int(os.getenv("SORA_QA_PORT", "8001")),
                          provider_options=(active, AlternateProvider(), ImageProvider()))
     engine = server.engine
@@ -119,4 +224,4 @@ with TemporaryDirectory() as temp:
                      artifact_sha256=sha256(source.read_bytes()).hexdigest())
     approval = Approval(plan, plan.digest(), frozenset({READ_PERMISSION}), True)
     server.engine.skill_journal.grant(plan, approval, conversation)
-    raise SystemExit(serve(server))
+    raise SystemExit(backend.serve(server))

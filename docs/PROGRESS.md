@@ -233,3 +233,8 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - Open for review · Show local recall questions and answers in the active chat
   view. Personal inventory handles “What do you remember about me?” locally.
   Recall remains ephemeral, with no saved chat turn or provider context.
+
+- Local verification · Add a [release-bound offline browser gate](SORA_RELEASE_ACCEPTANCE.md#release-bound-offline-browser-gate)
+  for the verified extraction and Chromium-served assets. The authenticated
+  synthetic fixture checks mismatch rejection, chat recovery, private
+  capture and recall, and provider consent.

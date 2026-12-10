@@ -1,0 +1,218 @@
+import assert from 'node:assert/strict';
+import {createHash, randomUUID} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import {join} from 'node:path';
+
+export class AssetMismatch extends Error {
+  constructor(asset, actual, expected) {
+    super(`UI-01 rejected ${asset} (${actual}, expected ${expected}) before login or dispatch`);
+    this.asset = asset;
+  }
+}
+
+export function releaseChecks(stage, driver) {
+  const {cmd, js, until, click, send, enter, advance, origin, counts} = driver;
+
+  async function api(path, body) {
+    const options = body === undefined ? {} : {
+      method: 'POST', headers: {'Content-Type': 'application/json', 'X-MY-Agent': '1'},
+      body: JSON.stringify(body)
+    };
+    const result = await cmd('Runtime.evaluate', {
+      expression: `fetch(${JSON.stringify('/api/v1/' + path)},${JSON.stringify(options)})
+        .then(async r=>({status:r.status, body:await r.json()}))`,
+      awaitPromise: true, returnByValue: true
+    });
+    assert(result.result?.value, 'missing fixture API response');
+    return result.result.value;
+  }
+
+  async function attempts() {
+    const records = await readFile(join(stage, 'attempts.jsonl'), 'utf8').catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+      return '';
+    });
+    return records.trim().split('\n').filter(Boolean).map(row => JSON.parse(row));
+  }
+
+  async function identity(loadedScripts) {
+    const expectedHashes = JSON.parse(process.env.SORA_QA_ASSET_HASHES);
+    const evidence = {};
+    const deadline = Date.now() + 5000;
+    for (const name of ['app.js', 'live.js']) {
+      const url = origin + '/' + name;
+      while (!loadedScripts.has(url) && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      const entry = loadedScripts.get(url);
+      assert(entry, `Chromium did not load ${name}`);
+      const response = await cmd('Network.getResponseBody', {requestId: entry});
+      const bytes = Buffer.from(response.body, response.base64Encoded ? 'base64' : 'utf8');
+      const actual = createHash('sha256').update(bytes).digest('hex');
+      const expected = expectedHashes[name];
+      if (actual !== expected) {
+        assert.deepEqual(counts(), {posts: 0, creates: 0, logins: 0});
+        assert.equal((await attempts()).length, 0);
+        throw new AssetMismatch(name, actual, expected);
+      }
+      evidence[name] = actual;
+    }
+    const browser = await cmd('Browser.getVersion');
+    console.log('UI-01 verified loaded scripts', browser.product, JSON.stringify(evidence));
+  }
+
+  async function deniedOrigin() {
+    const before = await api('conversations');
+    assert.equal(before.status, 200);
+    const {cookies} = await cmd('Network.getCookies', {urls: [origin]});
+    const cookie = cookies.find(row => row.name === 'sora_session');
+    assert(cookie?.httpOnly);
+    const denied = await fetch(origin + '/api/v1/conversations', {
+      method: 'POST', headers: {Origin: 'https://fixture.invalid', 'X-MY-Agent': '1',
+        'Content-Type': 'application/json', Cookie: cookie.name + '=' + cookie.value},
+      body: '{}'
+    });
+    assert.equal(denied.status, 403);
+    assert.equal((await denied.json()).error, 'invalid_origin');
+    assert.deepEqual((await api('conversations')).body, before.body);
+  }
+
+  async function switchProvider(name, status) {
+    const response = await api('provider', {provider: name});
+    assert.equal(response.status, 200);
+    if (status) assert.equal(response.body.state, status);
+  }
+
+  async function reload() {
+    await cmd('Page.reload');
+    await until("document.readyState==='complete' && document.querySelector('.se-enter') && document.querySelector('#sora-app').inert");
+    await advance();
+    await until("!document.querySelector('#sora-app').inert && !document.querySelector('#new').disabled");
+  }
+
+  async function recall(preference, chatPath, title) {
+    const records = (await api('memory/list', {project: ''})).body.records;
+    const captured = records.find(row => row.content === preference);
+    assert(captured?.source === 'owner-auto' && !captured.share && captured.expires);
+    assert.equal((await api('memory/settings', {})).body.enabled, true);
+    const path = chatPath.slice('/api/v1/'.length, -'/messages'.length);
+    const before = counts();
+    const calls = (await attempts()).length;
+    const stored = (await api(path)).body.messages;
+    const chats = (await api('conversations')).body;
+    const question = 'What do you remember about me?';
+    const rendered = `[...document.querySelectorAll('#stream .msg.me')].filter(node=>node.textContent===${JSON.stringify(question)}).length`;
+    const answers = `[...document.querySelectorAll('#stream .msg.ai')].filter(node=>node.textContent.includes(${JSON.stringify(preference)})).length`;
+    await switchProvider('Fixture disconnected', 'DISCONNECTED');
+    await reload();
+    await until("document.querySelector('#modelName').textContent.includes('fixture-disconnected · DISCONNECTED') && !!document.querySelector('#list .item')");
+    await click('#list .item');
+    await until("!!document.querySelector('#list [aria-current=true]') && !document.querySelector('#new').disabled");
+
+    for (const existing of [true, false]) {
+      for (const submit of [enter, send]) {
+        if (!existing) {
+          await click('#new');
+          await until("!document.querySelector('#welcome').hidden");
+        }
+        assert.equal(await js(rendered), 0);
+        await submit(question);
+        await until(`${rendered}===1 && ${answers}===1 && !document.querySelector('#new').disabled`);
+        assert.equal(await js("document.querySelector('#list [aria-current=true]')?.textContent ?? null"), existing ? title : null);
+        await reload();
+        assert.equal(await js(rendered), 0);
+        assert.equal(await js(answers), 0);
+        assert.equal(await js("!!document.querySelector('#list [aria-current=true]')"), false);
+        if (existing) {
+          await click('#list .item');
+          await until("!!document.querySelector('#list [aria-current=true]') && !document.querySelector('#new').disabled");
+          assert.equal(await js("document.querySelector('#list [aria-current=true]').textContent"), title);
+          assert.equal(await js(rendered), 0);
+        }
+      }
+    }
+    assert.deepEqual((await api(path)).body.messages, stored);
+    assert.deepEqual((await api('conversations')).body, chats);
+    const after = counts();
+    assert.equal(after.posts, before.posts);
+    assert.equal(after.creates, before.creates);
+    assert.equal((await attempts()).length, calls);
+    await switchProvider('DEMO / MOCK');
+    await reload();
+    await until("document.querySelector('#modelName').textContent.includes('· DEMO / MOCK') && !!document.querySelector('#list .item')");
+    console.log('UI-02 four disconnected recall gestures, four reloads, zero chat writes or adapter attempts. One opted-in private automatic capture');
+  }
+
+  async function cancellation(lastPost) {
+    const before = (await attempts()).length;
+    await send('wait');
+    await until("!document.querySelector('#stop').hidden && document.querySelector('#stream .msg.ai:last-child')?.textContent.includes('Synthetic')");
+    const {path, body} = lastPost();
+    assert.equal(body.text, 'wait');
+    const conversation = path.slice('/api/v1/'.length, -'/messages'.length);
+    const snapshot = (await api(conversation)).body.messages;
+    const active = snapshot.at(-1);
+    assert.equal(active.state, 'streaming');
+    const started = performance.now();
+    await click('#stop');
+    await until("document.querySelector('#stream .msg.ai:last-child')?.textContent.includes('cancelled') && !document.querySelector('#new').disabled");
+    const cancelMs = Math.round(performance.now() - started);
+    const terminal = (await api(conversation)).body.messages;
+    assert.equal(terminal.at(-1).id, active.id);
+    assert.equal(terminal.at(-1).state, 'cancelled');
+    assert.equal(terminal.length, snapshot.length);
+    const after = counts();
+    await reload();
+    await until("!!document.querySelector('#list .item')");
+    await click('#list .item');
+    await until("document.querySelector('#stream .msg.ai:last-child')?.textContent.includes('cancelled')");
+    assert.deepEqual(counts(), after);
+    const duplicate = await api(path.slice('/api/v1/'.length), body);
+    assert.deepEqual(duplicate, {status: 202, body: {id: active.id}});
+    assert.deepEqual((await api(conversation)).body.messages, terminal);
+    assert.equal((await attempts()).length, before + 1);
+    await send('Next eligible turn');
+    await until("document.querySelector('#stream .msg.ai:last-child')?.textContent==='Synthetic reply' && !document.querySelector('#new').disabled");
+    assert.equal((await attempts()).length, before + 2);
+    console.log(`UI-04 cancelled in ${cancelMs} ms from Stop, original ID replayed without a new turn or adapter attempt. The next turn succeeded`);
+  }
+
+  async function providerIsolation() {
+    await switchProvider('Gemini');
+    const before = (await attempts()).length;
+    const created = await api('conversations', {});
+    assert.equal(created.status, 201);
+    const path = 'conversations/' + created.body.id + '/messages';
+    const turn = {text: 'Explain the lavender rotor approved format.', request_id: randomUUID()};
+    for (const [approval, status, error] of [
+      [{approved_provider: 'Gemini'}, 403, 'context_approval_required'],
+      [{approved_context: true}, 403, 'provider_approval_required'],
+      [{approved_context: true, approved_provider: 'GroqCloud'}, 409, 'provider_changed']
+    ]) {
+      assert.deepEqual(await api(path, {...turn, ...approval}), {status, body: {error}});
+    }
+    assert.equal((await attempts()).length, before);
+    assert.deepEqual((await api(path.slice(0, -'/messages'.length))).body.messages, []);
+    const accepted = await api(path, {...turn, approved_context: true, approved_provider: 'Gemini'});
+    assert.equal(accepted.status, 202);
+    let state;
+    for (let i = 0; i < 60 && state !== 'completed'; i++) {
+      const history = (await api(path.slice(0, -'/messages'.length))).body.messages;
+      assert.equal(history.length, 2);
+      state = history.at(-1).state;
+      if (state !== 'completed') await new Promise(resolve => setTimeout(resolve, 80));
+    }
+    assert.equal(state, 'completed');
+    const records = await attempts();
+    assert.equal(records.length, before + 1);
+    const wire = records.at(-1);
+    assert.equal(wire.provider, 'Gemini');
+    assert.equal(wire.private, false, 'private memory appeared in fake adapter payload');
+    assert.equal(wire.shared, true, 'shared memory missing from consented adapter payload');
+    assert(wire.wire_bytes > 0);
+    console.log(`MEM-07 three admission denials, one consented adapter call, ${wire.wire_bytes} wire bytes, zero private marker leaks`);
+    console.log(`Offline fixture total: ${records.length} scripted adapter calls`);
+  }
+
+  return {api, attempts, identity, deniedOrigin, reload, recall, cancellation, providerIsolation};
+}
