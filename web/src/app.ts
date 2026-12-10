@@ -297,7 +297,7 @@ async function olderMessages() {
   const before = current.messages[0].seq;
   try {
     const older:Conversation = await api('conversations/'+id+'?before='+before);
-    if (current?.id !== id || current.messages[0]?.seq !== before) return;
+    if (busy || current?.id !== id || current.messages[0]?.seq !== before) return;
     current.messages = [...older.messages,...current.messages];
     renderChat();
     if (older.messages.length < 100) stream.querySelector('.older-messages')?.remove();
@@ -308,6 +308,13 @@ async function olderMessages() {
 }
 
 async function watch(id:string) {
+  const chat = current;
+  if (!chat) return;
+  let answer = chat.messages.find(message=>message.id===id);
+  if (!answer) {
+    answer = {id,seq:0,role:'assistant',text:'',time:'',state:'streaming',error:null,provider:''};
+    chat.messages.push(answer);
+  }
   messageId = id;
   setOrb('thinking');
   renderChat();
@@ -315,11 +322,18 @@ async function watch(id:string) {
   response.append(node('span','Thinking…','typing'));
   stream.append(response);
   try {
-    await follow(id,text=>{
+    await follow(id,(text,state,error)=>{
+      Object.assign(answer,{text,state,error});
       setOrb('responding');
       messageBody(response,text);
       stream.scrollTop = stream.scrollHeight;
     });
+  } catch(error) {
+    if (answer.state === 'streaming') {
+      answer.state = 'interrupted';
+      answer.error = error instanceof Error ? error.message : 'connection_lost';
+    }
+    throw error;
   } finally {
     messageId = '';
     setOrb('idle');

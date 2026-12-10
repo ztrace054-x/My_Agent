@@ -42,7 +42,7 @@ export function requestId()        {
 }
 
 // Each subscription replays the persisted prefix. Discard the previous view on reconnect.
-export function follow(id       , update                    )               {
+export function follow(id       , update                                                   )               {
   return new Promise((resolve,reject)=>{
     const signal=workspace.signal;
     if (signal.aborted) { reject(new Error('session_ended')); return; }
@@ -68,7 +68,7 @@ export function follow(id       , update                    )               {
     events.onmessage=e=>{
       try {
         const data=JSON.parse(e.data);
-        text+=data.delta;update(text);
+        text+=data.delta;update(text,data.state,data.error ?? null);
         if(data.state!=='streaming'){
           close();
           if(data.state==='completed'||data.state==='cancelled')resolve();
