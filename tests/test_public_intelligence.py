@@ -145,7 +145,7 @@ def test_keyless_projections_use_shared_worker_and_never_dispatch_or_store(servi
     (404, {}, b"", 404, "public_record_not_found"),
     (422, {}, b"", 422, "public_source_rejected_lookup"),
     (429, {"Retry-After": "300"}, b"", 429, "public_source_rate_limited"),
-    (503, {"Retry-After": "300"}, b"", 429, "public_source_rate_limited"),
+    (503, {"Retry-After": "300"}, b"", 503, "public_source_unavailable"),
     (200, {"Content-Encoding": "gzip"}, b"", 502, "invalid_public_response"),
     (200, {}, b" " * (MAX_BYTES + 1), 502, "public_response_limit"),
     (200, {}, b'{"name":"fixture","name":"other"}', 502, "invalid_public_response"),

@@ -51,7 +51,8 @@ one attempt every 15 seconds and honors upstream backoff on applicable
 responses. The throttle resets with the process. Limits also apply to failed
 attempts. A local cooldown and upstream throttling have distinct 429 codes.
 Upstream absence returns 404, unsupported parameters rejected upstream
-return 422, transport/protocol errors return 502, and expiry returns 504.
+return 422, transport/protocol errors return 502, upstream unavailability
+returns 503, and expiry returns 504.
 SORA makes no automatic retry or alternate-source request.
 
 ## Integration matrix

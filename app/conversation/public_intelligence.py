@@ -241,6 +241,9 @@ class PublicIntelligence:
                         seconds = retry_deadline(response, now) - now
                         with self.lock:
                             self.next_request[name] = monotonic() + seconds
+                    if response.status == 503:
+                        raise Problem(503, "public_source_unavailable")
+                    if response.status == 429:
                         raise Problem(429, "public_source_rate_limited")
                     if response.status == 404:
                         raise Problem(404, "public_record_not_found")
