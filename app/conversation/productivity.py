@@ -66,7 +66,7 @@ def card(row, at):
 
 def projection(db, owner, project, at, view):
     iso = at.isoformat(timespec="microseconds")
-    scope = "owner=? AND project=? AND (expires IS NULL OR expires>?) AND source IN ('owner-cli','owner-feedback')"
+    scope = "owner=? AND project=? AND (expires IS NULL OR expires>?) AND source IN ('owner-cli','owner-feedback','owner-ui')"
     args = (owner, project, iso)
     rows = {}
     chosen = {"decisions": ("decision",), "next": ("project", "goal")}.get(view, CATEGORIES)

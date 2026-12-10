@@ -10,7 +10,26 @@ No transcript is promoted automatically.
 
 ## Owner interface
 
-From the checkout, use the local Python module. The CLI defaults to the same MY_AGENT_DB setting and default SQLite path as the server. Supply --db PATH before the subcommand to target a different existing SORA database. It requires the current OS account to own the database, owner-only file permissions, and an owner-controlled parent directory. There is no HTTP memory-write endpoint. The single-owner CLI fixes the owner to saad; callers cannot choose another owner. This trusts processes running as that OS user.
+In the signed-in loopback UI, open **Memory** in chat. Use **New memory**,
+**Review as memory** on an owner message, or type `/remember` followed by the
+facts in the composer. The composer can also recognize explicit requests such
+as “Please remember that …”. These open editable drafts without sending a
+chat turn or making a model call. Review one non-sensitive fact or procedure,
+choose a category and scope, and use a stable topic slug. Confirm before
+saving. The optional sharing checkbox starts unchecked even on revisions.
+Cloud turns still require the usual provider-context approval.
+
+To review or update saved entries, enter the exact project slug or leave the
+scope blank for personal memory. Inspect the provenance, revision, sharing,
+and expiry. Edit using the displayed revision. Duplicate topics and content
+are rejected in scope. If a revision changed, reload before editing. An
+expired entry can be reviewed, given a new expiry, or have its expiry cleared.
+UI writes use `owner-ui` provenance. Security workspace memory and inferred
+or planning restrictions retain their existing boundaries. Private planning
+and approved lessons keep their existing paths. UI memory management is
+available on the authenticated loopback server.
+
+From the checkout, use the local Python module. The CLI defaults to the same MY_AGENT_DB setting and default SQLite path as the server. Supply --db PATH before the subcommand to target a different existing SORA database. It requires the current OS account to own the database, owner-only file permissions, and an owner-controlled parent directory. The single-owner CLI fixes the owner to saad; callers cannot choose another owner. This trusts processes running as that OS user.
 
     python -m app.conversation.memory_cli create decision sqlite-engine --project my_agent --confirm --share-with-model
     python -m app.conversation.memory_cli create preference answer-format --confirm
@@ -46,8 +65,7 @@ changes a policy, or outranks the current request.
 
 ## SQLite and privacy
 
-An additive, transactional schema initializer creates owner_memories, memory_terms and memory_audit when an updated server first opens its database or the owner first invokes the CLI. Existing conversation rows are not converted. The CLI initializes only the memory tables and does not interrupt live conversation streams. Each memory has a UUID, owner, project, category, topic, normalized and display text, sharing consent, direct-owner source, creation/update timestamps, optional expiry and version. Owner-entered records distinguish an explicit statement (`owner-cli` or
-`owner-feedback`) from a locally reviewed hypothesis (`owner-inference`).
+An additive, transactional schema initializer creates owner_memories, memory_terms and memory_audit when an updated server first opens its database or the owner first invokes the CLI. Existing conversation rows are not converted. The CLI initializes only the memory tables and does not interrupt live conversation streams. Each memory has a UUID, owner, project, category, topic, normalized and display text, sharing consent, direct-owner source, creation/update timestamps, optional expiry and version. Owner-entered records distinguish an explicit statement (`owner-cli`, `owner-feedback`, or `owner-ui`) from a locally reviewed hypothesis (`owner-inference`).
 There is no automatic inference or confidence scoring. The term index
 enables local exact-word lookup, retaining Bengali combining marks. The first updated server or CLI run rebuilds legacy terms without changing memory text or audit records; subsequent starts skip the rebuild. Index entries are replaced on correction and cascade on deletion. No retrieval cache or remote index exists. The existing audit table now links new create/update events to the current
 record and records the revision, time, operation and source. The local
@@ -56,11 +74,10 @@ Legacy aggregate events remain unlinked; this is not historical reconstruction
 or rollback. An approved deletion also removes the linked history, leaving
 only the aggregate deletion event without a memory identifier. Timing logs contain elapsed time and result counts only.
 
-Use a private terminal for management; search arguments and printed results may be visible to the local OS or terminal history. Secret checks reject credential indicators, common key formats, embedded credentials, and long opaque strings. No pattern filter can identify every arbitrary secret. Store only reviewed, non-secret facts. There is no document import path. Free-form chat text, tool output and model suggestions cannot write memory. A natural-language request to remember a fact must be confirmed through the local CLI.
+Use a private terminal for management; search arguments and printed results may be visible to the local OS or terminal history. Secret checks reject credential indicators, common key formats, embedded credentials, and long opaque strings. No pattern filter can identify every arbitrary secret. Store only reviewed, non-secret facts. There is no document import path. Free-form chat text, tool output and model suggestions cannot write memory. The owner must explicitly save the reviewed draft in the local Memory panel or confirm it through the CLI.
 
 When asked to remember something across chats, SORA is instructed to
-acknowledge the current-chat context and explain the local confirmation and
-sharing steps. For recall without a matching approved record in the prompt,
+explain the local review and sharing steps. For recall without a matching approved record in the prompt,
 it should report that turn’s result without diagnosing a disabled feature.
 
 To delete, first list or search the relevant scope, confirm the exact ID or category/project, and run the matching delete command. Logical deletion and term removal occur together with SQLite secure_delete enabled. Backups, filesystem snapshots, SQLite journals, any earlier model requests, and replies already stored in conversation history have separate retention. Removing the primary memory does not erase them; manage retained copies separately. No owner backups or chats were deleted in this milestone.

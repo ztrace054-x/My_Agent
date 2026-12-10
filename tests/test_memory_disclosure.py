@@ -27,9 +27,9 @@ def test_chat_remember_request_does_not_create_durable_memory(service):
     for prompt in (capture, recall):
         policy = prompt.messages[0]
         assert policy["role"] == "system"
-        assert "cannot save durable memory from chat" in policy["content"]
+        assert "A chat reply cannot save durable memory" in policy["content"]
         assert "local memory CLI" in policy["content"]
-        assert "share-with-model" in policy["content"]
+        assert "explicit sharing" in policy["content"]
         assert "no matching approved memory was provided for this turn" in policy["content"]
 
 
