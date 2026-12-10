@@ -27,6 +27,25 @@ from .tool_policy import ToolPolicy
 from .mcp_readonly import load_servers
 from .context import context_budget
 
+CHAT_FAILURE_MESSAGES = {
+    "provider_timeout": "The request timed out. This does not establish a quota issue; "
+                        "the provider may have received the request.",
+    "provider_quota": "The provider reported a rate or quota limit (HTTP 429). "
+                      "Check its usage and rate limits before resubmitting.",
+    "groq_quota_stop": "The local Groq stop marker blocks requests after a limit signal. "
+                       "Review usage before clearing the marker.",
+    "provider_quota_budget": "SORA stopped before sending because the recent quota estimate "
+                             "did not cover this request.",
+    "provider_auth": "The provider rejected authorization. Check the selected provider's "
+                     "private configuration before trying again.",
+    "provider_http_error": "The provider returned an HTTP error. Its cause is not known here; "
+                           "check provider status and local diagnostics.",
+    "provider_error": "The request failed without a confirmed cause. Check local diagnostics.",
+    "incomplete_stream": "The provider stream ended before completion. Treat any partial reply as incomplete.",
+    "incomplete_response": "The provider did not finish the reply. Treat any partial reply as incomplete.",
+}
+
+
 class Engine:
     def __init__(self,store,router, *, max_workers=8):
         self.store,self.router=store,router
@@ -272,6 +291,7 @@ class Engine:
         research = False
         defensive_skill = None
         defensive_result = None
+        ordinary_chat = False
         try:
             length=0
             history = self.store.context(cid,request)
@@ -370,6 +390,7 @@ class Engine:
                 reference.startswith("---\nname: evidence-report\n")
                 for reference in control.skill_references
             ) else None
+            ordinary_chat = report_chunks is None
             for text in stream(selected, control):
                 control.check()
                 length+=len(text)
@@ -416,6 +437,10 @@ class Engine:
                         "research_input_limit": "Research stopped: the input budget was reached. Try a shorter question.",
                         "output_limit": "Research stopped: the provider output exceeded its limit.",
                     }.get(code, "Research did not finish. No unverified answer was published.")
+                elif ordinary_chat and (guidance := CHAT_FAILURE_MESSAGES.get(code)):
+                    note = ("\n\n" if length else "") + guidance + " No automatic retry was made."
+                    if length + len(note) <= 64000:
+                        terminal_text = note
             elapsed_ms = (monotonic() - started) * 1000
             timer.cancel()
             timer.join()

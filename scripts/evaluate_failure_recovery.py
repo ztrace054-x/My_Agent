@@ -174,7 +174,7 @@ def interrupted_restart(engine, provider):
     return dict(ok=consistent and duplicate_free, consistent=consistent, duplicate_prevented=duplicate_free)
 
 
-def terminal_case(engine, provider, behavior, expected, *, query=QUERY, response=None):
+def terminal_case(engine, provider, behavior, expected, *, query=QUERY, response=None, diagnostic=None):
     provider.behavior = behavior
     cid, request, mid = submit(engine, query)
     if behavior == "cancel":
@@ -186,6 +186,8 @@ def terminal_case(engine, provider, behavior, expected, *, query=QUERY, response
     consistent = row[:2] == expected and terminal_events(engine.store, mid) == [expected[0]]
     if response is not None:
         consistent &= row[2] == response
+    if diagnostic is not None:
+        consistent &= row[2].startswith(diagnostic) and "No automatic retry" in row[2]
     initial_calls = provider.calls
     same_turn = engine.submit(cid, request, query) == mid
     try:
@@ -212,7 +214,8 @@ CASES = {
     "blocked_queue_head": queued_fault,
     "restart_replay": interrupted_restart,
     "cancellation": lambda e, p: terminal_case(e, p, "cancel", ("cancelled", "cancelled"), response=""),
-    "timeout_signal": lambda e, p: terminal_case(e, p, "timeout", ("failed", "provider_timeout"), response=""),
+    "timeout_signal": lambda e, p: terminal_case(e, p, "timeout", ("failed", "provider_timeout"),
+                                                diagnostic="The request timed out."),
     "partial_stream": lambda e, p: terminal_case(e, p, "incomplete", ("interrupted", "incomplete_stream")),
     "output_budget": lambda e, p: terminal_case(e, p, "oversize", ("failed", "output_limit"), response=""),
     "incomplete_evidence": incomplete_evidence,

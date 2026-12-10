@@ -379,7 +379,7 @@ def assemble(history, plan, *, memory="", knowledge="", references=(), budget):
         hint += (" Revise only that answer. Preserve facts and uncertainty; "
                  "keep its language unless explicitly changed.")
     rows = wire_messages(history, memory, knowledge, references=references, style=hint,
-                         workflow=(PROMPT_VERSION, plan.steps) if plan.steps else None,
+                         workflow=plan.steps,
                          domain=plan.domain)
     prefix_size = len(rows) - len(history)
     prefix, prior, current = rows[:prefix_size], rows[prefix_size:-1], rows[-1]

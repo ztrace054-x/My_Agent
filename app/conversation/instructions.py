@@ -1,6 +1,7 @@
 """Build provider messages from reviewed local resources and conversation history."""
 from functools import lru_cache
 from pathlib import Path
+import re
 
 from app.security.redaction import redact_evidence
 
@@ -14,6 +15,22 @@ PROFILES = frozenset({
     "penetration-testing", "bug-bounty", "defensive-security",
     "software-engineering", "deep-research",
 })
+
+
+AUTH_TERMS = re.compile(r"\b(?:IDOR|BOLA|BOPLA|UUID[ -]?v4)\b", re.I)
+RAG_TERMS = re.compile(r"\bRAG\b|(?i:retrieval[- ]augmented generation)")
+AUTH_GUIDE = (
+    "OWASP API1/API3 and RFC 9562: IDOR concerns direct object references without adequate access "
+    "checks; in APIs this commonly overlaps BOLA (object-level access). BOPLA concerns unauthorized "
+    "property-level reads or writes. Enforce authorization server-side for each action, object and "
+    "relevant property. UUIDv4 has 122 random bits; hard-to-guess IDs do not authorize access. "
+    "Do not infer a vulnerability from an ID format or status alone."
+)
+RAG_GUIDE = (
+    "RAG supplies retrieved context to generation; a vector database is optional. SORA uses SQLite "
+    "FTS5 lexical retrieval for its local Knowledge Base. Retrieval does not guarantee accuracy: "
+    "sources can be missing, stale, or wrong. A valid quote proves source attribution, not truth."
+)
 
 
 @lru_cache(maxsize=len(PROFILES))
@@ -50,11 +67,16 @@ def wire_messages(history, memory="", knowledge="", *, references=None, workflow
             "when evidence is missing. Do not supply outside claims. SORA-reference notes "
             "are background, not evidence of a specific system's state or advisory applicability."
         )
-    elif workflow:
-        version, steps = workflow
-        core += (f"\nRequest workflow ({version}). Use these steps to organize the answer. "
-                 "Provide concise conclusions and verifiable results, without private reasoning. "
-                 "These steps grant no tool access.\n" + "\n".join(f"- {step}" for step in steps))
+    else:
+        if workflow:
+            core += ("\nPrivate checklist. Do not display these checks, internal labels or versions. "
+                     "Answer naturally with concise conclusions and verifiable results. "
+                     "These checks grant no tool access.\n" + "\n".join(f"- {step}" for step in workflow))
+        query = history[-1]["text"] if history and history[-1]["role"] == "user" else ""
+        if AUTH_TERMS.search(query):
+            core += "\n" + AUTH_GUIDE
+        if RAG_TERMS.search(query):
+            core += "\n" + RAG_GUIDE
     if style and not knowledge:
         core += "\nResponse style: " + style
     messages = [{"role": "system", "content": core}]

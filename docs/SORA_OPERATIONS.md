@@ -60,7 +60,21 @@ The managed entry point writes JSON lines to stderr. Events include UTC `timesta
 
 For a 503, check readiness and correlate the response ID with logs. `terminal_write_failed` means a terminal result could not be written. SORA rejects new inference while that work is pending and periodically attempts one SQLite terminal update, without submitting inference again. A still-blocked write moves behind other queued writes. `terminal_write_recovered` records a successful write or verification of the expected terminal state. `terminal_write_superseded` means the message was removed or already has a different durable terminal outcome; SORA does not recreate or overwrite it. The same request UUID and text resolve to the existing turn. If storage remains unavailable, check free space, database permissions, and competing writers. Investigate corruption using the verified recovery procedure, and keep the original data available.
 
-A timed-out or cancelled ordinary turn can retain committed partial text. Evidence-report text is only published with a successful terminal commit after redaction. Stalled browser streams can reconnect or reopen the saved chat. `provider_timeout` logs can include the failing transport stage. Review upstream reachability and timeouts without logging credentials or payloads.
+A timed-out or cancelled ordinary turn can retain committed partial text.
+For known provider failures the saved ordinary chat turn includes a short
+diagnostic when space permits. Wire error codes and stop behavior are unchanged.
+Evidence-report text is only published with a successful terminal commit after
+redaction. Stalled browser streams can reconnect or reopen the saved chat.
+
+| Signal | What it establishes |
+|---|---|
+| `provider_timeout` | A request deadline passed, not why. Check the optional transport stage in the private logs. A later manual success does not identify the original cause; the remote service might have seen the first request. |
+| `provider_quota` | Upstream [HTTP 429](https://www.rfc-editor.org/rfc/rfc6585#section-4) or cooldown after it; this adapter does not distinguish a transient rate limit from quota exhaustion. Check provider usage, quota and rate limits before resubmitting. |
+| `groq_quota_stop` / `provider_quota_budget` | Local stop marker after a limit signal, or an estimate that blocked sending. Neither proves exhausted billing credit. Review usage before clearing the marker. |
+| `provider_http_error` / `provider_error` | An upstream HTTP failure or an otherwise unclassified failure, not evidence of a quota problem. Check configuration, provider status and redacted diagnostics. |
+
+Do not log credentials or upstream response payloads. SORA does not
+automatically resubmit or switch providers.
 
 ## Safe restart, backup and recovery
 

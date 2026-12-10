@@ -196,3 +196,7 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - Open for review · Consolidate the [post-#81 release evidence and owner
   handoff](SORA_RELEASE_ACCEPTANCE.md). Live providers, native voice,
   MCP interoperability and VPS acceptance remain owner checks.
+
+- Open for review · Clarify chat capability limits, keep workflow metadata
+  private, add bounded technical guidance, and distinguish known provider
+  failure signals. See [offline conversation checks](SORA_BACKEND.md#conversation-quality-and-capability-boundaries).

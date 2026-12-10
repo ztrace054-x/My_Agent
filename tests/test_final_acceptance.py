@@ -94,7 +94,7 @@ def test_routes_memory_update_and_interrupted_replay(service):
         messages = wire.payloads[-1]["messages"]
         assert messages[-1] == {"role": "user", "content": query}
         assert [msg["role"] for msg in messages].count("system") == 1
-        assert bool(expectation) == ("Request workflow" in messages[0]["content"])
+        assert bool(expectation) == ("Private checklist" in messages[0]["content"])
         if expectation:
             assert expectation in messages[0]["content"]
         assert "tools" not in wire.payloads[-1]
@@ -108,7 +108,9 @@ def test_routes_memory_update_and_interrupted_replay(service):
     assert "Use customary units" in messages[1]["content"] and "Use metric units" not in str(messages)
     wire.complete = False
     mid, state, text = submit(client, "Interrupted reply fixture")
-    assert state == "interrupted" and text == "Fixture answer"
+    assert state == "interrupted"
+    assert text.startswith("Fixture answer\n\n")
+    assert "stream ended before completion" in text and "No automatic retry" in text
     assert "".join(event["delta"] for event in client.events(mid)) == text
     assert engine.store.message(mid)["text"] == text
 
