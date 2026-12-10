@@ -5,14 +5,38 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {checkVoice, installVoiceFixture} from './voice.mjs';
 import {checkModels, checkWorkspaceCapabilities} from './capabilities.mjs';
+import {AssetMismatch, releaseChecks} from './release_checks.mjs';
 const debugPort=process.env.SORA_QA_DEBUG_PORT || '9222';
 const appPort=process.env.SORA_QA_PORT || '8001';
 let pages=[];
 for(let i=0;i<100&&!pages.length;i++){try{pages=(await(await fetch('http://127.0.0.1:'+debugPort+'/json/list')).json()).filter(target=>target.type==='page' && !target.url.startsWith('chrome-extension:'))}catch{} await new Promise(r=>setTimeout(r,200));}
+assert(pages.length, 'QA Chromium page unavailable');
 const ws=new WebSocket(pages[0].webSocketDebuggerUrl);
 await new Promise(r=>ws.onopen=r);
 let id=0,messagePosts=0,conversationCreates=0;const chatPostPaths=[];const pending=new Map(),urls=new Set(),errors=[],policyErrors=[],capabilityPosts=[];
 ws.onmessage=({data})=>{const msg=JSON.parse(data);if(msg.id){pending.get(msg.id)(msg);pending.delete(msg.id)}if(msg.method==='Network.requestWillBeSent'){const {url,method,postData}=msg.params.request;urls.add(url);if(method==='POST'&&/\/conversations\/[^/]+\/messages$/.test(url)){messagePosts++;chatPostPaths.push(url);}if(method==='POST'&&url.endsWith('/api/v1/conversations'))conversationCreates++;if(method==='POST'&&/\/workspaces\/[^/]+\/(?:artifacts\/review|mcp\/(?:read|discover))$/.test(url))capabilityPosts.push({url,body:JSON.parse(postData)});}if(msg.method==='Log.entryAdded' && msg.params.entry.source==='security')policyErrors.push(msg.params.entry.text);if(msg.method==='Runtime.exceptionThrown')errors.push(msg.params.exceptionDetails.text);};
+let loginPosts = 0, sseRequests = 0;
+let lastPost;
+const scriptRequests = new Map(), loadedScripts = new Map();
+if (process.env.SORA_QA_RELEASE) {
+  ws.addEventListener('message', ({data}) => {
+    const {method, params} = JSON.parse(data);
+    if (method === 'Network.responseReceived' && params.type === 'Script' &&
+        params.response.status === 200 && !params.response.fromDiskCache && !params.response.fromServiceWorker) {
+      scriptRequests.set(params.requestId, params.response.url);
+    }
+    if (method === 'Network.loadingFinished' && scriptRequests.has(params.requestId)) {
+      loadedScripts.set(scriptRequests.get(params.requestId), params.requestId);
+    }
+    if (method !== 'Network.requestWillBeSent') return;
+    const {url, method: verb, postData} = params.request;
+    if (verb === 'POST' && url === origin + '/api/v1/auth/login') loginPosts++;
+    if (verb === 'GET' && /\/messages\/[^/]+\/events$/.test(url)) sseRequests++;
+    if (verb === 'POST' && /\/conversations\/[^/]+\/messages$/.test(url)) {
+      lastPost = {path: new URL(url).pathname, body: JSON.parse(postData)};
+    }
+  });
+}
 async function cmd(method,params={}){const key=++id;const result=new Promise(r=>pending.set(key,r));ws.send(JSON.stringify({id:key,method,params}));const msg=await result;if(msg.error)throw Error(JSON.stringify(msg.error));return msg.result;}
 async function js(expression){const r=await cmd('Runtime.evaluate',{expression,returnByValue:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);return r.result.value;}
 async function until(e){for(let i=0;i<60;i++){if(await js(e))return;await new Promise(r=>setTimeout(r,80));}throw Error('Timeout '+e+' at '+await js('location.href')+' '+JSON.stringify(errors));}
@@ -28,6 +52,24 @@ async function send(text) {
   await until("!document.querySelector('#new').disabled");
   await fill('#input',text);
   await click('#send');
+}
+async function enter(text) {
+  await until("!document.querySelector('#new').disabled");
+  await fill('#input',text);
+  await js("document.querySelector('#input').focus()");
+  await cmd('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+  await cmd('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+}
+async function advance() {
+  await click('.se-pull');
+  await click('.se-enter');
+}
+function verifyLocalRequests() {
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(policyErrors,[]);
+  const external = [...urls].filter(url=>!url.startsWith(origin+'/') &&
+    !url.startsWith('blob:'+origin+'/') && !url.startsWith('data:image/') && url!=='data:,');
+  assert.deepEqual(external,[]);
 }
 async function navigate(view) {
   await js('window.soraShow('+JSON.stringify(view)+')');
@@ -51,26 +93,37 @@ async function expand(text,within='body') {
 }
 const operation = 'cc4601a9-3658-4ca3-9e5f-96aae36e7500';
 const origin = 'http://127.0.0.1:'+appPort;
+const counts = () => ({posts: messagePosts, creates: conversationCreates, logins: loginPosts});
+const release = process.env.SORA_QA_RELEASE && releaseChecks(process.env.SORA_QA_RELEASE,
+  {cmd, js, until, click, send, enter, advance, origin, counts});
 let downloads;
 
-try {
+async function run() {
   await cmd('Network.enable');
+  if (release) {
+    await cmd('Network.setCacheDisabled',{cacheDisabled:true});
+    await cmd('Network.setBypassServiceWorker',{bypass:true});
+  }
   await cmd('Runtime.enable');
   await cmd('Log.enable');
   await cmd('Page.enable');
   await cmd('Page.addScriptToEvaluateOnNewDocument',{source:`(${installVoiceFixture.toString()})();`});
   await size(1366,860);
-  await cmd('Page.navigate',{url:origin+'/'});
+  const navigation = await cmd('Page.navigate',{url:origin+'/'});
+  assert.equal(navigation.errorText, undefined);
+  if (release) await release.identity(loadedScripts);
   await until("!!document.querySelector('.se-pull')");
   assert(await js("document.getElementById('sora-app').inert"));
   const denied = await cmd('Runtime.evaluate',{expression:"fetch('/api/v1/workspaces').then(r=>r.status)",awaitPromise:true,returnByValue:true});
   assert.equal(denied.result.value,401);
-  for (const path of ['skills','kb/packs','kb/packs/api-resource-limits']) {
+  if (release) {
+    assert.equal((await release.api('conversations', {})).status, 401);
+  }
+  for (const path of release ? [] : ['skills','kb/packs','kb/packs/api-resource-limits']) {
     const response = await cmd('Runtime.evaluate',{expression:`fetch('/api/v1/${path}').then(r=>r.status)`,awaitPromise:true,returnByValue:true});
     assert.equal(response.result.value,401);
   }
-  await click('.se-pull');
-  await click('.se-enter');
+  await advance();
   await until("!document.querySelector('#sora-password').hidden");
   await fill('#sp-pass','synthetic wrong fixture password');
   await click('.sp-form .sp-submit');
@@ -79,6 +132,10 @@ try {
   await click('.sp-form .sp-submit');
   await until("!document.querySelector('.sp-success').hidden");
   await click('.sp-continue');
+  if (release) {
+    await release.deniedOrigin();
+    console.log('Owner authentication denied an unauthenticated mutation and an authenticated mutation from an invalid origin');
+  }
   await until("document.querySelector('#modelName').textContent.includes('fixture')");
   await until("[...document.fonts].some(font=>font.family==='Manrope' && font.status==='loaded')");
   await until("document.querySelector('.orb-flight')?.hidden");
@@ -88,6 +145,8 @@ try {
   await send('Browser integration');
   await until("document.querySelector('#stream').textContent.includes('Synthetic reply') && document.querySelector('#stop').hidden");
   const beforeMemory = messagePosts;
+  const attemptsBeforeRemember = release ? (await release.attempts()).length : 0;
+  if (release) assert.deepEqual(await release.api('memory/settings', {}), {status:200, body:{enabled:false}});
   await send('/remember Use a glass reference probe. @project:juniper');
   const memory = 'dialog.memory-dialog';
   const memoryEditor = memory+' form:has([name=content])';
@@ -95,6 +154,7 @@ try {
   assert.equal(await js(`document.querySelector('${memoryEditor} [name=project]').value`),'juniper');
   assert.equal(await js(`document.querySelector('${memoryEditor} [name=content]').value`),'Use a glass reference probe.');
   assert.equal(await js(`document.querySelector('${memoryEditor} [name=share]').checked`),false);
+  if (release) assert.deepEqual((await release.api('memory/list', {project:'juniper'})).body.records, []);
   await submit(memoryEditor,{topic:'probe',approve:true});
   await until("document.querySelector('dialog.memory-dialog').textContent.includes('Revision 1')");
   await expand('probe',memory);
@@ -115,9 +175,15 @@ try {
   await until("!document.querySelector('dialog.memory-dialog').open && !document.querySelector('dialog.memory-dialog').textContent");
   await send('/remember\n- Project: Cedar Ridge\n- Objective: checklist review\n- Constraint: passive testing');
   await until("document.querySelector('#chat-status').textContent.includes('Saved privately')");
+  if (release) {
+    await send('/remember Correction:\n- Project: Cedar Ridge\n- Objective: verify the new checklist\n- Constraint: passive testing');
+    await until("document.querySelector('#chat-status').textContent.includes('Private memory updated')");
+  }
   await send('What do you remember about Cedar Ridge?');
-  await until("document.querySelector('#chat-status').textContent.includes('checklist review') || document.querySelector('#stream .msg.ai:last-child')?.textContent.includes('checklist review')");
+  const projectObjective = release ? 'verify the new checklist' : 'checklist review';
+  await until(`document.querySelector('#stream .msg.ai:last-child')?.textContent.includes(${JSON.stringify(projectObjective)})`);
   assert.equal(messagePosts,beforeMemory);
+  if (release) assert.equal((await release.attempts()).length, attemptsBeforeRemember);
 
   const preference = 'I prefer short headings, plain decimal labels, and tabular fixture summaries.';
   await click('#new');
@@ -126,22 +192,27 @@ try {
   assert.equal(messagePosts,beforeMemory+1);
   await until("!document.querySelector('#new').disabled");
   const recallChat = await js("document.querySelector('#list [aria-current=true]').textContent");
-  const beforeLocalRecall = conversationCreates;
-  await send('What do you remember about me?');
-  await until("!document.querySelector('#new').disabled && !document.querySelector('#input').value");
-  assert.match(await js("document.querySelector('#stream .msg.ai:last-child').textContent"), /tabular fixture summaries/);
-  assert.equal(await js("document.querySelector('#list [aria-current=true]').textContent"),recallChat);
-  assert.equal(messagePosts,beforeMemory+1);
-  assert.equal(conversationCreates,beforeLocalRecall);
-  await click('#new');
-  await until("!document.querySelector('#welcome').hidden");
-  await send('What are my saved preferences?');
-  await until("!document.querySelector('#new').disabled && !document.querySelector('#input').value");
-  assert.equal(messagePosts,beforeMemory+1,'saved preference recall must not post a chat turn');
-  assert.equal(await js("document.querySelector('#stream .msg.ai:last-child').textContent"),preference);
-  assert.equal(await js("document.querySelector('#stream .msg.me').textContent"),'What are my saved preferences?');
-  assert.equal(conversationCreates,beforeLocalRecall);
-  assert(await js("!document.querySelector('dialog.memory-dialog').open"));
+  if (release) {
+    const {path} = lastPost;
+    await release.recall(preference, path, recallChat);
+  } else {
+    const beforeLocalRecall = conversationCreates;
+    await send('What do you remember about me?');
+    await until("!document.querySelector('#new').disabled && !document.querySelector('#input').value");
+    assert.match(await js("document.querySelector('#stream .msg.ai:last-child').textContent"), /tabular fixture summaries/);
+    assert.equal(await js("document.querySelector('#list [aria-current=true]').textContent"),recallChat);
+    assert.equal(messagePosts,beforeMemory+1);
+    assert.equal(conversationCreates,beforeLocalRecall);
+    await click('#new');
+    await until("!document.querySelector('#welcome').hidden");
+    await send('What are my saved preferences?');
+    await until("!document.querySelector('#new').disabled && !document.querySelector('#input').value");
+    assert.equal(messagePosts,beforeMemory+1,'saved preference recall must not post a chat turn');
+    assert.equal(await js("document.querySelector('#stream .msg.ai:last-child').textContent"),preference);
+    assert.equal(await js("document.querySelector('#stream .msg.me').textContent"),'What are my saved preferences?');
+    assert.equal(conversationCreates,beforeLocalRecall);
+    assert(await js("!document.querySelector('dialog.memory-dialog').open"));
+  }
 
   // Reopen the capture chat, then delay an older-page response until
   // the next answer is streaming. Pad only the fixture's displayed snapshot.
@@ -181,10 +252,9 @@ try {
   await until("!!document.querySelector('.older-messages') && !document.querySelector('#new').disabled");
   await click('.older-messages');
   await until("typeof window.releaseOlderPage==='function'");
-  await fill('#input','Reconnect fixture');
-  await js("document.querySelector('#input').focus()");
-  await cmd('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
-  await cmd('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+  const streamBaseline = {sse: sseRequests, posts: messagePosts,
+    attempts: release ? (await release.attempts()).length : 0};
+  await enter('Reconnect fixture');
   await until("document.querySelector('#stream').textContent.includes('Reconnect prefix') && !document.querySelector('#stop').hidden");
   await cmd('Runtime.evaluate',{expression:"new Promise(resolve=>{window.failChatSnapshot=true; window.releaseOlderPage(); requestAnimationFrame(()=>requestAnimationFrame(resolve));})",awaitPromise:true});
   assert(await js("document.querySelector('#stream').textContent.includes('Reconnect prefix')"),'an older page must not detach the active stream');
@@ -195,6 +265,23 @@ try {
   assert(await js("document.querySelector('#chat-status').textContent.includes('fixture snapshot unavailable')"));
   assert(await js("document.querySelector('#stream').textContent.includes('Reconnect prefix and tail')"),'failed snapshot must not clear the streamed answer');
   await js("window.restoreChatFixtureFetch()");
+  if (release) {
+    const exactReplyCount = "[...document.querySelectorAll('#stream .msg.ai')].filter(node=>node.textContent==='Reconnect prefix and tail').length";
+    assert.equal(await js(exactReplyCount), 1);
+    assert.equal(sseRequests - streamBaseline.sse, 2);
+    assert.equal(messagePosts - streamBaseline.posts, 1);
+    assert.equal((await release.attempts()).length - streamBaseline.attempts, 1);
+    assert.equal(conversationCreates, createsBeforeNavigationCheck);
+    await release.reload();
+    await until("!!document.querySelector('#list .item')");
+    await click('#list .item');
+    await until("document.querySelector('#stream .msg.ai:last-child')?.textContent==='Reconnect prefix and tail'");
+    assert.equal(await js("document.querySelector('#list [aria-current=true]').textContent"),activeTitle);
+    assert.equal(await js(exactReplyCount), 1);
+    assert.equal(messagePosts - streamBaseline.posts, 1);
+    assert.equal((await release.attempts()).length - streamBaseline.attempts, 1);
+    console.log('UI-03 one dispatch, two SSE connections, retained answer across delayed history and failed snapshot, one stored answer after reload');
+  }
   await send('fail');
   await until("document.querySelector('#stream').textContent.includes('provider error') && !document.querySelector('#new').disabled");
   assert.equal(await js("document.querySelector('#list [aria-current=true]').textContent"),activeTitle);
@@ -205,6 +292,14 @@ try {
   await until("document.querySelector('#stream .msg.ai:last-child')?.textContent.includes('tabular fixture summaries')");
   assert.equal(messagePosts,recallPosts);
   assert.equal(await js("document.querySelector('#list [aria-current=true]').textContent"),activeTitle);
+
+  if (release) {
+    await release.cancellation(() => lastPost);
+    await release.providerIsolation();
+    verifyLocalRequests();
+    console.log('PASS release-bound offline browser acceptance (zero off-loopback page requests)');
+    return;
+  }
 
   await checkVoice({cmd,js,until,click,fill,navigate,messagePosts:()=>messagePosts});
   const beforeStyle = messagePosts;
@@ -394,15 +489,22 @@ try {
   await until("!!document.querySelector('.se-pull') && document.getElementById('sora-app').inert");
   const session = await cmd('Runtime.evaluate',{expression:"fetch('/api/v1/auth/session').then(r=>r.status)",awaitPromise:true,returnByValue:true});
   assert.equal(session.result.value,401);
-  assert.deepEqual(errors,[]);
-  assert.deepEqual(policyErrors,[]);
-  const external = [...urls].filter(url=>!url.startsWith(origin+'/') &&
-    !url.startsWith('blob:'+origin+'/') && !url.startsWith('data:image/') && url!=='data:,');
-  assert.deepEqual(external,[]);
+  verifyLocalRequests();
   console.log('PASS authenticated chat, voice, local provider recommendations, pack lifecycle, private project review, approved artifact and MCP previews, remediation evidence navigation, existing workspace workflows, and mobile layout');
+}
+
+try {
+  await run();
 } catch(error) {
-  console.error(await js("[...document.querySelectorAll('#mNote,#chat-status,#stream .msg:last-child,#workspace-body [role=status],#aBody [role=status]')].map(el=>el.textContent).filter(Boolean)"));
-  throw error;
+  if (error instanceof AssetMismatch) {
+    console.log(error.message);
+    process.exitCode = error.asset === 'app.js' ? 42 : 1;
+  } else if (release) {
+    throw error;
+  } else {
+    console.error(await js("[...document.querySelectorAll('#mNote,#chat-status,#stream .msg:last-child,#workspace-body [role=status],#aBody [role=status]')].map(el=>el.textContent).filter(Boolean)"));
+    throw error;
+  }
 } finally {
   ws.close();
   if (downloads) await rm(downloads,{recursive:true,force:true});
