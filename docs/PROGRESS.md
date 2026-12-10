@@ -238,3 +238,9 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   for the verified extraction and Chromium-served assets. The authenticated
   synthetic fixture checks mismatch rejection, chat recovery, private
   capture and recall, and provider consent.
+
+- Open for review · Keep advisory applicability indeterminate when a finding
+  cites an advisory without a current comparable range and the other
+  comparisons only exclude the observed version. Triage and draft reports
+  preserve individual comparisons. Synthetic cases cover missing, stale,
+  incomparable, fully comparable, and alias-linked advisories.

@@ -129,7 +129,7 @@ def assess(finding, own_evidence, own_imports, other_imports, review, complete):
     conflict = any(len(values) > 1 for values in versions.values())
 
     results, recommendations, potential_ids = [], [], set()
-    public_ids = set()
+    public_ids, compared_ids = set(), set()
     outside = False
     for observations in components.values():
         details = observations[0]["component"]
@@ -153,15 +153,18 @@ def assess(finding, own_evidence, own_imports, other_imports, review, complete):
                                      and set(other["matched_identifiers"]).intersection(row["matched_identifiers"]))
                     if all(version_result(other, patched)[0] != "potentially_affected" for other in other_sources):
                         recommendations.append(result | {"fixed_version": value})
+        compared_ids.update(outcomes)
         outside |= any("outside_reported_ranges" in statuses for statuses in outcomes.values())
         conflict |= any({"potentially_affected", "outside_reported_ranges"} <= statuses
                         for statuses in outcomes.values())
 
+    uncompared_ids = set(identifiers) - compared_ids
     if conflict:
         applicability = "conflicting_evidence"
     elif potential_ids:
         applicability = "potentially_affected"
-    elif outside and results and complete and all(result["status"] == "outside_reported_ranges" for result in results):
+    elif (outside and complete and not uncompared_ids
+          and all(result["status"] == "outside_reported_ranges" for result in results)):
         applicability = "outside_reported_ranges"
     else:
         applicability = "indeterminate"
@@ -199,7 +202,9 @@ def assess(finding, own_evidence, own_imports, other_imports, review, complete):
 
     signals = relevance(identifiers, advisories, components, outside, conflict,
                         len(active_rows) != len(advisories), complete)
-    if applicability == "indeterminate" and components and active_rows:
+    if applicability == "indeterminate" and outside and uncompared_ids:
+        signals.append("At least one cited advisory lacks a current comparable range for the observed components.")
+    elif applicability == "indeterminate" and components and active_rows:
         signals.append("Cached data has no conclusive comparison for the observed component versions.")
     return dict(
         applicability=applicability, false_positive=false_positive,

@@ -9,6 +9,7 @@ from app.conversation.store import Problem, Store
 from app.conversation.vulnerability_intelligence import CACHE_ENV, FRESH_SECONDS, Cache
 from app.conversation.vulnerability_records import Record, cvss
 from app.conversation.vulnerability_sources import normalize
+from test_security_workspaces import grant as assessment_grant
 
 CVE = "CVE-2099-12345"
 GHSA = "GHSA-2345-cfgh-jmpq"
@@ -231,3 +232,41 @@ def test_nmap_exact_cpe_and_conditional_nvd_configurations(workspace):
     assert cache.store("nvd", CVE, normalize("nvd", CVE, payload), time())
     triage = ws.assessment(project, entry["finding"], triage=True)["triage"]
     assert triage["applicability"] == "indeterminate"
+
+
+@pytest.mark.parametrize("secondary", ["missing", "stale", "uncomparable", "current", "alias"])
+def test_outside_ranges_requires_a_comparison_for_each_cited_advisory(workspace, secondary):
+    ws, project, target, cache = workspace
+    other_cve = "CVE-2099-12346"
+    store_github(cache)
+    identifiers = f"{CVE}, {GHSA if secondary == 'alias' else other_cve}"
+    if secondary in {"stale", "uncomparable", "current"}:
+        report = {
+            "ghsa_id": "GHSA-2345-cfgh-jmpj", "cve_id": other_cve, "type": "reviewed",
+            "vulnerabilities": [{
+                "package": {"ecosystem": "npm",
+                            "name": "@fixture/other" if secondary == "uncomparable" else "@fixture/library"},
+                "vulnerable_version_range": "< 1.10.0",
+                "first_patched_version": "1.10.0",
+            }],
+        }
+        stamp = time() - 30 * 3600 if secondary == "stale" else time()
+        assert cache.store("github", other_cve, normalize("github", other_cve, [report]), stamp)
+    entry = inventory(ws, project, target, observed("1.10.0"), identifiers)
+    ws.add(project, "authorization", assessment_grant(target, operations=["assessment_plan", "evidence_review"]))
+
+    assessment = ws.assessment(project, entry["finding"], triage=True)
+    triage = assessment["triage"]
+    comparable = secondary in {"current", "alias"}
+    assert assessment["status"] == "unreviewed"
+    assert triage["applicability"] == ("outside_reported_ranges" if comparable else "indeterminate")
+    assert triage["false_positive"] == ("possible_false_positive" if comparable else "insufficient_evidence")
+    assert triage["evaluations"] and all(row["status"] == "outside_reported_ranges"
+                                         for row in triage["evaluations"])
+    assert not triage["recommendations"]
+    if not comparable:
+        assert any("lacks a current comparable range" in signal for signal in triage["review_signals"])
+    draft = ws.report_export(project, target, {}, None)
+    exported, = draft["report"]["findings"]
+    assert draft["approval"] is None and exported["applicability"] == triage["applicability"]
+    assert exported["disposition"] == "unreviewed" and not exported["remediation_candidates"]

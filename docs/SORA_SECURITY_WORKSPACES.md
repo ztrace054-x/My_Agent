@@ -348,8 +348,12 @@ verdict and the evidence snapshot it approves remain in **Owner review**.
   matched a current cached advisory. The match is a hypothesis about the
   deployment.
 - **Outside reported ranges** means comparable cached rules excluded the
-  observed versions in this review. Consider a false-positive review after
-  checking deployment details, vendor backports, and advisory coverage.
+  observed versions in this review and every cited advisory had a current
+  comparison. If only some advisories can be compared, triage preserves
+  their individual results. The overall result remains **indeterminate**
+  unless the available evidence already shows a potential match or conflict.
+  Check deployment details, vendor backports, and advisory coverage before
+  closing a possible false positive.
 - **Conflicting evidence** flags different versions of the same component
   or conflicting comparable sources for the same advisory. Missing,
   unsupported, expired, or withdrawn data can leave applicability
