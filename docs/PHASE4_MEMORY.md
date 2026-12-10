@@ -58,6 +58,11 @@ only the aggregate deletion event without a memory identifier. Timing logs conta
 
 Use a private terminal for management; search arguments and printed results may be visible to the local OS or terminal history. Secret checks reject credential indicators, common key formats, embedded credentials, and long opaque strings. No pattern filter can identify every arbitrary secret. Store only reviewed, non-secret facts. There is no document import path. Free-form chat text, tool output and model suggestions cannot write memory. A natural-language request to remember a fact must be confirmed through the local CLI.
 
+When asked to remember something across chats, SORA is instructed to
+acknowledge the current-chat context and explain the local confirmation and
+sharing steps. For recall without a matching approved record in the prompt,
+it should report that turn’s result without diagnosing a disabled feature.
+
 To delete, first list or search the relevant scope, confirm the exact ID or category/project, and run the matching delete command. Logical deletion and term removal occur together with SQLite secure_delete enabled. Backups, filesystem snapshots, SQLite journals, any earlier model requests, and replies already stored in conversation history have separate retention. Removing the primary memory does not erase them; manage retained copies separately. No owner backups or chats were deleted in this milestone.
 
 ## Request assembly and limits
