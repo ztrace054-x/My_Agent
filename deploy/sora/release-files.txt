@@ -37,6 +37,7 @@ app/conversation/knowledge_packs.py
 app/conversation/mcp_readonly.py
 app/conversation/memory.py
 app/conversation/memory_cli.py
+app/conversation/memory_ui.py
 app/conversation/operations.py
 app/conversation/productivity.py
 app/conversation/providers.py

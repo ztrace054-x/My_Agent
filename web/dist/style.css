@@ -656,3 +656,9 @@ select{color:var(--text);background:var(--bg);border:1px solid var(--line);borde
 
 #security-skills{width:min(520px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto;color:var(--text);background:var(--panel);margin:auto}
 #security-skills::backdrop{background:rgba(0,0,0,.55)}
+
+.memory-dialog{width:min(42rem,calc(100% - 2rem));max-height:85vh;overflow:auto;background:var(--bg,#202029);color:inherit}
+.memory-dialog::backdrop{background:#0009}
+.memory-dialog > button{margin-inline-end:.5rem}
+.memory-action{display:block;margin-top:.4rem}
+@media(max-width:640px){.chat-actions{justify-content:flex-end;flex-wrap:wrap}}

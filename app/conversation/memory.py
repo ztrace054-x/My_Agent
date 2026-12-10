@@ -1,4 +1,4 @@
-"""Owner-managed durable memory. Only the local CLI supplies write authority."""
+"""Owner-managed durable memory. Only explicit owner approval supplies write authority."""
 import json
 import logging
 import re
@@ -185,7 +185,8 @@ class Memory:
                    WHERE owner=? AND memory=? ORDER BY id DESC LIMIT ?""", (self.owner, ident, limit))]
 
     def save(self, category, project, topic, content, *, confirmed=False, share=False,
-             expires=KEEP_EXPIRY, ident=None, version=None, feedback=False, inferred=None, planning=None):
+             expires=KEEP_EXPIRY, ident=None, version=None, feedback=False, inferred=None, planning=None,
+             via_ui=False):
         if confirmed is not True:
             raise ValueError("Owner confirmation required")
         if (type(share) is not bool or type(feedback) is not bool
@@ -216,6 +217,8 @@ class Memory:
                 if ident is not None:
                     old = db.execute("SELECT source,expires,planning FROM owner_memories WHERE owner=? AND id=?",
                                      (self.owner, ident)).fetchone()
+                if via_ui and old and old["planning"] is not None:
+                    raise ValueError("Manage records with planning metadata through the local CLI")
                 if inferred is None:
                     inferred = bool(old and old["source"] == INFERRED_SOURCE)
                 if expires is KEEP_EXPIRY:
@@ -226,7 +229,11 @@ class Memory:
                 packed = json.dumps(meta, separators=(",", ":")) if meta is not None else None
                 if inferred and (category != "preference" or project or share):
                     raise ValueError("Inferred preferences must stay private and personal")
-                source = INFERRED_SOURCE if inferred else "owner-feedback" if feedback else "owner-cli"
+                source = INFERRED_SOURCE if inferred else "owner-cli"
+                if not inferred and via_ui:
+                    source = "owner-ui"
+                elif not inferred and feedback:
+                    source = "owner-feedback"
                 if workspace and not db.execute(
                         "SELECT 1 FROM security_projects WHERE id=?", (project,)
                 ).fetchone():
@@ -287,7 +294,7 @@ class Memory:
         args = [self.owner, project, stamp()]
         if shared:
             # Defense in depth for inconsistent rows and unrecognized provenance.
-            scope += " AND share=1 AND planning IS NULL AND source IN ('owner-cli','owner-feedback')"
+            scope += " AND share=1 AND planning IS NULL AND source IN ('owner-cli','owner-feedback','owner-ui')"
         if category:
             scope += " AND category=?"
             args.append(category)

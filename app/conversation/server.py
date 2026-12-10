@@ -24,7 +24,7 @@ from .store import Store, Problem
 from .engine import Engine
 from .instructions import SKILLS
 from .reasoning import DEFENSIVE_REVIEW_SKILLS
-from . import knowledge_packs, productivity
+from . import knowledge_packs, memory_ui, productivity
 from .documents import MAX_TEXT
 from .providers import configured_provider, configured_provider_options, ProviderRouter
 from .routing import CLOUD_PROVIDERS
@@ -235,6 +235,10 @@ class Handler(BaseHTTPRequestHandler):
             token = self.server.auth.login(obj["password"])
             return self.reply(200, {"authenticated": True}, session_cookie(token, self.server.secure))
         self.authorize()
+        if path in {"memory/list", "memory/save"} and self.command == "POST" and not query:
+            if self.server.secure:
+                raise Problem(404, "not_found")
+            return self.reply(200, memory_ui.handle(self.server.engine.memory, path, self.body(16384)))
         if path == "productivity/review" and self.command == "POST" and not query:
             return self.reply(200, productivity.review(self.server.engine, self.body(4096)))
         if path == "workspaces" or path.startswith("workspaces/"):

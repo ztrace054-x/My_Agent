@@ -109,8 +109,15 @@ function setOrb(state       , label=state) {
   $('orb-status').textContent = state === 'idle' ? '' : label;
 }
 
+const localMemory = location.protocol === 'http:' && ['localhost','127.0.0.1'].includes(location.hostname);
+
+function memoryCandidate(text       ) {
+  const command = text.match(/^(?:\/remember(?=\s|$)|(?:please\s+)?remember(?:(?:\s+this(?:\s+for\s+future\s+chats)?)?\s*:|\s+that\s+))/i);
+  return command ? text.slice(command[0].length).trim() : null;
+}
+
 function syncChat() {
-  $                   ('send').disabled = busy || switching || voice.capturing || !provider || !input.value.trim();
+  $                   ('send').disabled = busy || switching || voice.capturing || (!provider && !(localMemory && memoryCandidate(input.value.trim()) !== null)) || !input.value.trim();
   $                   ('new').disabled = busy;
   for (const id of ['rename-chat','delete-chat']) {
     const action = $                   (id);
@@ -225,6 +232,9 @@ function messageBody(target            , text       ) {
 function bubble(message        ) {
   const item = node('div','','msg '+(message.role === 'user' ? 'me' : 'ai'));
   messageBody(item,message.text);
+  if (localMemory && message.role === 'user' && message.state === 'completed') {
+    item.append(button('Review as memory',()=>openMemory(memoryCandidate(message.text) ?? message.text),'btn ghost memory-action'));
+  }
   if (message.state !== 'completed' && message.state !== 'streaming') {
     item.append(node('small','\n'+(message.error || message.state).replaceAll('_',' '),'empty'));
   }
@@ -324,7 +334,13 @@ function chatText(text       ) {
 }
 
 async function send() {
-  if (busy || switching || voice.capturing || !provider || !input.value.trim()) return;
+  if (busy || switching || voice.capturing || !input.value.trim()) return;
+  const candidate = localMemory ? memoryCandidate(input.value.trim()) : null;
+  if (candidate !== null) {
+    openMemory(candidate, input.value);
+    return;
+  }
+  if (!provider) return;
   const text = chatText(input.value.trim());
   if (text.length > 4000) {
     $('chat-status').textContent = 'The message and mode prefix must fit within 4,000 characters.';
@@ -964,6 +980,117 @@ function detailsCard(title       , ephemeral=false) {
   return panel;
 }
 
+
+
+
+const memoryDialog = node('dialog','','card memory-dialog');
+memoryDialog.setAttribute('aria-labelledby','memory-heading');
+memoryDialog.addEventListener('close',()=>memoryDialog.replaceChildren());
+$('sora-app').append(memoryDialog);
+const memoryButton = $                   ('owner-memory');
+memoryButton.hidden = !localMemory;
+memoryButton.onclick = ()=>openMemory();
+
+function openMemory(candidate='', composerDraft        ) {
+  if (!localMemory || $('sora-app').inert || memoryDialog.open) return;
+  const heading = node('h2','Memory');
+  heading.id = 'memory-heading';
+  const intro = node('p','Save only reviewed, non-sensitive facts. Sharing is optional and still requires provider approval.');
+  const browser = node('div');
+  const editor = node('div');
+  const categories                   = [
+    ['personal','Personal'],['project','Project'],['preference','Preference'],
+    ['goal','Goal'],['decision','Decision'],['task','Task']
+  ];
+  const selectors = [...candidate.matchAll(/(?<!\w)@project:([a-z0-9_-]+)/gi)];
+  const scopes = [...new Set(selectors.map(match=>match[1].toLowerCase()))];
+  const scope = scopes.length === 1 ? scopes[0] : '';
+  const draft = scope ? candidate.replace(/(?<!\w)@project:[a-z0-9_-]+/gi,' ').trim() : candidate;
+  let revision = 0;
+
+  function edit(record             , fromCandidate=false) {
+    const expiry = record?.expires;
+    const fields         = [
+      selection('category','Type',categories),
+      {...field('project','Project slug (blank for personal)',64),required:false},
+      field('topic','Topic slug',64),
+      long('content','Reviewed memory',1000),
+      {...field('expires','New expiry (optional, ISO timestamp with timezone)',40),required:false},
+      ...(expiry ? [check('clear_expiry','Clear the existing expiry')] : []),
+      check('share','Allow relevant excerpts to reach an approved model'),
+      check('approve','I reviewed this memory and approve saving it',true)
+    ];
+    const form = makeForm(record ? 'Update memory' : 'Review a new memory',fields,'Save memory',async (data)=>{
+      const content = String(data.get('content')).replace(/\s+/g,' ').trim();
+      if (!content || content.length > 1000) throw new Error('Enter up to 1,000 characters of reviewed facts.');
+      const project = record?.project ?? String(data.get('project')).trim().toLowerCase();
+      const expires = String(data.get('expires')).trim();
+      if (expires && data.has('clear_expiry')) throw new Error('Choose a new expiry or clear it.');
+      await api('memory/save',{
+        category:record?.category ?? data.get('category'), project, topic:record?.topic ?? String(data.get('topic')).trim().toLowerCase(),
+        content, share:data.has('share'),approve:data.has('approve'),
+        ...(record ? {id:record.id,version:record.version} : {}),
+        ...(expires ? {expires} : data.has('clear_expiry') ? {expires:null} : {})
+      });
+      if (!form.isConnected || !memoryDialog.open) return;
+      if (fromCandidate && composerDraft !== undefined && input.value === composerDraft) {
+        input.value = '';
+        syncChat();
+      }
+      editor.replaceChildren();
+      const saved = node('p','Memory saved.');
+      saved.setAttribute('role','status');
+      editor.append(saved);
+      void load(project,0);
+    });
+    function control(name       ) {
+      return form.elements.namedItem(name)                                                              ;
+    }
+    control('category').value = record?.category ?? (scope && fromCandidate ? 'project' : 'personal');
+    control('project').value = record?.project ?? (fromCandidate ? scope : '');
+    control('topic').value = record?.topic ?? '';
+    control('content').value = record?.content ?? (fromCandidate ? draft : '');
+    if (record) {
+      for (const name of ['category','project','topic']) control(name).disabled = true;
+      if (expiry) form.prepend(node('p','Current expiry: '+expiry));
+    }
+    editor.replaceChildren(form);
+  }
+
+  const list = node('div');
+  const browse = makeForm('Review saved memories',[
+    {...field('project','Project slug (blank for personal)',64),required:false}
+  ],'Load memories',async data=>{await load(String(data.get('project')).trim().toLowerCase(),0);});
+  async function load(project       , offset       ) {
+    const currentRevision = ++revision;
+    list.replaceChildren();
+    try {
+      const result                                       = await api('memory/list',{project,offset});
+      if (currentRevision !== revision || !list.isConnected || !memoryDialog.open) return;
+      (browse.elements.namedItem('project')                    ).value = project;
+      for (const record of result.records) {
+        const entry = detailsCard(record.topic);
+        entry.append(node('p',record.content,'record-content'),
+          node('p',[record.category,record.source,'Revision '+record.version,record.share ? 'Shared with approved models' : 'Private',
+            record.expires ? (Date.parse(record.expires) <= Date.now() ? 'Expired ' : 'Expires ')+record.expires : 'No expiry', 'Updated '+record.updated].join(' · ')),
+          button('Edit memory',()=>edit(record),'btn ghost'));
+        list.append(entry);
+      }
+      if (!result.records.length) list.append(node('p','No memories in this scope.','empty'));
+      if (offset) list.append(button('Previous',()=>void load(project,offset-20)));
+      if (result.more) list.append(button('Next',()=>void load(project,offset+20)));
+    } catch(error) {
+      if (currentRevision === revision && list.isConnected) list.append(node('p',describe(error),'empty'));
+    }
+  }
+
+  browser.append(browse,list);
+  memoryDialog.replaceChildren(heading,intro,button('Close',()=>memoryDialog.close(),'btn ghost'),
+    button('New memory',()=>edit(),'btn ghost'),editor,browser);
+  memoryDialog.showModal();
+  if (candidate || composerDraft !== undefined) edit(undefined,true);
+}
+
 function providerRecommendation() {
   const panel = detailsCard('Provider recommendation');
   const output = node('div');
@@ -1038,7 +1165,7 @@ function privateProjectReview() {
   });
   form.oninput = ()=>output.replaceChildren();
   panel.ontoggle = ()=>{if (!panel.open) { form.reset(); output.replaceChildren(); }};
-  panel.append(node('p','Read goals, decisions and task progress from owner Memory. Edit records through the local Memory CLI.'),form,output);
+  panel.append(node('p','Read goals, decisions and task progress from owner Memory. Use Memory in chat to edit personal and named project records. Use the local CLI for private security workspace records.'),form,output);
   return panel;
 }
 

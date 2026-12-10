@@ -211,3 +211,7 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   result from a disabled capability. Offline checks cover prompt delivery
   and confirm that chat writes, share consent, and scope enforcement are
   unaffected. See [owner memory](PHASE4_MEMORY.md#owner-interface).
+
+- Open for review · Add loopback owner review and revision of conversational
+  memory drafts in the chat UI. Reuse existing scope, duplication, expiry,
+  audit and model-sharing rules. See [owner memory](PHASE4_MEMORY.md#owner-interface).
