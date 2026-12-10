@@ -322,6 +322,7 @@ async function run() {
   if (release) {
     await release.cancellation(() => lastPost);
     await release.providerIsolation();
+    await release.publicLookups();
     verifyLocalRequests();
     console.log('PASS release-bound offline browser acceptance (zero off-loopback page requests)');
     return;

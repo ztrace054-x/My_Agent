@@ -258,3 +258,8 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   fixtures cover fixed request targets, validation, cooldowns, upstream
   failures, and zero inference or chat writes. Gemini and Groq remain on
   existing adapters. OpenRouter and reputation feeds are deferred.
+
+- Open for review · Route direct English DOI, npm, current-weather and FX
+  requests through inline approval in the M4 chat. The approved values are
+  session-bound and single-use. Results show source attribution and stay
+  outside saved history and model context. See [the chat workflow](SORA_PUBLIC_INTELLIGENCE.md#chat-workflow).

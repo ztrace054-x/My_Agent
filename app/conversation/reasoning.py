@@ -40,6 +40,65 @@ class RequestPlan:
     isolated: bool = False
 
 
+PUBLIC_LOOKUPS = (
+    ("open-meteo", re.compile(r"(?:(?:what(?:'s| is) (?:the )?|show (?:me )?(?:the )?)?"
+                              r"(?:current )?weather)(?:\s+(?:at|for|in)\s+(.+))?", re.I),
+     ("latitude", "longitude"),
+     re.compile(r"(?:coordinates\s+)?([+-]?\d+(?:\.\d+)?)\s*[, ]\s*([+-]?\d+(?:\.\d+)?)", re.I),
+     "Give the public latitude and longitude, for example “Weather at 12.50, -34.10”."),
+    ("crossref", re.compile(r"(?:(?:what(?:'s| is) (?:the )?)?doi|(?:look up|find|show(?: me)?) (?:the )?"
+                            r"(?:(?:publication|paper|research) (?:metadata (?:for|by) )?)?doi"
+                            r"|(?:publication|paper|research) metadata (?:for|by)(?: doi)?)"
+                            r"(?:\s*:\s*|\s+)?(.*)", re.I),
+     ("doi",), re.compile(r"(10\.[^\s]+)", re.I),
+     "Give the public DOI, for example “Look up DOI 10.9999/example”."),
+    ("npm", re.compile(r"(?:npm(?: (?:package|metadata|version)(?: for)?)?"
+                        r"|(?:(?:what(?:'s| is) (?:the )?|show (?:me )?(?:the )?)?"
+                        r"latest (?:npm(?: package)? version|version (?:of|for) npm(?: package)?)(?: (?:for|of))?))"
+                        r"(?:\s+(.+))?", re.I),
+     ("package",), re.compile(r"(@?[a-z0-9][a-z0-9._/-]*)"),
+     "Give the public npm package name, for example “Latest npm version of @scope/package”."),
+)
+CURRENCY_CONVERT = re.compile(r"convert(?:\s+(.+))?", re.I)
+CURRENCY_RATE = re.compile(r"(?:(?:what(?:'s| is) (?:the )?|show (?:me )?(?:the )?)?"
+                           r"(?:reference )?(?:exchange|currency) rates?)"
+                           r"(?:\s+(?:for\s+|from\s+|between\s+)?(.+))?", re.I)
+CURRENCY_PAIR = re.compile(r"([a-z]{3})\s*(?:\bto\b|/|\bin\b|\band\b)\s*([a-z]{3})", re.I)
+
+
+def public_lookup_intent(query):
+    """Match explicit English lookup forms without reading conversation context."""
+    text = query.strip().rstrip("?").strip()
+    text = re.sub(r"^(?:please |can you |could you )", "", text, count=1, flags=re.I)
+    for source, pattern, fields, arguments, help_text in PUBLIC_LOOKUPS:
+        if match := pattern.fullmatch(text):
+            if source == "npm" and re.match(r"npm (?:install|run|test|ci|publish|audit|init|update|exec|uninstall)\b", text, re.I):
+                return None
+            values = arguments.fullmatch(match[1] or "")
+            if source == "npm" and text.lower() in {"npm package", "npm metadata", "npm version"}:
+                values = None
+            return source, dict(zip(fields, values.groups())) if values else None, help_text
+    rate = CURRENCY_RATE.fullmatch(text)
+    conversion = CURRENCY_CONVERT.fullmatch(text)
+    if conversion and conversion[1] and not re.match(
+            r"(?:[+-]?\d+(?:\.\d+)?(?:$|\s+[A-Za-z]{3}(?:$|\s+(?:to|in)\b))"
+            r"|currency\b|money\b|[A-Za-z]{3}\s+(?:to|in)\b)", conversion[1]):
+        conversion = None
+    if rate or conversion:
+        amount = "1"
+        pair = rate[1] if rate else None
+        if conversion and conversion[1]:
+            values = conversion[1].split(maxsplit=1)
+            if len(values) == 2:
+                amount, pair = values
+        currencies = CURRENCY_PAIR.fullmatch(pair or "")
+        fields = ({"amount": amount, "base": currencies[1].upper(), "quote": currencies[2].upper()}
+                  if currencies else None)
+        return ("frankfurter", fields,
+                "Use currency codes, for example “Convert 25 USD to EUR” or “Exchange rate USD to EUR”.")
+    return None
+
+
 def is_skill_request(query):
     return query == "/skill" or query.startswith("/skill ")
 

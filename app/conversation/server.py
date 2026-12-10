@@ -23,7 +23,7 @@ from app.core.config import unique_object, reject_constant
 from .store import Store, Problem
 from .engine import Engine
 from .instructions import SKILLS
-from .reasoning import DEFENSIVE_REVIEW_SKILLS
+from .reasoning import DEFENSIVE_REVIEW_SKILLS, public_lookup_intent
 from . import knowledge_packs, memory_ui, productivity
 from .documents import MAX_TEXT
 from .providers import configured_provider, configured_provider_options, ProviderRouter
@@ -299,6 +299,16 @@ class Handler(BaseHTTPRequestHandler):
             if m:=re.fullmatch("messages/("+ID+")/events",path):
                 return self.stream(m[1])
         else:
+            if path == "public-intelligence/preview":
+                obj = self.body(24576)
+                text = obj.get("text")
+                if obj.keys() != {"text"} or type(text) is not str or not 1 <= len(text) <= 4000:
+                    raise Problem(400, "invalid_public_lookup")
+                return self.reply(200, engine.public_intelligence.preview(
+                    public_lookup_intent(text), self.token()))
+            if path == "public-intelligence/execute":
+                return self.reply(200, engine.public_intelligence.execute_preview(
+                    engine, self.body(1024), self.token(), self.authorize))
             if path == "public-intelligence":
                 return self.reply(200, engine.public_intelligence.lookup(
                     engine, self.body(2048), self.authorize))
@@ -384,6 +394,8 @@ class Handler(BaseHTTPRequestHandler):
                             raise ValueError
                     except ValueError:
                         raise Problem(400,"invalid_message") from None
+                    if public_lookup_intent(text):
+                        raise Problem(409, "public_lookup_requires_preview")
                     mid = engine.submit(m[1], request, text.strip(), started, self.correlation)
                 return self.reply(202, {"id": mid})
             if (m:=re.fullmatch("messages/("+ID+")/cancel",path)) and not obj:

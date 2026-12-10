@@ -107,7 +107,7 @@ These entries use SORA's phase numbering. The root README also records the older
 - Deep research runs through `/research` or the composer toggle, with streamed progress, cited excerpts from the approved Knowledge Base, and optional English Wikipedia search. See [Deep research](SORA_DEEP_RESEARCH.md).
 - Owner-approved, keyless lookups for Crossref DOI records, npm versions,
   Open-Meteo current weather and Frankfurter reference rates are available
-  through the [Public intelligence API](SORA_PUBLIC_INTELLIGENCE.md).
+  through Chat previews and the [Public intelligence API](SORA_PUBLIC_INTELLIGENCE.md).
 - Bengali memory and Knowledge Base searches preserve combining marks; startup reindexes legacy memory terms once (#26).
 - Bengali and mixed-language task requests use the existing classification and workflow routing (#27).
 
