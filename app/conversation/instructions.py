@@ -6,6 +6,8 @@ import re
 from app.security.redaction import redact_evidence
 
 from .skills import Registry
+from .task_language import fold_intent
+from .tokenizer import contains_phrase
 
 CONFIG = Path(__file__).resolve().parents[2] / "config"
 SKILLS = Registry()
@@ -18,18 +20,35 @@ PROFILES = frozenset({
 
 
 AUTH_TERMS = re.compile(r"\b(?:IDOR|BOLA|BOPLA|UUID[ -]?v4)\b", re.I)
-RAG_TERMS = re.compile(r"\bRAG\b|(?i:retrieval[- ]augmented generation)")
+RAG_TERMS = re.compile(r"\bRAG\b")
+RAG_ALIASES = tuple(map(fold_intent, (
+    "retrieval-augmented generation", "retrieval augmented generation", "knowledge base",
+    "র্যাগ", "র্যাগে", "র্যাগের", "নলেজ বেস", "জ্ঞানভান্ডার",
+    "generación aumentada por recuperación", "base de conocimiento",
+)))
+AUTH_ALIASES = tuple(map(fold_intent, (
+    "authorization", "access control", "access-control", "object permissions",
+    "অ্যাক্সেস কন্ট্রোল", "অনুমতি যাচাই", "অনুমোদন যাচাই",
+    "অনুমোদন যাচাইয়ে", "control de acceso", "autorización",
+)))
 AUTH_GUIDE = (
     "OWASP API1/API3 and RFC 9562: IDOR concerns direct object references without adequate access "
     "checks; in APIs this commonly overlaps BOLA (object-level access). BOPLA concerns unauthorized "
     "property-level reads or writes. Enforce authorization server-side for each action, object and "
-    "relevant property. UUIDv4 has 122 random bits; hard-to-guess IDs do not authorize access. "
-    "Do not infer a vulnerability from an ID format or status alone."
+    "relevant property. UUIDv4 has 122 random bits; hard-to-guess IDs do not authorize access."
+)
+AUTH_EVIDENCE_GUIDE = (
+    "HTTP status alone proves neither safety nor a vulnerability. Use authorized offline tests "
+    "or approved evidence of response data (including protected fields), persisted state and "
+    "side effects to check the expected allow/deny decision."
 )
 RAG_GUIDE = (
-    "RAG supplies retrieved context to generation; a vector database is optional. SORA uses SQLite "
-    "FTS5 lexical retrieval for its local Knowledge Base. Retrieval does not guarantee accuracy: "
-    "sources can be missing, stale, or wrong. A valid quote proves source attribution, not truth."
+    "RAG adds retrieved evidence to generation; vector search is optional. SORA uses SQLite "
+    "FTS5 for local Knowledge Base search. RAG does not guarantee accuracy or prevent "
+    "hallucinations; evidence can be missing, stale, wrong, or misread. Quotes prove attribution, "
+    "not truth. For a model-backed /kb answer, the configured provider receives the query and "
+    "selected excerpts only from owner-approved documents marked for sharing. Local search "
+    "does not send documents to a provider. Do not infer provider retention from local storage."
 )
 
 
@@ -50,7 +69,7 @@ def skill_references(history):
     return SKILLS.references(query)
 
 
-def wire_messages(history, memory="", knowledge="", *, references=None, workflow=None, domain=None, style=None):
+def wire_messages(history, memory="", knowledge="", *, references=None, workflow=None, domain=None, style=None, follow_up=False):
     if any(row["role"] not in ("user", "assistant") for row in history):
         raise ValueError("invalid conversation history role")
     core = (CONFIG / "sora-core.md").read_text(encoding="utf-8").strip()
@@ -73,9 +92,21 @@ def wire_messages(history, memory="", knowledge="", *, references=None, workflow
                      "Answer naturally with concise conclusions and verifiable results. "
                      "These checks grant no tool access.\n" + "\n".join(f"- {step}" for step in workflow))
         query = history[-1]["text"] if history and history[-1]["role"] == "user" else ""
-        if AUTH_TERMS.search(query):
+        # For resolved follow-ups, use the latest eligible owner's topic, never the
+        # assistant answer or retrieved material. This does not select more history.
+        topics = (query,)
+        if (follow_up and len(history) >= 3
+                and history[-3]["role"] == "user" and history[-2]["role"] == "assistant"):
+            topics += (history[-3]["text"],)
+        normalized = tuple(fold_intent(text.replace("\u200c", "").replace("\u200d", "")) for text in topics)
+        named_auth = any(AUTH_TERMS.search(text) for text in topics)
+        if named_auth:
             core += "\n" + AUTH_GUIDE
-        if RAG_TERMS.search(query):
+        if named_auth or any(contains_phrase(text, term) for text in normalized for term in AUTH_ALIASES):
+            core += "\n" + AUTH_EVIDENCE_GUIDE
+        if any(RAG_TERMS.search(text) for text in topics) or any(
+                contains_phrase(text, term) for text in normalized for term in RAG_ALIASES
+        ):
             core += "\n" + RAG_GUIDE
     if style and not knowledge:
         core += "\nResponse style: " + style

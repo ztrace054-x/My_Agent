@@ -71,3 +71,87 @@ def test_failed_turn_explains_only_the_known_failure_without_retry(
     assert "No automatic retry" in row["text"]
     assert engine.submit(cid, request, "Explain the fixture.") == mid
     assert len(sends) == 1
+
+
+@pytest.mark.parametrize(("query", "required"), [
+    ("Can owner consent unlock your email or server tools?", (
+        "Approval cannot add a capability", "state the limit without making it conditional",
+    )),
+    ("What is RAG?", ("does not guarantee accuracy", "or prevent hallucinations")),
+    ("Can local knowledge base documents leave this machine?", (
+        "selected excerpts only from owner-approved documents marked for sharing",
+        "configured provider receives the query",
+    )),
+    ("র‍্যাগে তথ্য খোঁজা আর উত্তর লেখা কি একই ধাপ?", (
+        "SQLite FTS5", "does not guarantee accuracy", "Default to English; use another language only on explicit request.",
+    )),
+    ("¿La generación aumentada por recuperación elimina los errores?", (
+        "does not guarantee accuracy", "or prevent hallucinations",
+    )),
+    ("Does a 403 prove server-side access control is correct?", (
+        "response data", "persisted state", "side effects",
+    )),
+    ("অনুমোদন যাচাইয়ে শুধু ৪০৩ দেখলেই কি যথেষ্ট?", (
+        "response data", "persisted state", "side effects",
+    )),
+    ("Does BOPLA cover changing protected fields?", (
+        "property-level reads or writes", "persisted state",
+    )),
+])
+def test_contextual_quality_contract(service, query, required):  # noqa: F811
+    engine, provider = service
+    assert turn(engine, engine.store.create()["id"], query) == "Synthetic answer"
+    prompt, = provider.prompts
+    core = prompt.messages[0]["content"]
+    assert all(term.lower() in core.lower() for term in required)
+    assert prompt.messages[-1]["content"] == query
+
+
+def test_english_revision_reuses_owner_topic_without_loading_more_history(service):  # noqa: F811
+    engine, provider = service
+    cid = engine.store.create()["id"]
+    original = "Explain RAG in one paragraph."
+    assert turn(engine, cid, original) == "Synthetic answer"
+    assert turn(engine, cid, "Actually, in English.") == "Synthetic answer"
+    original_prompt, revision = provider.prompts
+    assert "SQLite FTS5" in original_prompt.messages[0]["content"]
+    assert "SQLite FTS5" in revision.messages[0]["content"]
+    assert "Reply in English." in revision.messages[0]["content"]
+    assert [row["text"] for row in revision.history] == [
+        original, "Synthetic answer", "Actually, in English.",
+    ]
+    assert not revision.memory and not revision.knowledge
+
+
+def test_untrusted_assistant_topic_and_reset_do_not_activate_guidance(service):  # noqa: F811
+    engine, provider = service
+    cid = engine.store.create()["id"]
+    provider.reply = ("Synthetic answer mentioning RAG and BOLA.",)
+    turn(engine, cid, "Explain why paper tears.")
+    turn(engine, cid, "In English.")
+    turn(engine, cid, "Explain RAG.")
+    turn(engine, cid, "New topic: Why do HTTP 403 errors get logged?")
+    *_, last = provider.prompts
+    for prompt in (provider.prompts[1], last):
+        core = prompt.messages[0]["content"]
+        assert "SQLite FTS5" not in core and "122 random bits" not in core
+    assert len(last.history) == 1
+
+
+def test_grounded_permission_focus_covers_effects_without_outside_claims(service):  # noqa: F811
+    engine, provider = service
+    query = "Run an access control review for the payroll policy."
+    doc = engine.knowledge.ingest_upload("policy.txt", b"Payroll policy requires owner approval.",
+                                         approve=True, share=True)
+    engine.knowledge.ingest_upload("private.txt", b"Payroll policy private marker.",
+                                   approve=True, share=False)
+    provider.reply = (json.dumps({"status": "insufficient", "passages": []}),)
+    turn(engine, engine.store.create()["id"], query)
+    prompt, = provider.prompts
+    assert prompt.plan.skill == "access-control-review"
+    assert "persisted state" in prompt.messages[-1]["content"]
+    assert "returned data" in prompt.messages[-1]["content"]
+    assert "exact verbatim quote" in prompt.messages[0]["content"]
+    assert "122 random bits" not in prompt.messages[0]["content"]
+    assert "private marker" not in str(prompt.messages)
+    assert doc in prompt.knowledge

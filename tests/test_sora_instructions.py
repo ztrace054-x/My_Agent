@@ -5,7 +5,7 @@ def test_prompt_and_optional_reference():
     history = [{"role": "user", "text": "Prepare a security report"}]
     core, reference, user = wire_messages(history)
     assert core["role"] == "system"
-    for term in ("SORA", "Saad", "Boss", "Bangla", "English", "untrusted", "evidence"):
+    for term in ("SORA", "Saad", "Boss", "Default to English", "another language only on explicit request", "untrusted", "evidence"):
         assert term in core["content"]
     assert reference["role"] == "user" and "evidence-report" in reference["content"]
     assert user["content"] == history[0]["text"]
