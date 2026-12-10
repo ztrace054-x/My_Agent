@@ -314,7 +314,7 @@ def run(engine, workspace, action, body, authorize, request_id):
         approval = Approval(server, workspace, action, body["snapshot"], body.get("uri"))
         if not POLICY.authorize(action, "owner", server.snapshot, approval).allowed:
             raise Problem(403, "mcp_approval_mismatch")
-        with engine.mcp_control(TIMEOUT, authorize) as control:
+        with engine.read_only_control(TIMEOUT, authorize) as control:
             try:
                 result = request(approval, control)
                 control.check()

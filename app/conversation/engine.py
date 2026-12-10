@@ -26,6 +26,7 @@ from .routing import TurnBudget, local_reply, prompt_size, requirements
 from .store import Problem, uid
 from .tool_policy import ToolPolicy
 from .mcp_readonly import load_servers
+from .public_intelligence import PublicIntelligence
 from .context import context_budget
 
 CHAT_FAILURE_MESSAGES = {
@@ -53,6 +54,7 @@ class Engine:
         self.max_workers = max_workers
         self.local_memory_capture = local_memory_capture
         self.mcp_servers = load_servers()
+        self.public_intelligence = PublicIntelligence.from_env()
         self.context_chars = context_budget()
         self.prompt_bytes = prompt_budget()
         self.research_limits = ResearchLimits.from_env()
@@ -112,7 +114,7 @@ class Engine:
         return mid
 
     @contextmanager
-    def mcp_control(self, timeout, authorize):
+    def read_only_control(self, timeout, authorize):
         # Share the existing per-service worker budget and shutdown signals.
         with self.lock:
             if reason := self.readiness(inference=False):

@@ -251,3 +251,10 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   shipped assets and extend offline browser coverage for the new entry point,
   responsive controls, and untrusted reply rendering. The welcome view and
   composer fit the browser viewport, with independent transcript scrolling.
+
+- Open for review · Add [four public metadata lookups](SORA_PUBLIC_INTELLIGENCE.md)
+  to the owner API. Crossref DOI, npm latest, Open-Meteo current weather and
+  Frankfurter conversion use source-specific opt-in and approval. Offline
+  fixtures cover fixed request targets, validation, cooldowns, upstream
+  failures, and zero inference or chat writes. Gemini and Groq remain on
+  existing adapters. OpenRouter and reputation feeds are deferred.

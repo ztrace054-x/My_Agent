@@ -105,6 +105,9 @@ These entries use SORA's phase numbering. The root README also records the older
 - Git ignores local backups and rotated logs (#21).
 - The SQLite data model and session handoff are documented (#22, #23).
 - Deep research runs through `/research` or the composer toggle, with streamed progress, cited excerpts from the approved Knowledge Base, and optional English Wikipedia search. See [Deep research](SORA_DEEP_RESEARCH.md).
+- Owner-approved, keyless lookups for Crossref DOI records, npm versions,
+  Open-Meteo current weather and Frankfurter reference rates are available
+  through the [Public intelligence API](SORA_PUBLIC_INTELLIGENCE.md).
 - Bengali memory and Knowledge Base searches preserve combining marks; startup reindexes legacy memory terms once (#26).
 - Bengali and mixed-language task requests use the existing classification and workflow routing (#27).
 

@@ -42,6 +42,7 @@ app/conversation/memory_ui.py
 app/conversation/operations.py
 app/conversation/productivity.py
 app/conversation/providers.py
+app/conversation/public_intelligence.py
 app/conversation/reasoning.py
 app/conversation/research_web.py
 app/conversation/retrieval.py
@@ -147,6 +148,7 @@ docs/SORA_OPERATIONS.md
 docs/SORA_OWNER_AUTH.md
 docs/SORA_PRODUCTION_ACCEPTANCE.md
 docs/SORA_PROVIDER_ROUTING.md
+docs/SORA_PUBLIC_INTELLIGENCE.md
 docs/SORA_RELEASE_ACCEPTANCE.md
 docs/SORA_RELEASE_ENGINEERING.md
 docs/SORA_SECURITY_HARDENING.md
