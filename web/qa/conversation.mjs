@@ -119,6 +119,20 @@ try {
   await until("document.querySelector('#chat-status').textContent.includes('checklist review')");
   assert.equal(messagePosts,beforeMemory);
 
+  const preference = 'I prefer short headings, plain decimal labels, and tabular fixture summaries.';
+  await click('#new');
+  await send(preference);
+  await until("document.querySelector('#stream').textContent.includes('Synthetic reply') && document.querySelector('#stop').hidden");
+  assert.equal(messagePosts,beforeMemory+1);
+  await until("!document.querySelector('#new').disabled");
+  await click('#new');
+  await until("!document.querySelector('#welcome').hidden");
+  await send('What are my saved preferences?');
+  await until("document.querySelector('#chat-status').textContent.includes('tabular fixture summaries') || document.querySelector('#stream').textContent.includes('Synthetic reply')");
+  assert.equal(messagePosts,beforeMemory+1,'saved preference recall must not post a chat turn');
+  assert.equal(await js("document.querySelector('#chat-status').textContent"),preference);
+  assert(await js("!document.querySelector('dialog.memory-dialog').open"));
+
   await checkVoice({cmd,js,until,click,fill,navigate,messagePosts:()=>messagePosts});
   const beforeStyle = messagePosts;
   await click('#chat-help');

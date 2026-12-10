@@ -220,3 +220,7 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   recall, with scoped project-name matching, guarded corrections and
   expiry. Keep consent, Memory review, and verified workspace lesson
   boundaries in [owner memory](PHASE4_MEMORY.md#local-conversational-memory).
+
+- Open for review · Route standalone saved-preference questions in loopback
+  chat to existing local Memory inventory. The authenticated two-chat
+  fixture verifies automatic capture and zero model dispatch for recall.

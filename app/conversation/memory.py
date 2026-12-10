@@ -18,7 +18,8 @@ MEMORY_TERM_INDEX_VERSION = 2
 PERSONAL_TYPES = {"preference", "goal"}
 CATEGORIES = {"personal", "project", "decision", "task"} | PERSONAL_TYPES
 RECALL_CUES = {
-    "preference": ("what are my preferences", "list my preferences", "আমার পছন্দগুলো কী",
+    "preference": ("what are my preferences", "list my preferences",
+                   "what are my saved preferences", "list my saved preferences", "আমার পছন্দগুলো কী",
                    "আমার পছন্দগুলো দেখাও", "cuáles son mis preferencias", "lista mis preferencias"),
     "goal": ("what are my goals", "list my goals", "আমার লক্ষ্যগুলো কী", "আমার লক্ষ্যগুলো দেখাও",
              "cuáles son mis metas", "lista mis metas"),

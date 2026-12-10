@@ -177,7 +177,8 @@ and sensitive patterns, transient facts and claimed verification are
 ineligible for automatic retention. Use verified workspace lessons for
 reviewed experiences; a claim in a chat never becomes verified evidence.
 
-Use `/recall` or “What do you remember about …?” for local retrieval
+Use “What are my saved preferences?”, `/recall`, or “What do you remember
+about …?” for local retrieval
 without a provider call. An exact known project name can establish scope
 without a tag. Conflicting project names suppress retrieval. Ordinary
 provider-backed replies still use only eligible shared records, within
