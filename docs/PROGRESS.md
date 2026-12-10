@@ -205,3 +205,9 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   across direct and short follow-up turns. English remains the response
   default; non-English inputs still select relevant notes. Focused offline
   contracts cover prompt delivery; model compliance remains owner-run.
+
+- Open for review · Explain the local approval and model-sharing steps when
+  asked to remember something across chats. Distinguish an empty recall
+  result from a disabled capability. Offline checks cover prompt delivery
+  and confirm that chat writes, share consent, and scope enforcement are
+  unaffected. See [owner memory](PHASE4_MEMORY.md#owner-interface).
