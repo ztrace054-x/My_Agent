@@ -224,3 +224,8 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - Open for review · Route standalone saved-preference questions in loopback
   chat to existing local Memory inventory. The authenticated two-chat
   fixture verifies automatic capture and zero model dispatch for recall.
+
+- Open for review · Preserve the visible answer when a delayed older-page
+  response overlaps SSE or the authoritative chat refresh fails. The
+  authenticated browser checks that Enter, Send, and local recall retain
+  the selected conversation without creating an extra chat.

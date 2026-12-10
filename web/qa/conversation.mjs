@@ -11,8 +11,8 @@ let pages=[];
 for(let i=0;i<100&&!pages.length;i++){try{pages=(await(await fetch('http://127.0.0.1:'+debugPort+'/json/list')).json()).filter(target=>target.type==='page' && !target.url.startsWith('chrome-extension:'))}catch{} await new Promise(r=>setTimeout(r,200));}
 const ws=new WebSocket(pages[0].webSocketDebuggerUrl);
 await new Promise(r=>ws.onopen=r);
-let id=0,messagePosts=0;const pending=new Map(),urls=new Set(),errors=[],policyErrors=[],capabilityPosts=[];
-ws.onmessage=({data})=>{const msg=JSON.parse(data);if(msg.id){pending.get(msg.id)(msg);pending.delete(msg.id)}if(msg.method==='Network.requestWillBeSent'){const {url,method,postData}=msg.params.request;urls.add(url);if(method==='POST'&&/\/conversations\/[^/]+\/messages$/.test(url))messagePosts++;if(method==='POST'&&/\/workspaces\/[^/]+\/(?:artifacts\/review|mcp\/(?:read|discover))$/.test(url))capabilityPosts.push({url,body:JSON.parse(postData)});}if(msg.method==='Log.entryAdded' && msg.params.entry.source==='security')policyErrors.push(msg.params.entry.text);if(msg.method==='Runtime.exceptionThrown')errors.push(msg.params.exceptionDetails.text);};
+let id=0,messagePosts=0,conversationCreates=0;const chatPostPaths=[];const pending=new Map(),urls=new Set(),errors=[],policyErrors=[],capabilityPosts=[];
+ws.onmessage=({data})=>{const msg=JSON.parse(data);if(msg.id){pending.get(msg.id)(msg);pending.delete(msg.id)}if(msg.method==='Network.requestWillBeSent'){const {url,method,postData}=msg.params.request;urls.add(url);if(method==='POST'&&/\/conversations\/[^/]+\/messages$/.test(url)){messagePosts++;chatPostPaths.push(url);}if(method==='POST'&&url.endsWith('/api/v1/conversations'))conversationCreates++;if(method==='POST'&&/\/workspaces\/[^/]+\/(?:artifacts\/review|mcp\/(?:read|discover))$/.test(url))capabilityPosts.push({url,body:JSON.parse(postData)});}if(msg.method==='Log.entryAdded' && msg.params.entry.source==='security')policyErrors.push(msg.params.entry.text);if(msg.method==='Runtime.exceptionThrown')errors.push(msg.params.exceptionDetails.text);};
 async function cmd(method,params={}){const key=++id;const result=new Promise(r=>pending.set(key,r));ws.send(JSON.stringify({id:key,method,params}));const msg=await result;if(msg.error)throw Error(JSON.stringify(msg.error));return msg.result;}
 async function js(expression){const r=await cmd('Runtime.evaluate',{expression,returnByValue:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);return r.result.value;}
 async function until(e){for(let i=0;i<60;i++){if(await js(e))return;await new Promise(r=>setTimeout(r,80));}throw Error('Timeout '+e+' at '+await js('location.href')+' '+JSON.stringify(errors));}
@@ -132,6 +132,68 @@ try {
   assert.equal(messagePosts,beforeMemory+1,'saved preference recall must not post a chat turn');
   assert.equal(await js("document.querySelector('#chat-status').textContent"),preference);
   assert(await js("!document.querySelector('dialog.memory-dialog').open"));
+
+  // Reopen the capture chat, then delay an older-page response until
+  // the next answer is streaming. Pad only the fixture's displayed snapshot.
+  await click('#list .item');
+  await until("!!document.querySelector('#list [aria-current=true]') && !document.querySelector('#new').disabled");
+  const createsBeforeNavigationCheck = conversationCreates;
+  const activeTitle = await js("document.querySelector('#list [aria-current=true]').textContent");
+  await js(`(() => {
+    const rawFetch = window.fetch;
+    let pad = true;
+    window.restoreChatFixtureFetch = () => { window.fetch = rawFetch; };
+    window.fetch = async (url,options) => {
+      const path=String(url);
+      if(path.includes('?before=')) {
+        const response = await rawFetch(url,options);
+        await new Promise(resolve=>{window.releaseOlderPage=resolve;});
+        return response;
+      }
+      if(pad && /^\\/api\\/v1\\/conversations\\/[^/?]+$/.test(path) && !options?.method) {
+        pad=false;
+        const response=await rawFetch(url,options);
+        const snapshot=await response.json();
+        snapshot.messages=[...Array.from({length:100},(_,index)=>({
+          ...snapshot.messages[0],id:'fixture-padding-'+index,text:'Fixture history'
+        })),...snapshot.messages];
+        return new Response(JSON.stringify(snapshot));
+      }
+      if(window.failChatSnapshot && /^\\/api\\/v1\\/conversations\\/[^/?]+$/.test(path) && !options?.method) {
+        window.failChatSnapshot=false;
+        return new Response(JSON.stringify({error:'fixture_snapshot_unavailable'}),{status:503});
+      }
+      return rawFetch(url,options);
+    };
+  })()`);
+  await click('#list [aria-current=true]');
+  await until("!!document.querySelector('.older-messages') && !document.querySelector('#new').disabled");
+  await click('.older-messages');
+  await until("typeof window.releaseOlderPage==='function'");
+  await fill('#input','Reconnect fixture');
+  await js("document.querySelector('#input').focus()");
+  await cmd('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+  await cmd('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+  await until("document.querySelector('#stream').textContent.includes('Reconnect prefix') && !document.querySelector('#stop').hidden");
+  await cmd('Runtime.evaluate',{expression:"new Promise(resolve=>{window.failChatSnapshot=true; window.releaseOlderPage(); requestAnimationFrame(()=>requestAnimationFrame(resolve));})",awaitPromise:true});
+  assert(await js("document.querySelector('#stream').textContent.includes('Reconnect prefix')"),'an older page must not detach the active stream');
+  await until("document.querySelector('#stream').textContent.includes('and tail') || document.querySelector('#stop').hidden");
+  assert(await js("document.querySelector('#stream').textContent.includes('Reconnect prefix and tail')"));
+  await until("!document.querySelector('#new').disabled");
+  assert.equal(await js("document.querySelector('#list [aria-current=true]').textContent"),activeTitle);
+  assert(await js("document.querySelector('#chat-status').textContent.includes('fixture snapshot unavailable')"));
+  assert(await js("document.querySelector('#stream').textContent.includes('Reconnect prefix and tail')"),'failed snapshot must not clear the streamed answer');
+  await js("window.restoreChatFixtureFetch()");
+  await send('fail');
+  await until("document.querySelector('#stream').textContent.includes('provider error') && !document.querySelector('#new').disabled");
+  assert.equal(await js("document.querySelector('#list [aria-current=true]').textContent"),activeTitle);
+  assert.equal(conversationCreates,createsBeforeNavigationCheck);
+  assert.equal(chatPostPaths.at(-1),chatPostPaths.at(-2),'Enter and Send must submit to the same chat');
+  const recallPosts = messagePosts;
+  await send('What are my saved preferences?');
+  await until("document.querySelector('#chat-status').textContent.includes('tabular fixture summaries')");
+  assert.equal(messagePosts,recallPosts);
+  assert.equal(await js("document.querySelector('#list [aria-current=true]').textContent"),activeTitle);
 
   await checkVoice({cmd,js,until,click,fill,navigate,messagePosts:()=>messagePosts});
   const beforeStyle = messagePosts;
