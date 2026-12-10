@@ -662,3 +662,5 @@ select{color:var(--text);background:var(--bg);border:1px solid var(--line);borde
 .memory-dialog > button{margin-inline-end:.5rem}
 .memory-action{display:block;margin-top:.4rem}
 @media(max-width:640px){.chat-actions{justify-content:flex-end;flex-wrap:wrap}}
+
+#chat-status{white-space:pre-wrap;overflow-wrap:anywhere}

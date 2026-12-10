@@ -27,6 +27,7 @@ RECALL_CUES = {
                  "lista nuestras decisiones"),
 }
 RECALL_CATEGORY = {fold_intent(cue): kind for kind, cues in RECALL_CUES.items() for cue in cues}
+AUTO_SOURCE = "owner-auto"
 INFERRED_SOURCE = "owner-inference"
 KEEP_EXPIRY = object()
 PLAN_STATES = ("open", "in_progress", "blocked", "done")
@@ -43,6 +44,8 @@ WORKSPACE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{
 SECRET = re.compile(r"password|passwd|passphrase|api[ _-]?key|access[ _-]?token|secret|private key|bearer\s|authorization:|://[^\s/]+:[^\s/]+@|AIza[\w-]{20}|\b(?:sk-|gh[pousr]_|github_pat_|AKIA|xox[baprs]-)|[A-Za-z0-9_+/=-]{32,}", re.I)
 STOP = set("a an the what is are my me i our your about how to for with of in on please do we and this that tell project personal decision task".split())
 SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS memory_capture_settings(
+    owner TEXT PRIMARY KEY, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)))""",
     """CREATE TABLE IF NOT EXISTS owner_memories(
     id TEXT PRIMARY KEY, owner TEXT NOT NULL, project TEXT NOT NULL, category TEXT NOT NULL,
     topic TEXT NOT NULL, content TEXT NOT NULL, normalized TEXT NOT NULL, share INTEGER NOT NULL,
@@ -162,6 +165,51 @@ class Memory:
         if not 0 < self.minimum <= 1:
             raise ValueError("Invalid relevance threshold")
 
+    def capture_enabled(self):
+        with self.tx(False) as db:
+            return self._capture_enabled(db)
+
+    def _capture_enabled(self, db):
+        row = db.execute("SELECT enabled FROM memory_capture_settings WHERE owner=?", (self.owner,)).fetchone()
+        return bool(row and row[0])
+
+    def set_capture(self, enabled):
+        with self.tx() as db:
+            db.execute("INSERT INTO memory_capture_settings VALUES (?,?) "
+                       "ON CONFLICT(owner) DO UPDATE SET enabled=excluded.enabled", (self.owner, enabled))
+
+    def topic_record(self, category, project, topic):
+        with self.tx(False) as db:
+            row = db.execute(
+                "SELECT id,version,normalized FROM owner_memories WHERE owner=? AND category=? AND project=? AND topic=?",
+                (self.owner, category, project, topic),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def recall_scope(self, query):
+        scope = prompt_scope(query)
+        if scope != "":
+            return scope
+        # Match exact natural names of known projects against bounded spans
+        # from the owner request. A single generic word needs "project".
+        tokens = list(word_tokens(query.casefold()))[:64]
+        names = {"-".join(tokens[i:i + width]) for i in range(len(tokens))
+                 for width in range(2, min(5, len(tokens) - i) + 1)}
+        names.update(tokens[i + 1] for i, token in enumerate(tokens[:-1]) if token == "project")
+        if len(tokens) == 1:
+            names.update(tokens)
+        names.update(re.findall(r"\b([a-z0-9]+)[’']s\b", query.casefold()))
+        names = sorted(name for name in names if IDENT.fullmatch(name))
+        if not names:
+            return ""
+        marks = ",".join("?" for _ in names)
+        with self.tx(False) as db:
+            scopes = {row[0] for row in db.execute(
+                f"SELECT DISTINCT project FROM owner_memories WHERE owner=? AND project IN ({marks})",
+                (self.owner, *names),
+            )}
+        return next(iter(scopes)) if len(scopes) == 1 else None if scopes else ""
+
     def list(self):
         with self.tx(False) as db:
             return [dict(r) for r in db.execute("SELECT * FROM owner_memories WHERE owner=? ORDER BY updated DESC",(self.owner,))]
@@ -186,7 +234,7 @@ class Memory:
 
     def save(self, category, project, topic, content, *, confirmed=False, share=False,
              expires=KEEP_EXPIRY, ident=None, version=None, feedback=False, inferred=None, planning=None,
-             via_ui=False):
+             via_ui=False, automatic=False):
         if confirmed is not True:
             raise ValueError("Owner confirmation required")
         if (type(share) is not bool or type(feedback) is not bool
@@ -197,6 +245,8 @@ class Memory:
             raise ValueError("Invalid category or project")
         # Workspace IDs are UUIDv4 identifiers, which the generic token heuristic flags.
         workspace = WORKSPACE_ID.fullmatch(project)
+        if automatic and (workspace or share or inferred or planning is not None):
+            raise ValueError("Automatic memory must remain private")
         if workspace and share:
             raise ValueError("Workspace memory cannot be shared")
         if (not IDENT.fullmatch(topic) or SECRET.search(topic)
@@ -213,10 +263,14 @@ class Memory:
         now=stamp()
         try:
             with self.tx() as db:
+                if automatic and not self._capture_enabled(db):
+                    raise ValueError("Automatic memory is disabled")
                 old = None
                 if ident is not None:
-                    old = db.execute("SELECT source,expires,planning FROM owner_memories WHERE owner=? AND id=?",
+                    old = db.execute("SELECT source,expires,planning,share FROM owner_memories WHERE owner=? AND id=?",
                                      (self.owner, ident)).fetchone()
+                if automatic and ident is not None and (not old or old["source"] != AUTO_SOURCE or old["share"]):
+                    raise ValueError("Automatic revision requires a private automatic record")
                 if via_ui and old and old["planning"] is not None:
                     raise ValueError("Manage records with planning metadata through the local CLI")
                 if inferred is None:
@@ -230,7 +284,9 @@ class Memory:
                 if inferred and (category != "preference" or project or share):
                     raise ValueError("Inferred preferences must stay private and personal")
                 source = INFERRED_SOURCE if inferred else "owner-cli"
-                if not inferred and via_ui:
+                if automatic:
+                    source = AUTO_SOURCE
+                elif not inferred and via_ui:
                     source = "owner-ui"
                 elif not inferred and feedback:
                     source = "owner-feedback"
@@ -267,25 +323,30 @@ class Memory:
         db.execute("INSERT INTO memory_audit(owner,operation,affected,time,memory,revision,source) VALUES(?,?,?,?,?,?,?)",
                    (self.owner, op, count, stamp(), memory, revision, source))
 
-    def delete(self, *, confirmed=False, ident=None, category=None, project=None):
+    def delete(self, *, confirmed=False, ident=None, category=None, project=None, version=None):
         if confirmed is not True or not any((ident,category,project)):
             raise ValueError("A scoped, confirmed deletion is required")
         clauses=["owner=?"];args=[self.owner]
         for column,value in (("id",ident),("category",category),("project",project)):
             if value is not None:
                 clauses.append(column+"=?");args.append(value)
+        if version is not None:
+            if ident is None or project is None:
+                raise ValueError("Versioned deletion requires exact scope and ID")
+            clauses.extend(("version=?", "planning IS NULL"))
+            args.append(version)
         with self.tx() as db:
             db.execute("PRAGMA secure_delete=ON")
             count=db.execute("DELETE FROM owner_memories WHERE "+" AND ".join(clauses),args).rowcount
             self.audit(db,"delete",count)
             return count
 
-    def search(self, query, project, limit=5, shared=False, category=None, *, ignore_scope_terms=False):
+    def search(self, query, project, limit=5, shared=False, category=None, *, ignore_scope_terms=False, exclude_planning=False, inventory=False):
         query_terms = words(query)
         if ignore_scope_terms:
             query_terms -= words(project)
         terms = sorted(query_terms)[:64]
-        typed_recall = not query.strip() and category in RECALL_CUES
+        typed_recall = not query.strip() and (category in RECALL_CUES or inventory)
         if ((not terms and not typed_recall) or not 1 <= limit <= 30
                 or (shared and WORKSPACE_ID.fullmatch(project))):
             return []
@@ -295,6 +356,8 @@ class Memory:
         if shared:
             # Defense in depth for inconsistent rows and unrecognized provenance.
             scope += " AND share=1 AND planning IS NULL AND source IN ('owner-cli','owner-feedback','owner-ui')"
+        if exclude_planning:
+            scope += " AND planning IS NULL"
         if category:
             scope += " AND category=?"
             args.append(category)
@@ -323,9 +386,9 @@ class Memory:
         return [candidates[ident] | ({"similarity": round(scores[ident], 3)} if ident in scores else {})
                 for ident in selected]
 
-    def context(self,query,history,limit,budget):
+    def context(self,query,history,limit,budget, *, shared=True, scope=KEEP_EXPIRY):
         start=time.monotonic()
-        project = prompt_scope(query)
+        project = self.recall_scope(query) if scope is KEEP_EXPIRY else scope
         if project is None or WORKSPACE_ID.fullmatch(project):
             return ""
         query = re.sub(PROJECT_SCOPE, " ", query, flags=re.I)
@@ -333,9 +396,16 @@ class Memory:
             query = re.sub(r"\bmy_agent\b", " ", query, flags=re.I)
         if not 1 <= limit <= 30:
             return ""
-        category = RECALL_CATEGORY.get(fold_intent(query).lstrip("¿¡").rstrip(".!?।"))
-        rows = self.search("" if category else query, project, min(30, 2 * limit),
-                           shared=True, category=category, ignore_scope_terms=True)
+        cue = fold_intent(query).lstrip("¿¡").rstrip(".!?।")
+        inventory = False
+        if project:
+            name = r"[-_\s]+".join(map(re.escape, re.split(r"[-_]+", project)))
+            inventory = not shared and (
+                not cue.strip() or re.fullmatch(r"(?:project )?" + name, cue) is not None)
+            cue = re.sub(r"\s+for (?:project )?" + name + "$", "", cue)
+        category = RECALL_CATEGORY.get(cue)
+        rows = self.search("" if category or inventory else query, project, min(30, 2 * limit),
+                           shared=shared, category=category, ignore_scope_terms=True, exclude_planning=True, inventory=inventory)
         seen={" ".join(r["text"].casefold().split()) for r in history}
         query_terms = words(query) - words(project)
         topics = Counter(row["topic"] for row in rows)

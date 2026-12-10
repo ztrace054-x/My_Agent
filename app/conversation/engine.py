@@ -4,6 +4,7 @@ from contextlib import closing, contextmanager
 import os
 from .task_planner import TaskPlanner
 from .memory import Memory
+from .memory_capture import capture
 from .knowledge import Knowledge
 from .evidence import INSUFFICIENT, knowledge_answer
 from .defensive_intelligence import answer as defensive_answer
@@ -47,9 +48,10 @@ CHAT_FAILURE_MESSAGES = {
 
 
 class Engine:
-    def __init__(self,store,router, *, max_workers=8):
+    def __init__(self,store,router, *, max_workers=8, local_memory_capture=False):
         self.store,self.router=store,router
         self.max_workers = max_workers
+        self.local_memory_capture = local_memory_capture
         self.mcp_servers = load_servers()
         self.context_chars = context_budget()
         self.prompt_bytes = prompt_budget()
@@ -305,6 +307,11 @@ class Engine:
             plan = classify(query, prior=history[:-1])
             control.category = plan.category
             control.check()
+            if self.local_memory_capture and not plan.isolated and plan.kind == "direct":
+                try:
+                    capture(self.memory, query)
+                except sqlite3.Error:
+                    event("memory_capture_unavailable", "storage", level=logging.WARNING, turn_id=mid)
             if plan.kind in {"clarify", "clarify-skill"}:
                 terminal_text = CLARIFY if plan.kind == "clarify" else CLARIFY_SKILL
                 return
