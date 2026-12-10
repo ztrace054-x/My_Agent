@@ -165,7 +165,7 @@
     "dependencies": [],
     "source": "SORA project, independently authored",
     "license": "Local project use; no upstream material",
-    "version": "1.0",
+    "version": "1.1",
     "compatibility": "text-only-v1",
     "grounded": true,
     "identifiers": []

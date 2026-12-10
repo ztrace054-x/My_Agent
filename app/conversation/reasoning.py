@@ -376,11 +376,11 @@ def assemble(history, plan, *, memory="", knowledge="", references=(), budget):
         memory, references = "", ()
     hint, revision = response_style(history[-1]["text"]) if not knowledge else (None, False)
     if revision:
-        hint += (" Revise only that answer. Preserve facts and uncertainty; "
-                 "keep its language unless explicitly changed.")
+        hint += " Revise only that answer; preserve facts and uncertainty."
     rows = wire_messages(history, memory, knowledge, references=references, style=hint,
                          workflow=plan.steps,
-                         domain=plan.domain)
+                         domain=plan.domain,
+                         follow_up=not knowledge and reference_only(history[-1]["text"]))
     prefix_size = len(rows) - len(history)
     prefix, prior, current = rows[:prefix_size], rows[prefix_size:-1], rows[-1]
     used = 1 + sum(map(message_bytes, (*prefix, current)))

@@ -200,3 +200,8 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - Open for review · Clarify chat capability limits, keep workflow metadata
   private, add bounded technical guidance, and distinguish known provider
   failure signals. See [offline conversation checks](SORA_BACKEND.md#conversation-quality-and-capability-boundaries).
+
+- 2026-12-10 · Ground capability, RAG privacy, and authorization explanations
+  across direct and short follow-up turns. English remains the response
+  default; non-English inputs still select relevant notes. Focused offline
+  contracts cover prompt delivery; model compliance remains owner-run.

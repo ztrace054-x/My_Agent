@@ -61,25 +61,47 @@ messages, or parse raw packet captures. Reviewed local inspection can describe
 approved HAR or log evidence; that is not a packet capture feature. Owner UI
 actions, local CLI operations, and conversation-bound grants remain separate.
 
-Focused ordinary prompts receive short, static reference guidance for
-IDOR/BOLA/BOPLA and UUIDv4 ([OWASP API1](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/),
-[OWASP API3](https://api-security.owasp.org/editions/2023/en/0xa3-broken-object-property-level-authorization/),
-[RFC 9562 §5.4](https://www.rfc-editor.org/rfc/rfc9562.html#section-5.4)).
-IDs are not permission checks. The RAG note explains that retrieval is not
-necessarily vector search, the local Knowledge Base uses SQLite FTS5, and
-incomplete or faulty retrieval can still produce wrong answers
-([sufficient-context study](https://research.google/pubs/sufficient-context-a-new-lens-on-retrieval-augmented-generation-systems/)).
-Neither note enters the grounded quote contract. No knowledge pack is
-indexed, changed, or automatically shared.
+The short technical notes are in English. Explicit requests can still choose
+another response language. Ordinary turns match bounded topic cues, including
+common Bengali and Spanish inputs; a resolved short follow-up can reuse the
+latest eligible owner's question without loading extra history or inspecting
+the preceding answer for cues. This is not arbitrary paraphrase or multi-hop
+topic resolution. The grounded JSON quote contract stays separate.
 
-`python -m pytest -q tests/test_conversation_quality.py` checks the prompt
-and saved terminal message from 13 offline cases. On merged #82 (`c850f96`),
-1/13 passed; with the changes, 13/13 passed. These tests do not measure
-generated accuracy or guarantee that a model follows the prompt. A later
-owner-run comparison can replay one synthetic English/Bengali set on the
-same model and settings, scoring factual distinctions, capability claims,
-workflow labels and contextual continuity separately. No live requests were
-made for this change.
+For access control, [OWASP API1](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/)
+and [OWASP API3](https://api-security.owasp.org/editions/2023/en/0xa3-broken-object-property-level-authorization/)
+distinguish actions on objects from allowed property reads and writes. For
+defensive verification, a status code alone is not conclusive; compare the
+expected authorization decision with approved evidence of returned data,
+persisted state and side effects. The focused review skill asks for the same
+evidence without changing what it can retrieve or execute.
+[RFC 9562 §5.4](https://www.rfc-editor.org/rfc/rfc9562.html#section-5.4) describes
+UUIDv4; difficult-to-guess identifiers are not authorization.
+
+Local Knowledge Base search uses SQLite FTS5, not a required vector database.
+Local search does not call a model. A model-backed `/kb` response sends the
+query and selected excerpts from owner-approved documents marked for sharing
+to the configured provider; unshared documents are not selected and no
+provider is switched by this path. Sharing is distinct from indexing, and
+local storage tells us nothing about provider retention. A valid quote
+checks attribution, not truth; retrieval can be incomplete or misread and
+does not prevent hallucinations
+([sufficient-context study](https://research.google/pubs/sufficient-context-a-new-lens-on-retrieval-augmented-generation-systems/)).
+No retrieval, approval, routing or provider policies changed.
+
+`python -m pytest -q tests/test_conversation_quality.py` checks 24 synthetic
+prompt and failure contracts. The 11 added cases pass 1/11 on merged #83
+(`8f4f4af`) and 11/11 with this change. On representative compact JSON
+payloads without external context, the unrelated request went from 2,878
+to 2,862 bytes; the access-control question added 219 bytes, the knowledge
+privacy question added 512 bytes, and one short RAG follow-up added 467
+bytes. No extra model calls are required. Payload bytes are not billable
+tokens. The fixture checks what reaches the model, not whether it follows
+that guidance. The explicit English RAG cue already included a no-guarantee
+caveat on #83; an incorrect answer with that cue present can still be a
+model error. Owner-run follow-up: compare a small matched-model English
+replay, including English answers to non-English questions. Score actual
+capability claims, privacy, uncertainty and authorization evidence separately.
 
 ### Continuing or changing the topic
 
