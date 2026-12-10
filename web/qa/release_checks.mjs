@@ -244,13 +244,17 @@ export function releaseChecks(stage, driver) {
         '25 USD = 50 EUR', 'https://frankfurter.dev/'],
     ];
     const timings = [];
+    const reasoning = '[data-mode=reasoning]';
+    await js('window.lookupConfirmCount = 0; window.lookupSavedConfirm = window.confirm; window.confirm = () => { window.lookupConfirmCount++; return false; }');
     try {
       for (const [prompt,host,value,result,url] of samples) {
         if (timings.length === 2)
           await cmd('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
+        if (timings.length === 3) await click(reasoning);
         const sent = performance.now();
         await enter(prompt);
-        await until("document.activeElement?.dataset.lookupApprove === ''");
+        await until("window.lookupConfirmCount || document.activeElement?.dataset.lookupApprove === ''");
+        assert.equal(await js('window.lookupConfirmCount'), 0, 'public lookup offered generic provider consent');
         const previewMs = performance.now() - sent;
         const answer = "document.querySelector('#stream .msg.ai:last-child')";
         const preview = await js(answer+".textContent");
@@ -265,6 +269,8 @@ export function releaseChecks(stage, driver) {
         assert.equal(await js(answer+'.querySelectorAll("img,script").length'), 0);
       }
     } finally {
+      if (await js("!!document.querySelector('[data-mode=reasoning][aria-pressed=true]')")) await click(reasoning);
+      await js('window.confirm = window.lookupSavedConfirm; delete window.lookupSavedConfirm; delete window.lookupConfirmCount');
       await cmd('Emulation.clearDeviceMetricsOverride');
     }
     assert.deepEqual((await requests()).map(row=>row[1]), samples.map(row=>row[1]));

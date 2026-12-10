@@ -19,7 +19,8 @@ are missing or unsupported, send the full request again with the requested
 values. SORA accepts public coordinates, three-letter currency codes, public
 package names, and bare DOIs. City geocoding, multi-source requests, and
 follow-up parameter inference are outside this grammar. Explicit commands
-such as `/research` retain their usual behavior.
+such as `/research` and Research mode retain their usual behavior. Reasoning
+mode does not change the routing of a supported standalone lookup.
 
 Approvals last up to two minutes, are bound to the current owner session, and
 admit at most one execution. Reopening the chat or reloading clears its local
