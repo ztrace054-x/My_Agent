@@ -147,6 +147,7 @@ async function run() {
   await until("[...document.fonts].some(font=>font.family==='Manrope' && font.status==='loaded')");
   assert(await js("!document.querySelector('#v-chat').hidden && !document.querySelector('#welcome').hidden && document.querySelector('#history').hidden"));
   assert(await js("document.querySelector('.hero-orb').getBoundingClientRect().width >= 180"));
+  await until("document.activeElement.id === 'workspace-title'");
   await click('.suggestion[data-chat-mode="research"]');
   assert(await js("document.activeElement.id === 'input' && document.activeElement.value === 'Research ' && document.querySelector('[data-mode=research]').getAttribute('aria-pressed') === 'true'"));
   assert.equal(messagePosts,0);

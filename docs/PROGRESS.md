@@ -249,6 +249,5 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   liquid-glass welcome orb, responsive navigation, collapsible history, a
   contextual composer, and safe Markdown for completed replies. Rebuild the
   shipped assets and extend offline browser coverage for the new entry point,
-  responsive controls, and untrusted reply rendering.
-
-- Local candidate · Fit the M4 welcome view and composer to the browser viewport, with independent transcript scrolling.
+  responsive controls, and untrusted reply rendering. The welcome view and
+  composer fit the browser viewport, with independent transcript scrolling.
