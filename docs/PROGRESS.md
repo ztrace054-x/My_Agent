@@ -215,3 +215,8 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - Open for review · Add loopback owner review and revision of conversational
   memory drafts in the chat UI. Reuse existing scope, duplication, expiry,
   audit and model-sharing rules. See [owner memory](PHASE4_MEMORY.md#owner-interface).
+
+- Open for review · Add opt-in private conversational capture and local
+  recall, with scoped project-name matching, guarded corrections and
+  expiry. Keep consent, Memory review, and verified workspace lesson
+  boundaries in [owner memory](PHASE4_MEMORY.md#local-conversational-memory).

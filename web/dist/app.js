@@ -116,8 +116,44 @@ function memoryCandidate(text       ) {
   return command ? text.slice(command[0].length).trim() : null;
 }
 
+function recallQuery(text       ) {
+  const prefix = text.match(/^(?:\/recall(?=\s|$)|what do you remember about\s+)/i);
+  return prefix ? text.slice(prefix[0].length).trim() : null;
+}
+
+async function localMemoryRequest(text       , candidate            , recall            ) {
+  const status = $('chat-status');
+  busy = true;
+  syncChat();
+  try {
+    if (recall !== null) {
+      if (!recall) {
+        status.textContent = 'Ask what you remember about a topic or project.';
+        return;
+      }
+      const result                          = await api('memory/recall',{text:recall});
+      status.textContent = result.records.map(row=>[row.project,row.content].filter(Boolean).join(' · ')).join('\n')
+        || 'No matching current memory was found locally.';
+    } else {
+      const result = await api('memory/remember',{text});
+      if (result.status === 'disabled' || result.status === 'review') {
+        openMemory(candidate ?? '',input.value,result.draft ?? undefined);
+        return;
+      }
+      status.textContent = result.status === 'existing' ? 'Already saved locally.'
+        : result.status === 'updated' ? 'Private memory updated.' : 'Saved privately.';
+    }
+    if (input.value.trim() === text) input.value = '';
+  } catch(error) {
+    status.textContent = describe(error);
+  } finally {
+    busy = false;
+    syncChat();
+  }
+}
+
 function syncChat() {
-  $                   ('send').disabled = busy || switching || voice.capturing || (!provider && !(localMemory && memoryCandidate(input.value.trim()) !== null)) || !input.value.trim();
+  $                   ('send').disabled = busy || switching || voice.capturing || (!provider && !(localMemory && (memoryCandidate(input.value.trim()) !== null || recallQuery(input.value.trim()) !== null))) || !input.value.trim();
   $                   ('new').disabled = busy;
   for (const id of ['rename-chat','delete-chat']) {
     const action = $                   (id);
@@ -335,9 +371,11 @@ function chatText(text       ) {
 
 async function send() {
   if (busy || switching || voice.capturing || !input.value.trim()) return;
-  const candidate = localMemory ? memoryCandidate(input.value.trim()) : null;
-  if (candidate !== null) {
-    openMemory(candidate, input.value);
+  const raw = input.value.trim();
+  const candidate = localMemory ? memoryCandidate(raw) : null;
+  const recall = localMemory ? recallQuery(raw) : null;
+  if (candidate !== null || recall !== null) {
+    await localMemoryRequest(raw,candidate,recall);
     return;
   }
   if (!provider) return;
@@ -991,13 +1029,14 @@ const memoryButton = $                   ('owner-memory');
 memoryButton.hidden = !localMemory;
 memoryButton.onclick = ()=>openMemory();
 
-function openMemory(candidate='', composerDraft        ) {
+function openMemory(candidate='', composerDraft        , proposal                                                          ) {
   if (!localMemory || $('sora-app').inert || memoryDialog.open) return;
   const heading = node('h2','Memory');
   heading.id = 'memory-heading';
   const intro = node('p','Save only reviewed, non-sensitive facts. Sharing is optional and still requires provider approval.');
   const browser = node('div');
   const editor = node('div');
+  const automation = node('div');
   const categories                   = [
     ['personal','Personal'],['project','Project'],['preference','Preference'],
     ['goal','Goal'],['decision','Decision'],['task','Task']
@@ -1046,10 +1085,10 @@ function openMemory(candidate='', composerDraft        ) {
     function control(name       ) {
       return form.elements.namedItem(name)                                                              ;
     }
-    control('category').value = record?.category ?? (scope && fromCandidate ? 'project' : 'personal');
-    control('project').value = record?.project ?? (fromCandidate ? scope : '');
-    control('topic').value = record?.topic ?? '';
-    control('content').value = record?.content ?? (fromCandidate ? draft : '');
+    control('category').value = record?.category ?? (fromCandidate ? proposal?.category : undefined) ?? (scope && fromCandidate ? 'project' : 'personal');
+    control('project').value = record?.project ?? (fromCandidate ? proposal?.project : undefined) ?? (fromCandidate ? scope : '');
+    control('topic').value = record?.topic ?? (fromCandidate ? proposal?.topic : undefined) ?? '';
+    control('content').value = record?.content ?? (fromCandidate ? proposal?.content : undefined) ?? (fromCandidate ? draft : '');
     if (record) {
       for (const name of ['category','project','topic']) control(name).disabled = true;
       if (expiry) form.prepend(node('p','Current expiry: '+expiry));
@@ -1073,7 +1112,8 @@ function openMemory(candidate='', composerDraft        ) {
         entry.append(node('p',record.content,'record-content'),
           node('p',[record.category,record.source,'Revision '+record.version,record.share ? 'Shared with approved models' : 'Private',
             record.expires ? (Date.parse(record.expires) <= Date.now() ? 'Expired ' : 'Expires ')+record.expires : 'No expiry', 'Updated '+record.updated].join(' · ')),
-          button('Edit memory',()=>edit(record),'btn ghost'));
+          button('Edit memory',()=>edit(record),'btn ghost'),
+          button('Delete memory',()=>void remove(record),'btn ghost'));
         list.append(entry);
       }
       if (!result.records.length) list.append(node('p','No memories in this scope.','empty'));
@@ -1084,11 +1124,47 @@ function openMemory(candidate='', composerDraft        ) {
     }
   }
 
+  async function remove(record            ) {
+    if (!confirm('Delete this saved memory?')) return;
+    try {
+      await api('memory/delete',{id:record.id,project:record.project,version:record.version,approve:true});
+      editor.replaceChildren();
+      await load(record.project,0);
+    } catch(error) {
+      editor.replaceChildren(node('p',describe(error),'empty'));
+    }
+  }
+
+  async function settings() {
+    try {
+      const state = await api('memory/settings',{});
+      if (!automation.isConnected) return;
+      const toggle = button(state.enabled ? 'Turn off automatic memory' : 'Enable automatic private memory',async ()=>{
+        if (!state.enabled && !confirm('Allow SORA to save clear non-sensitive owner statements locally for 90 days? Automatic records stay private until you explicitly share them.')) return;
+        toggle.disabled = true;
+        try {
+          await api('memory/settings',{enabled:!state.enabled,approve:true});
+          await settings();
+        } catch(error) {
+          automation.append(node('p',describe(error),'empty'));
+          toggle.disabled = false;
+        }
+      },'btn ghost');
+      automation.replaceChildren(toggle);
+    } catch(error) {
+      if (automation.isConnected) automation.replaceChildren(node('p',describe(error),'empty'));
+    }
+  }
+
   browser.append(browse,list);
   memoryDialog.replaceChildren(heading,intro,button('Close',()=>memoryDialog.close(),'btn ghost'),
-    button('New memory',()=>edit(),'btn ghost'),editor,browser);
+    button('New memory',()=>edit(),'btn ghost'),automation,editor,browser);
   memoryDialog.showModal();
-  if (candidate || composerDraft !== undefined) edit(undefined,true);
+  void settings();
+  if (candidate || composerDraft !== undefined) {
+    edit(undefined,true);
+    if (proposal) void load(proposal.project,0);
+  }
 }
 
 function providerRecommendation() {
@@ -2068,7 +2144,7 @@ function assessmentTools(project       ,targets              ) {
     guidance.replaceChildren();
     const query = String(data.get('query')).trim();
     const background = data.has('include_background');
-    const lessons = data.has('include_lessons');
+    const lessons = !!query && data.has('include_lessons');
     if (!query && (background || lessons)) throw new Error('Enter a review focus to retrieve background or lessons.');
     const endpoint = path+'/targets/'+data.get('target');
     const selectionAtRequest = JSON.stringify([...data]);
@@ -2119,6 +2195,7 @@ function assessmentTools(project       ,targets              ) {
       guidance.append(privateNotes);
     }
   });
+  (review.elements.namedItem('include_lessons')                    ).checked = true;
   review.oninput = ()=>guidance.replaceChildren();
   panel.append(review,guidance,reportPanel(project,target));
   return panel;

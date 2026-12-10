@@ -235,7 +235,7 @@ class Handler(BaseHTTPRequestHandler):
             token = self.server.auth.login(obj["password"])
             return self.reply(200, {"authenticated": True}, session_cookie(token, self.server.secure))
         self.authorize()
-        if path in {"memory/list", "memory/save"} and self.command == "POST" and not query:
+        if path in {"memory/list", "memory/save", "memory/settings", "memory/remember", "memory/recall", "memory/delete"} and self.command == "POST" and not query:
             if self.server.secure:
                 raise Problem(404, "not_found")
             return self.reply(200, memory_ui.handle(self.server.engine.memory, path, self.body(16384)))
@@ -662,7 +662,8 @@ def make_server(path, provider, port=8001, *, https_origin=None, proxy_socket=No
             server.origins = {host: f"http://{host}" for host in hosts}
         server.auth = auth
         server.secure = https_origin is not None
-        server.engine = Engine(Store(path), ProviderRouter(provider, provider_options), max_workers=server.limits.workers)
+        server.engine = Engine(Store(path), ProviderRouter(provider, provider_options), max_workers=server.limits.workers,
+                               local_memory_capture=not server.secure)
         server.db_lock = lock
         server.proxy_lock = proxy_lock
         return server

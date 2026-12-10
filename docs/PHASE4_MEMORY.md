@@ -156,3 +156,32 @@ Use the [owner project review API](SORA_PERSONAL_PLANNING.md) for current
 project goals, decisions, task progress and advisory next actions. Explicit
 task or goal progress and deadlines are optional metadata on existing private
 Memory records. Records with this metadata cannot be shared with providers.
+
+## Local conversational memory
+
+Automatic capture starts off. Enable or disable it in **Memory** on the
+authenticated loopback UI. With it on, SORA can save clear owner statements
+such as “I prefer concise summaries” or “For project Cedar Ridge, the
+objective is to document the calibration process.” Explicit `/remember`
+requests can save directly without a chat turn, including a three-line
+Project / Objective / Constraint note. When retention is disabled
+or a statement needs review, the existing editor remains available, with
+fields prefilled when the wording supports them.
+
+Automatic records expire after 90 days and stay private. Eligible retries
+do not renew expiry or create duplicates. Conflicting values for a typed
+topic require review; an explicit “Correction:” can revise a matching
+private automatic record. Existing manual/shared records and security
+workspace or planning records keep their existing controls. Credential
+and sensitive patterns, transient facts and claimed verification are
+ineligible for automatic retention. Use verified workspace lessons for
+reviewed experiences; a claim in a chat never becomes verified evidence.
+
+Use `/recall` or “What do you remember about …?” for local retrieval
+without a provider call. An exact known project name can establish scope
+without a tag. Conflicting project names suppress retrieval. Ordinary
+provider-backed replies still use only eligible shared records, within
+the existing budgets and consent. The Memory panel retains owner review,
+revision, sharing and confirmed deletion. The focused assessment view
+looks up private lessons through the existing target, authorization,
+freshness and evidence checks. It does not add lessons to chat prompts.

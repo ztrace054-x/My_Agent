@@ -142,9 +142,9 @@ def reference_only(text):
                    for phrase in BENGALI_ENGAGEMENT_REFERENCES))
 
 
-def history_for(query, prior, *, follow_up):
+def history_for(query, prior, *, follow_up, inferred_scope=""):
     """Select eligible same-scope turns; a reference cannot jump a boundary."""
-    scope = prompt_scope(query)
+    scope = prompt_scope(query) if inferred_scope == "" else inferred_scope
     if scope is None or TOPIC_RESET.match(fold_intent(query)):
         return []
     selected = []
@@ -448,12 +448,13 @@ def prepare(history, plan, memory, knowledge, *, history_chars, budget, memory_l
         return assemble(history[-1:], plan, knowledge=evidence, budget=budget)
     referential = reference_only(query)
     follow_up = referential or engagement_reference(fold_intent(query))
-    prior = history_for(query, history[:-1], follow_up=follow_up)
+    scope = memory.recall_scope(query) if memory_limit and memory_budget else prompt_scope(query)
+    prior = history_for(query, history[:-1], follow_up=follow_up, inferred_scope=scope)
     # A benign current route must not unmask retained history from an older
     # security turn. Redact saved excerpts without changing stored messages.
     prior = [dict(row, text=redact_evidence(row["text"])) for row in prior]
     selected = select_history([*prior, history[-1]], history_chars)
-    records = (memory.context(query, selected, memory_limit, memory_budget)
+    records = (memory.context(query, selected, memory_limit, memory_budget, scope=scope)
                if memory_limit and memory_budget and not response_style(query)[1] else "")
     references = tuple(dict.fromkeys(SKILLS.references_for(plan.skill)))
     prompt = assemble(selected, plan, memory=records, references=references, budget=budget)

@@ -1,5 +1,8 @@
 """Loopback owner UI adapter for durable memory."""
 
+import json
+
+from .memory_capture import candidate, capture
 from .memory import IDENT, WORKSPACE_ID, KEEP_EXPIRY
 from .store import Problem
 
@@ -12,6 +15,38 @@ def scope(value):
 
 
 def handle(memory, path, data):
+    if path == "memory/settings":
+        if data:
+            if set(data) != {"enabled", "approve"} or type(data["enabled"]) is not bool or data["approve"] is not True:
+                raise Problem(400, "memory_settings_approval_required")
+            memory.set_capture(data["enabled"])
+        return {"enabled": memory.capture_enabled()}
+
+    if path in {"memory/remember", "memory/recall"}:
+        text = data.get("text")
+        if set(data) != {"text"} or type(text) is not str or not text.strip() or len(text) > 4000:
+            raise Problem(400, "invalid_memory_request")
+        try:
+            text.encode("utf-8")
+        except UnicodeError:
+            raise Problem(400, "invalid_memory_request") from None
+        if path == "memory/remember":
+            status = capture(memory, text, explicit=True)
+            draft = candidate(text, explicit=True) if status in {"disabled", "review"} else None
+            return {"status": status, "draft": dict(zip(("category", "project", "topic", "content"), draft)) if draft else None}
+        result = memory.context(text, [], 3, 1200, shared=False)
+        return {"records": json.loads(result or "[]")}
+
+    if path == "memory/delete":
+        ident, project, version = data.get("id"), data.get("project"), data.get("version")
+        if (set(data) != {"id", "project", "version", "approve"} or data["approve"] is not True
+                or not scope(project) or type(ident) is not str or len(ident) != 36
+                or type(version) is not int or not 1 <= version < 2**63):
+            raise Problem(400, "invalid_memory_deletion")
+        if not memory.delete(confirmed=True, ident=ident, project=project, version=version):
+            raise Problem(409, "memory_revision_changed_reload")
+        return {"deleted": ident}
+
     if path == "memory/list":
         project, offset = data.get("project"), data.get("offset", 0)
         if (set(data) - {"project", "offset"} or not scope(project)

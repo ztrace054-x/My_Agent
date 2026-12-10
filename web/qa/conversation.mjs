@@ -105,6 +105,20 @@ try {
   await action('Close',memory);
   await until("!document.querySelector('dialog.memory-dialog').open && !document.querySelector('dialog.memory-dialog').textContent");
   assert.equal(messagePosts,beforeMemory);
+  await click('#owner-memory');
+  await until("document.querySelector('dialog.memory-dialog').textContent.includes('Enable automatic private memory')");
+  await js('window.savedMemoryConfirm=window.confirm; window.confirm=()=>true');
+  await action('Enable automatic private memory',memory);
+  await until("document.querySelector('dialog.memory-dialog').textContent.includes('Turn off automatic memory')");
+  await js('window.confirm=window.savedMemoryConfirm; delete window.savedMemoryConfirm');
+  await action('Close',memory);
+  await until("!document.querySelector('dialog.memory-dialog').open && !document.querySelector('dialog.memory-dialog').textContent");
+  await send('/remember\n- Project: Cedar Ridge\n- Objective: checklist review\n- Constraint: passive testing');
+  await until("document.querySelector('#chat-status').textContent.includes('Saved privately')");
+  await send('What do you remember about Cedar Ridge?');
+  await until("document.querySelector('#chat-status').textContent.includes('checklist review')");
+  assert.equal(messagePosts,beforeMemory);
+
   await checkVoice({cmd,js,until,click,fill,navigate,messagePosts:()=>messagePosts});
   const beforeStyle = messagePosts;
   await click('#chat-help');
