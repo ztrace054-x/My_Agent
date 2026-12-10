@@ -263,6 +263,8 @@ class Handler(BaseHTTPRequestHandler):
         engine = self.server.engine
         store = engine.store
         if self.command=="GET":
+            if path == "public-intelligence":
+                return self.reply(200, engine.public_intelligence.status())
             if path == "skills":
                 skills = [
                     {key: item[key] for key in ("name", "description", "triggers", "version", "tools")}
@@ -297,6 +299,9 @@ class Handler(BaseHTTPRequestHandler):
             if m:=re.fullmatch("messages/("+ID+")/events",path):
                 return self.stream(m[1])
         else:
+            if path == "public-intelligence":
+                return self.reply(200, engine.public_intelligence.lookup(
+                    engine, self.body(2048), self.authorize))
             if path=="kb/upload":
                 return self.upload_knowledge(engine.knowledge)
             obj=self.body()

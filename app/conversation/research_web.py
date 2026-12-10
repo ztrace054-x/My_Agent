@@ -1,12 +1,12 @@
 """Read-only search and article extracts from the public English Wikipedia API."""
-from contextlib import closing
+from contextlib import closing, contextmanager
 from functools import partial
 import http.client
 import ipaddress
 import json
 from urllib.parse import urlencode
 
-from .providers import ProviderFailure
+from .providers import ProviderFailure, connect_tls
 
 HOST = "en.wikipedia.org"
 RESULTS = 2
@@ -26,6 +26,17 @@ def public_address(endpoint):
     return address.is_global and not (address.is_multicast or address.is_reserved)
 
 
+@contextmanager
+def public_connection(host, control):
+    """Connect to an approved host supplied by the caller's fixed endpoint catalog."""
+    control.check()
+    with closing(http.client.HTTPSConnection(host, 443, timeout=min(4, control.remaining()))) as conn:
+        conn._create_connection = partial(control.connect, address_allowed=public_address)
+        connect_tls(conn, control)
+        control.check()
+        yield conn
+
+
 def _query(query, control):
     params = urlencode({
         "action": "query", "format": "json", "formatversion": 2,
@@ -33,16 +44,7 @@ def _query(query, control):
         "gsrlimit": RESULTS, "gsrprop": "", "prop": "extracts",
         "exintro": 1, "explaintext": 1, "exchars": EXCERPT_CHARS, "exlimit": RESULTS,
     })
-    control.check()
-    connection = http.client.HTTPSConnection(HOST, 443, timeout=min(4, control.remaining()))
-    with closing(connection) as conn:
-        conn._create_connection = partial(control.connect, address_allowed=public_address)
-        # Track the TLS socket before the handshake so Stop can interrupt it.
-        http.client.HTTPConnection.connect(conn)
-        conn.sock = conn._context.wrap_socket(conn.sock, server_hostname=HOST,
-                                              do_handshake_on_connect=False)
-        control.track(conn.sock)
-        conn.sock.do_handshake()
+    with public_connection(HOST, control) as conn:
         conn.request("GET", "/w/api.php?" + params, headers={
             "Accept": "application/json",
             "User-Agent": "SORA-DeepResearch/1.0 (https://github.com/ztrace054-x/My_Agent)",
