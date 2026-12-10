@@ -124,7 +124,9 @@ try {
   await send(preference);
   await until("document.querySelector('#stream').textContent.includes('Synthetic reply') && document.querySelector('#stop').hidden");
   assert.equal(messagePosts,beforeMemory+1);
+  await until("!document.querySelector('#new').disabled");
   await click('#new');
+  await until("!document.querySelector('#welcome').hidden");
   await send('What are my saved preferences?');
   await until("document.querySelector('#chat-status').textContent.includes('tabular fixture summaries') || document.querySelector('#stream').textContent.includes('Synthetic reply')");
   assert.equal(messagePosts,beforeMemory+1,'saved preference recall must not post a chat turn');
