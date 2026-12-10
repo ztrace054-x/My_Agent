@@ -22,6 +22,8 @@ const stream = $('stream');
 const notice = (message       ) => window.soraNotify(message);
 let chats                = [];
 let current                   = null;
+// Local recall stays in this view and out of persisted/provider chat history.
+let localRecalls                                                        = [];
 let provider                     = null;
 let messageId = '';
 let busy = false;
@@ -124,6 +126,7 @@ function recallQuery(text       ) {
 
 async function localMemoryRequest(text       , candidate            , recall            ) {
   const status = $('chat-status');
+  let recalled = false;
   busy = true;
   syncChat();
   try {
@@ -133,8 +136,11 @@ async function localMemoryRequest(text       , candidate            , recall    
         return;
       }
       const result                          = await api('memory/recall',{text:recall});
-      status.textContent = result.records.map(row=>[row.project,row.content].filter(Boolean).join(' · ')).join('\n')
+      const answer = result.records.map(row=>[row.project,row.content].filter(Boolean).join(' · ')).join('\n')
         || 'No matching current memory was found locally.';
+      localRecalls.push({after:current?.messages.at(-1)?.id ?? null,question:text,answer});
+      status.textContent = '';
+      recalled = true;
     } else {
       const result = await api('memory/remember',{text});
       if (result.status === 'disabled' || result.status === 'review') {
@@ -149,7 +155,8 @@ async function localMemoryRequest(text       , candidate            , recall    
     status.textContent = describe(error);
   } finally {
     busy = false;
-    syncChat();
+    if (recalled) renderChat();
+    else syncChat();
   }
 }
 
@@ -281,11 +288,23 @@ function bubble(message        ) {
 function renderChat() {
   stream.querySelectorAll('.msg,.older-messages').forEach(item=>item.remove());
   const messages = current?.messages ?? [];
-  $('welcome').hidden = !!messages.length || !!messageId;
+  $('welcome').hidden = !!messages.length || !!messageId || !!localRecalls.length;
   if (messages.length >= 100) {
     stream.append(button('Older messages',()=>void olderMessages(),'btn ghost older-messages'));
   }
-  for (const message of messages) if (message.id !== messageId) stream.append(bubble(message));
+  const addRecall = (recall                            ) => {
+    const question = node('div','','msg me');
+    const answer = node('div','','msg ai');
+    messageBody(question,recall.question);
+    messageBody(answer,recall.answer);
+    stream.append(question,answer);
+  };
+  const messageIds = new Set(messages.map(message=>message.id));
+  localRecalls.filter(recall=>recall.after === null || !messageIds.has(recall.after)).forEach(addRecall);
+  for (const message of messages) {
+    if (message.id !== messageId) stream.append(bubble(message));
+    localRecalls.filter(recall=>recall.after === message.id).forEach(addRecall);
+  }
   stream.scrollTop = stream.scrollHeight;
   renderHistory();
   syncChat();
@@ -349,7 +368,9 @@ async function openChat(id        ) {
   $('chat-status').textContent = '';
   let resumed = false;
   try {
-    current = id ? await api('conversations/'+id) : null;
+    const selected                   = id ? await api('conversations/'+id) : null;
+    if (!id || current?.id !== id) localRecalls = [];
+    current = selected;
     request = null;
     input.value = '';
     window.soraShow('chat');
@@ -476,6 +497,7 @@ $('delete-chat').onclick = async ()=>{
     await api('conversations/'+id+'/delete',{});
     if (current?.id === id) {
       current = null;
+      localRecalls = [];
       request = null;
       input.value = '';
     }

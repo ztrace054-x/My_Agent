@@ -179,7 +179,10 @@ reviewed experiences; a claim in a chat never becomes verified evidence.
 
 Use “What are my saved preferences?”, `/recall`, or “What do you remember
 about …?” for local retrieval
-without a provider call. An exact known project name can establish scope
+without a provider call. “What do you remember about me?” lists current
+personal records within the local recall limit. Recall appears in the chat
+view and clears when switching chats or reloading; it does not create a
+saved conversation turn or enter provider context. An exact known project name can establish scope
 without a tag. Conflicting project names suppress retrieval. Ordinary
 provider-backed replies still use only eligible shared records, within
 the existing budgets and consent. The Memory panel retains owner review,

@@ -229,3 +229,7 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   response overlaps SSE or the authoritative chat refresh fails. The
   authenticated browser checks that Enter, Send, and local recall retain
   the selected conversation without creating an extra chat.
+
+- Open for review · Show local recall questions and answers in the active chat
+  view. Personal inventory handles “What do you remember about me?” locally.
+  Recall remains ephemeral, with no saved chat turn or provider context.

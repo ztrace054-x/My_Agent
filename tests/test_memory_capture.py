@@ -39,6 +39,8 @@ def test_temporal_recall_and_capture_metrics(tmp_path):
         ("Cedar Ridge's objective", True, ()),
         ("Cedar Ridge and project Juniper objectives", False, ()),
         ("What are my saved preferences?", False, ("preference", "editor")),
+        ("me?", False, ("preference", "editor")),
+        ("me?", True, ()),
         ("List my saved preferences.", True, ()),
         ("Juniper", False, ()),
         ("Optical gauge @project:wrong", False, ()),

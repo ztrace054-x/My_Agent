@@ -389,7 +389,8 @@ class Memory:
 
     def context(self,query,history,limit,budget, *, shared=True, scope=KEEP_EXPIRY):
         start=time.monotonic()
-        project = self.recall_scope(query) if scope is KEEP_EXPIRY else scope
+        personal_inventory = not shared and fold_intent(query).rstrip(".!?।") == "me"
+        project = "" if personal_inventory else self.recall_scope(query) if scope is KEEP_EXPIRY else scope
         if project is None or WORKSPACE_ID.fullmatch(project):
             return ""
         query = re.sub(PROJECT_SCOPE, " ", query, flags=re.I)
@@ -398,7 +399,7 @@ class Memory:
         if not 1 <= limit <= 30:
             return ""
         cue = fold_intent(query).lstrip("¿¡").rstrip(".!?।")
-        inventory = False
+        inventory = personal_inventory
         if project:
             name = r"[-_\s]+".join(map(re.escape, re.split(r"[-_]+", project)))
             inventory = not shared and (

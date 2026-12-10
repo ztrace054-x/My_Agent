@@ -116,7 +116,7 @@ try {
   await send('/remember\n- Project: Cedar Ridge\n- Objective: checklist review\n- Constraint: passive testing');
   await until("document.querySelector('#chat-status').textContent.includes('Saved privately')");
   await send('What do you remember about Cedar Ridge?');
-  await until("document.querySelector('#chat-status').textContent.includes('checklist review')");
+  await until("document.querySelector('#chat-status').textContent.includes('checklist review') || document.querySelector('#stream .msg.ai:last-child')?.textContent.includes('checklist review')");
   assert.equal(messagePosts,beforeMemory);
 
   const preference = 'I prefer short headings, plain decimal labels, and tabular fixture summaries.';
@@ -125,16 +125,27 @@ try {
   await until("document.querySelector('#stream').textContent.includes('Synthetic reply') && document.querySelector('#stop').hidden");
   assert.equal(messagePosts,beforeMemory+1);
   await until("!document.querySelector('#new').disabled");
+  const recallChat = await js("document.querySelector('#list [aria-current=true]').textContent");
+  const beforeLocalRecall = conversationCreates;
+  await send('What do you remember about me?');
+  await until("!document.querySelector('#new').disabled && !document.querySelector('#input').value");
+  assert.match(await js("document.querySelector('#stream .msg.ai:last-child').textContent"), /tabular fixture summaries/);
+  assert.equal(await js("document.querySelector('#list [aria-current=true]').textContent"),recallChat);
+  assert.equal(messagePosts,beforeMemory+1);
+  assert.equal(conversationCreates,beforeLocalRecall);
   await click('#new');
   await until("!document.querySelector('#welcome').hidden");
   await send('What are my saved preferences?');
-  await until("document.querySelector('#chat-status').textContent.includes('tabular fixture summaries') || document.querySelector('#stream').textContent.includes('Synthetic reply')");
+  await until("!document.querySelector('#new').disabled && !document.querySelector('#input').value");
   assert.equal(messagePosts,beforeMemory+1,'saved preference recall must not post a chat turn');
-  assert.equal(await js("document.querySelector('#chat-status').textContent"),preference);
+  assert.equal(await js("document.querySelector('#stream .msg.ai:last-child').textContent"),preference);
+  assert.equal(await js("document.querySelector('#stream .msg.me').textContent"),'What are my saved preferences?');
+  assert.equal(conversationCreates,beforeLocalRecall);
   assert(await js("!document.querySelector('dialog.memory-dialog').open"));
 
   // Reopen the capture chat, then delay an older-page response until
   // the next answer is streaming. Pad only the fixture's displayed snapshot.
+  await until("!document.querySelector('#new').disabled");
   await click('#list .item');
   await until("!!document.querySelector('#list [aria-current=true]') && !document.querySelector('#new').disabled");
   const createsBeforeNavigationCheck = conversationCreates;
@@ -191,7 +202,7 @@ try {
   assert.equal(chatPostPaths.at(-1),chatPostPaths.at(-2),'Enter and Send must submit to the same chat');
   const recallPosts = messagePosts;
   await send('What are my saved preferences?');
-  await until("document.querySelector('#chat-status').textContent.includes('tabular fixture summaries')");
+  await until("document.querySelector('#stream .msg.ai:last-child')?.textContent.includes('tabular fixture summaries')");
   assert.equal(messagePosts,recallPosts);
   assert.equal(await js("document.querySelector('#list [aria-current=true]').textContent"),activeTitle);
 
