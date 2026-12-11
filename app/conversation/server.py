@@ -394,6 +394,8 @@ class Handler(BaseHTTPRequestHandler):
                             raise ValueError
                     except ValueError:
                         raise Problem(400,"invalid_message") from None
+                    if productivity.chat_selection(text)[0]:
+                        raise Problem(409, "project_review_requires_local_route")
                     if public_lookup_intent(text):
                         raise Problem(409, "public_lookup_requires_preview")
                     mid = engine.submit(m[1], request, text.strip(), started, self.correlation)

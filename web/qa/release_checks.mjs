@@ -281,5 +281,31 @@ export function releaseChecks(stage, driver) {
     console.log('M5-B preview/approval-to-render ms (single samples in source order)', JSON.stringify(timings));
   }
 
-  return {api, attempts, identity, deniedOrigin, reload, recall, cancellation, providerIsolation, publicLookups};
+  async function projectProgress() {
+    const before = counts();
+    const modelCalls = (await attempts()).length;
+    await js('window.projectConfirmCount = 0; window.confirm = () => { window.projectConfirmCount++; return false; }');
+    await click('[data-mode=reasoning]');
+    await enter('What have we completed for project museum?');
+    const answer = "document.querySelector('#stream .msg.ai:last-child')?.textContent";
+    await until(answer+"?.includes('Label the archive trays.')");
+    assert.match(await js(answer), /Owner-recorded Done/i);
+    assert.doesNotMatch(await js(answer), /Check the cabinet inventory/);
+    assert.equal(await js("document.activeElement.id"), 'input');
+    await cmd('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
+    await send('What should we do next for project museum?');
+    await until(answer+"?.includes('Check the cabinet inventory.')");
+    assert.doesNotMatch(await js(answer), /Label the archive trays/);
+    await send('What have we completed for project museum and studio?');
+    await until("document.querySelector('#chat-status').textContent.includes('one exact project')");
+    assert(await js("document.querySelector('#stream').scrollWidth <= document.querySelector('#stream').clientWidth"));
+    assert.equal(await js('window.projectConfirmCount'), 0);
+    assert.deepEqual(counts(), before);
+    assert.equal((await attempts()).length, modelCalls);
+    await reload();
+    assert(!await js("document.querySelector('#stream').textContent.includes('Private project review')"));
+    console.log('E2 local completion and next action, ambiguous scope rejected, zero consent prompts, chat writes or adapter attempts');
+  }
+
+  return {api, attempts, identity, deniedOrigin, reload, recall, cancellation, providerIsolation, publicLookups, projectProgress};
 }

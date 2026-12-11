@@ -267,3 +267,8 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - Open for review · Keep standalone public lookups on the exact-input preview
   path in Reasoning mode. Explicit commands and Research mode retain their
   existing precedence. Cover the routing in the release browser fixture.
+
+- Open for review · Answer scoped project progress, completion, decision and
+  next-action questions from private local records in Chat. Distinguish
+  recorded workflow completion from evidence still verified under the current
+  scope. Keep these reads ephemeral and outside provider context.

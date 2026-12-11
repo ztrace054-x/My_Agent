@@ -137,6 +137,11 @@ def release_fixture():
     ):
         server.engine.memory.save("personal", "", topic, body, confirmed=True, share=shared)
 
+    server.engine.memory.save("task", "museum", "label-trays", "Label the archive trays.",
+                              confirmed=True, planning={"state": "done"})
+    server.engine.memory.save("task", "museum", "inventory", "Check the cabinet inventory.",
+                              confirmed=True, planning={"state": "open"})
+
     # Let the existing EventSource reconnect after a real socket close.
     dropped = False
     original_stream = backend.Handler.stream

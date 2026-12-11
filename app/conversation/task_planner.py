@@ -1,4 +1,5 @@
 """Owner-stepped local plans with transactional reservations and durable checkpoints."""
+from hashlib import sha256
 import json
 from threading import BoundedSemaphore
 from time import time
@@ -13,6 +14,10 @@ TTL = 600
 MAX_TASKS = 32
 MAX_BYTES = 32768
 TERMINAL = {"completed", "cancelled", "failed", "expired"}
+
+
+def review_digest(review):
+    return sha256(json.dumps(review, sort_keys=True).encode()).hexdigest() if review else None
 
 
 def next_pending(plan):
@@ -107,12 +112,16 @@ class TaskPlanner:
                 """SELECT json_remove(plan,'$.result') FROM agent_tasks WHERE project=? AND finding=?
                    AND grants=? ORDER BY rowid DESC LIMIT 32""", (project, finding, json.dumps(grants)))]
 
-    def productivity_progress(self, db, project, epoch):
+    def productivity_progress(self, db, project, epoch, *, completed_only=False):
         """Return only safe state metadata for currently authorized durable plans."""
-        rows = db.execute("""SELECT id,grants,json_extract(plan,'$.target') AS target,
+        rows = db.execute("""SELECT id,finding,grants,json_extract(plan,'$.target') AS target,
+                   json_extract(plan,'$.result.snapshot') AS snapshot,
+                   json_extract(plan,'$.result.review_digest') AS review_digest,
+                   json_extract(plan,'$.result.status') AS result_status,
                    json_extract(plan,'$.state') AS state,json_extract(plan,'$.goal') AS goal
                    FROM agent_tasks WHERE project=? AND expires>?
-                   ORDER BY rowid DESC LIMIT 13""", (project, epoch)).fetchall()
+                   AND (?=0 OR json_extract(plan,'$.state')='completed')
+                   ORDER BY rowid DESC LIMIT 13""", (project, epoch, completed_only)).fetchall()
         tasks = []
         for row in rows[:12]:
             try:
@@ -122,8 +131,26 @@ class TaskPlanner:
                     raise
                 continue
             if json.loads(row["grants"]) == grants:
-                tasks.append({key: row[key] for key in ("id", "state", "goal")})
+                summary = {key: row[key] for key in ("id", "state", "goal")}
+                if row["state"] == "completed":
+                    summary["freshness"] = self._result_freshness(db, project, row, grants[1])
+                tasks.append(summary)
         return {"records": tasks, "truncated": len(rows) > 12}
+
+    def _result_freshness(self, db, project, task, authorization):
+        # Reuse the exact assessment window, without pulling result prose or
+        # background references into this projection.
+        window = self.ws._evidence_window(db, project, task["finding"], authorization)
+        if task["snapshot"] != window.snapshot:
+            return "stale"
+        if task["review_digest"] and task["review_digest"] != review_digest(window.review):
+            return "stale"
+        if (task["goal"] == "review_evidence" and task["review_digest"]
+                and task["result_status"] == "verified"
+                and window.review and window.review["outcome"] == "verified"
+                and window.complete and not window.invalid and window.unique):
+            return "current_verified"
+        return "unverified"
 
     def assessment_progress(self, db, project, target, authorization, evidence):
         """One bounded, read-only projection; never load task outputs or mutate expiry."""
@@ -325,6 +352,7 @@ class TaskPlanner:
         return dict(finding=report["finding"], hypothesis=report["hypothesis"], status=report["status"],
                     confidence=report["confidence"], observations=report["observations"],
                     integrity_failures=report["integrity_failures"], complete=report["complete"],
-                    snapshot=report["snapshot"], domain_guidance=report["guidance"],
+                    snapshot=report["snapshot"], review_digest=review_digest(report["review"]),
+                    domain_guidance=report["guidance"],
                     review_guidance=SKILLS.resource(plan["skill"], limit=4096),
                     background=inputs.get("retrieve_references", {}))
