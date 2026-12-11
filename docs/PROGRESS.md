@@ -288,3 +288,8 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   another cited active advisory for the same component. Offline evidence
   outcomes improved from 10/13 to 13/13 with no new permissions, UI changes
   or model calls. E4/E5 browser acceptance is tracked separately.
+
+- E6: [final revision-bound benchmark](SORA_EVOLUTION_E6.md) consolidates
+  prior evidence and adds three held-out private-progress/public-lookup
+  owner journeys. No production changes. Exact package offline checks
+  passed; owner-installed, browser and live acceptance remain separate.
