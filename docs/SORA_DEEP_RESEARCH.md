@@ -96,3 +96,111 @@ the complete wire prompt. This is a local processing improvement, not a
 claim about production latency, provider tokens, or live answer quality.
 Database and provider behavior remain unchanged; no cross-turn caching or
 retrieval changes were needed.
+
+## E4 evidence integrity
+
+E4 fixes two failures reproduced on merged #98 (`e1609ba`). The Knowledge
+Base returned both required passages for different subquestions, but research
+packing used only document and chunk identity and discarded a later excerpt
+from the same chunk. Also, a model could return one exact numeric quote as
+supported even when a different local document already in the same prompt
+gave a conflicting value.
+
+Research preserves the original ranked, budgeted source rows and citation
+IDs. A distinct local character span of an already selected chunk can be
+added at the end if it fits the existing prompt budget. Exact spans still
+deduplicate; the existing fixed-endpoint web path retains its first row per
+article. Later spans cannot displace an earlier local or web row. No change
+to M1 search, /kb packing, provider consent, scope, or freshness filters.
+
+The research renderer reuses the /kb check for disagreements between whole,
+untrimmed local paragraphs with matching English numeric statements and
+units. If the model selects one such statement but omits a different value
+from another selected document, SORA reports that it cannot verify a single
+value. When both sides are cited, the published excerpts retain attribution.
+Extract matching is not proof of truth or entailment. The numeric check is
+not a general contradiction detector: it does not cover clipped paragraphs,
+paraphrases, general unit conversion, web evidence or evidence not packed.
+This change does not add cross-turn caching or freshness inference. It
+preserves the same per-turn reuse, local replacement rules, untrusted-text
+handling and approved input boundaries.
+
+### Offline E4 evaluation
+
+Use Python 3.12 and run from the candidate root:
+
+```sh
+python -m scripts.evaluate_research_evidence --samples 80 --assert-labels
+```
+
+For the baseline, run the same version of the script from a separate
+worktree at `e1609baee8c9aaa4e9490b0d77d2b6f4f9c5a3f5` with
+`PYTHONPATH=.` and the absolute path to the candidate script (omit
+`--assert-labels`). The corpus has 2 development and 10 held-out labeled
+synthetic cases with actual SQLite retrieval, production research packing
+and rendering, and a scripted provider. Labels distinguish required facts,
+attempted quotes and the expected outcome. Tests' worktrees and databases
+must not point at installed owner state.
+
+| Offline metric | Merged #98 | E4 |
+| --- | ---: | ---: |
+| Correct outcomes, overall (held-out) | 8/12 (8/10) | 12/12 (10/10) |
+| Required facts retrieved from Knowledge Base | 17/17 | 17/17 |
+| Required facts in packed context | 14/17 | 17/17 |
+| Packed-row precision (contains a labeled fact) | 14/16 | 17/19 |
+| Valid published citations | 10/10 | 12/12 |
+| Unsupported published assertions in fixture | 1 | 0 |
+| Mean packed evidence / total request bytes per case | 602 / 6,333 | 850 / 6,593 |
+| Scripted model dispatches / actual provider calls per corpus | 15 / 0 | 15 / 0 |
+| Local elapsed time, p50 / p95 | 0.826 / 2.184 ms | 0.824 / 2.398 ms |
+
+Bytes are rounded UTF-8 lengths, not provider tokens. Times are medians of
+three alternating runs per version, 80 repetitions and two warmups per case
+per run, on Python 3.12.16 / SQLite 3.53.1. This is a recall-for-context
+trade-off, not a demonstrated speedup. The valid-citation count checks
+whether published text actually appeared in the cited packed row, not its
+semantic accuracy; the omitted-conflict label separately catches a
+misleading exact quote. The fixture exercises superseded-version exclusion,
+private-text exclusion, repeated sources within a turn, a near-match
+distractor, missing evidence, fabricated IDs/quotes and a synthetic
+indirect instruction. It does not prove that real models ignore injections
+or decompose questions well; it verifies publication of scripted outputs.
+The existing M1 regression suites kept 9/9 ranking facts packed and 39/39
+context-selection passages, with 6/6 correct abstentions.
+
+### Implementation references
+
+The links pin the reviewed source and its repository-level license. No
+upstream code, content, model, test data or dependency is shipped.
+
+| Primary source | What E4 used or deferred |
+| --- | --- |
+| [RAGChecker metrics](https://github.com/amazon-science/RAGChecker/blob/6091f08c00e676e87a970f2aeb4a23a484746348/ragchecker/metrics.py), [paper](https://arxiv.org/abs/2408.08067) (Apache-2.0) | Grade retrieval coverage, packed evidence and answer grounding separately. Use exact fixture labels instead of claim-extraction models. |
+| [DSPy Evaluate](https://github.com/stanfordnlp/dspy/blob/a07a98fdbf7716196ee6bb23da0e17e42fbe3f68/dspy/evaluate/evaluate.py) (MIT) | Record per-example decisions alongside aggregates. No optimizer or LM judge. |
+| [ColBERT scoring](https://github.com/stanford-futuredata/ColBERT/blob/cc4f3dc91c0b45d2d08c251d9d95178285c65f1c/colbert/modeling/colbert.py) (MIT) | Token-level late interaction is a distinct ranking technique; the measured loss was after retrieval, so no neural reranker or index. |
+| [Haystack document recall evaluator](https://github.com/deepset-ai/haystack/blob/6d5abe000942c04d355fe6140358e67f24b9ff68/haystack/components/evaluators/document_recall.py) (Apache-2.0) | A single hit is not all required evidence. Count all independently labeled facts, including facts from the same document. |
+| [LlamaIndex sentence-window parser](https://github.com/run-llama/llama_index/blob/abf5e30743f8c2c46fce69c9a935091e10423fb9/llama-index-core/llama_index/core/node_parser/text/sentence_window.py) (MIT) | Distinguish source identity from the selected text window. Reuse SORA offsets; do not introduce another parser. |
+| [Deep Agents skills middleware](https://github.com/langchain-ai/deepagents/blob/985f0e0c9a267a5d7de584c08c2ec498aafedde4/libs/deepagents/deepagents/middleware/skills.py) (MIT) | Reuse the Project EVOLUTION progressive-disclosure principle: pass selected windows, not entire documents. |
+| [GPT Researcher context manager](https://github.com/assafelovic/gpt-researcher/blob/38bfe6814ef48dd9b8787b5f851a3c18236848ef/gpt_researcher/skills/context_manager.py) (Apache-2.0) | Per-question context selection motivates tracking distinct windows through aggregation. No web-agent or vector compression adoption. |
+| [Hermes session search](https://github.com/NousResearch/hermes-agent/blob/e032882f8a726c31a827ef0abf5ceb3f14b93f52/tools/session_search_tool.py) (MIT) | Reuse the Project EVOLUTION on-demand lookup principle, not session-history injection or cross-turn caching. |
+| [Promptfoo assertion dispatch](https://github.com/promptfoo/promptfoo/blob/0e8c772a9af6783ae6b2210385a5035feffcd1c1/src/assertions/index.ts) (MIT) | Keep deterministic output checks separate from model-graded evaluations. Only fixture assertions are in scope. |
+
+### Release-bound acceptance
+
+Record the draft head and the reviewed archive digest. Run the existing
+[offline browser gate](SORA_RELEASE_ACCEPTANCE.md#release-bound-offline-browser-gate)
+using Python 3.12, Node 24.22.3 and sandboxed Chromium. This binds the source
+SHA, branch, archive, backend import and served UI hashes. The modified
+asset must fail before login. The existing launcher does not score E4
+research. To check E4 in the browser, use another disposable extraction and
+synthetic owner with a local scripted provider and `SORA_RESEARCH_WEB=0`.
+Seed only the labeled documents from `scripts/evaluate_research_evidence.py`,
+then send the development cases via the Deep research composer (or
+`/research`). Supply the labeled planner output and the scripted synthesis
+response by matching exact excerpts to the supplied IDs. Verify streamed
+progress, both same-chunk quotes with distinct character ranges, the omission
+warning without a single asserted value, and no external calls. Do not run
+this against the installed owner database or enable a live provider. Cloud
+Chromium has an unresolved missing executable at
+`/usr/lib/chromium/chromium`; exact-archive browser acceptance is pending,
+not inherited from earlier releases.

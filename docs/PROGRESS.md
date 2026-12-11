@@ -276,3 +276,9 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - Open for review · Reject stale local task checkpoints on explicit resume
   before marking them ready or spending an additional attempt. Existing
   execution-time checks and owner approvals remain in force.
+
+- E4: [Deep Research evidence integrity](SORA_DEEP_RESEARCH.md#e4-evidence-integrity)
+  retains distinct same-chunk windows within the existing budget, without
+  displacing original sources, and flags omitted numeric disagreements.
+  The labeled offline corpus rose from 8/12 to 12/12 correct; M1 retrieval
+  and the approved UI are unchanged. Exact-archive browser acceptance remains pending.

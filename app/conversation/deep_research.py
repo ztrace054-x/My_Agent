@@ -100,7 +100,9 @@ def render_answer(raw, questions, sources, *, insufficient=INSUFFICIENT):
         if (isinstance(passages, list) and len(passages) <= 2
                 and all(isinstance(p, dict) and isinstance(p.get("quote"), str)
                         and len(p["quote"]) <= 300 for p in passages)):
-            result = evidence_answer(json.dumps(item), sources)
+            # Reuse the conservative whole-paragraph /kb check. A valid quote
+            # is not enough if another selected document gives a different value.
+            result = evidence_answer(json.dumps(item), sources, check_numeric_conflicts=True)
         verified += result != INSUFFICIENT
         lines.extend((f"### {step}. {_heading(question)}",
                       insufficient if result == INSUFFICIENT else result))
@@ -172,17 +174,26 @@ def run(provider, control, knowledge, plan, question, limits, *, prompt_budget,
 
     evidence = []
     payload = {"question": question, "subquestions": queries, "evidence": evidence}
-    seen = set()
+    seen = {}
+    alternate_windows = {}
     used = None
     ceiling = min(prompt_budget, remaining)
 
-    def add_rows(rows, prefix):
+    def add_rows(rows, prefix, *, additional_windows=False):
         nonlocal used
         for row in rows:
             control.check()
             key = (prefix, row["document"], row["chunk_id"])
+            span = (row.get("excerpt_start"), row.get("excerpt_end"))
             if key in seen:
-                continue
+                if span in seen[key]:
+                    continue
+                if not additional_windows:
+                    # Different queries can retrieve different spans of one
+                    # local chunk. Defer them so no original row is displaced.
+                    if prefix == "K" and span[0] is not None:
+                        alternate_windows.setdefault((key, span), row)
+                    continue
             if used is None:
                 # Only the evidence array changes. Measure the empty wire
                 # prompt once, in this turn, and keep no cached context.
@@ -205,7 +216,7 @@ def run(provider, control, knowledge, plan, question, limits, *, prompt_budget,
             if used + additional <= ceiling:
                 used += additional
                 evidence.append(item)
-                seen.add(key)
+                seen.setdefault(key, set()).add(span)
 
     for step, query in enumerate(queries, 1):
         control.check()
@@ -216,6 +227,7 @@ def run(provider, control, knowledge, plan, question, limits, *, prompt_budget,
             control.check()
             progress("retrieval", f"Searching English Wikipedia ({step}/{len(queries)}).")
             add_rows(search(query, control), "W")
+    add_rows(alternate_windows.values(), "K", additional_windows=True)
     control.check()
     if not evidence:
         return insufficient

@@ -290,3 +290,65 @@ def test_incremental_budget_matches_the_wire_for_escaped_multilingual_evidence()
             Limits(steps=1, input_bytes=turn_limit), prompt_budget=provider_limit,
             knowledge_limit=5, progress=lambda *_: None)
         assert captured == [expected(expected_evidence).messages]
+
+
+def test_held_out_research_evidence_labels():
+    from scripts.evaluate_research_evidence import CASES, exercise, seed
+
+    with tempfile.TemporaryDirectory() as directory, patch(
+        "app.conversation.deep_research.search", side_effect=AssertionError("no network")
+    ):
+        kb = seed(Path(directory))
+        for case in CASES:
+            result = exercise(kb, case)
+            assert result["pass"], result
+            assert result["retrieved"] == result["packed"] == result["required"], result
+            assert result["valid_citations"] == result["citations"], result
+            assert not (result["unsupported"] or result["private_or_stale"]), result
+            if case.name == "same-source-reuse":
+                assert (result["rows"], result["calls"]) == (1, 2), result
+
+
+def test_alternate_windows_never_displace_original_local_or_web_rows():
+    from types import SimpleNamespace
+
+    from app.conversation.deep_research import run
+    from app.conversation.providers import Control
+
+    q = "Compare the filter and sensor schedules."
+    plan = classify("/research " + q)
+    first = dict(document="a", chunk_id=1, body="filter schedule", excerpt_start=0, excerpt_end=15)
+    other = dict(document="b", chunk_id=2, body="sensor bulletin")
+    alternate = dict(first, body="sensor schedule", excerpt_start=600, excerpt_end=615)
+    web = dict(document="a", chunk_id=1, body="public schedule", web=True)
+
+    def captured(prompt_budget):
+        prompts = []
+
+        def stream(_history, control):
+            prompts.append(control.prompt)
+            if len(prompts) == 1:
+                yield '["filter schedule", "sensor schedule"]'
+            else:
+                yield '{"sections":[]}'
+
+        def context(query, _limit):
+            return json.dumps([first] if query == "filter schedule"
+                              else [first, alternate, other, alternate])
+
+        with patch("app.conversation.deep_research.search", return_value=[web]):
+            run(SimpleNamespace(configured=True, stream=stream), Control(5),
+                SimpleNamespace(context=context), plan, q, Limits(steps=2, web=True),
+                prompt_budget=prompt_budget, knowledge_limit=4, progress=lambda *_: None)
+        wire = prompts[-1].messages
+        return (json.loads(wire[-1]["content"].split("\n", 1)[1])["evidence"],
+                1 + sum(map(message_bytes, wire)))
+
+    rows, size = captured(32768)
+    expected = [dict(first, citation="K1"), dict(other, citation="K2"), dict(web, citation="W3")]
+    extra = dict(alternate, citation="K4")
+    assert rows == [*expected, extra]
+    extra_cost = len(json.dumps(json.dumps(extra, ensure_ascii=False),
+                                ensure_ascii=False).encode("utf-8"))
+    assert captured(size - extra_cost)[0] == expected
+    assert captured(size - 1)[0] == expected
