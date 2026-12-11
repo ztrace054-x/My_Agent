@@ -130,13 +130,14 @@ def assess(finding, own_evidence, own_imports, other_imports, review, complete):
 
     results, recommendations, potential_ids = [], [], set()
     public_ids, compared_ids = set(), set()
-    outside = False
+    outside = withheld = False
     for observations in components.values():
         details = observations[0]["component"]
         outcomes = defaultdict(set)
-        for row in active_rows:
-            if not any(identity(rule) == identity(details) for rule in row.get("version_rules", ())):
-                continue
+        comparable = [row for row in active_rows if any(
+            identity(rule) == identity(details) for rule in row.get("version_rules", ()))]
+        candidate_checks = {}
+        for row in comparable:
             status, fixes = version_result(row, details)
             for identifier in row["matched_identifiers"]:
                 outcomes[identifier].add(status)
@@ -148,11 +149,17 @@ def assess(finding, own_evidence, own_imports, other_imports, review, complete):
                 if any(item["component"]["exposure"] == "public" for item in observations):
                     public_ids.update(row["matched_identifiers"])
                 for value in fixes:
-                    patched = details | {"version": value}
-                    other_sources = (other for other in active_rows if other is not row
-                                     and set(other["matched_identifiers"]).intersection(row["matched_identifiers"]))
-                    if all(version_result(other, patched)[0] != "potentially_affected" for other in other_sources):
+                    if value not in candidate_checks:
+                        patched = details | {"version": value}
+                        # A fix for one advisory need not be outside another
+                        # cited advisory's ranges for the exact same package.
+                        candidate_checks[value] = all(
+                            version_result(source, patched)[0] == "outside_reported_ranges"
+                            for source in comparable)
+                    if candidate_checks[value]:
                         recommendations.append(result | {"fixed_version": value})
+                    else:
+                        withheld = True
         compared_ids.update(outcomes)
         outside |= any("outside_reported_ranges" in statuses for statuses in outcomes.values())
         conflict |= any({"potentially_affected", "outside_reported_ranges"} <= statuses
@@ -202,6 +209,9 @@ def assess(finding, own_evidence, own_imports, other_imports, review, complete):
 
     signals = relevance(identifiers, advisories, components, outside, conflict,
                         len(active_rows) != len(advisories), complete)
+    if withheld:
+        signals.append("A source-listed candidate was withheld because current cached ranges for this component "
+                       "do not all place it outside reported affected versions.")
     if applicability == "indeterminate" and outside and uncompared_ids:
         signals.append("At least one cited advisory lacks a current comparable range for the observed components.")
     elif applicability == "indeterminate" and components and active_rows:

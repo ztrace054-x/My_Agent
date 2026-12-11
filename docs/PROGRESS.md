@@ -282,3 +282,9 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   displacing original sources, and flags omitted numeric disagreements.
   The labeled offline corpus rose from 8/12 to 12/12 correct; M1 retrieval
   and the approved UI are unchanged. Exact-archive browser acceptance remains pending.
+
+- E5: [advisory remediation cross-check](SORA_SECURITY_WORKSPACES.md#e5-cross-check-a-remediation-candidate-against-cited-advisories)
+  withholds source-listed versions affected by, or indeterminate under,
+  another cited active advisory for the same component. Offline evidence
+  outcomes improved from 10/13 to 13/13 with no new permissions, UI changes
+  or model calls. E4/E5 browser acceptance is tracked separately.
