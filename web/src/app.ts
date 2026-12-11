@@ -154,15 +154,66 @@ function recallQuery(text:string) {
   return prefix ? text.slice(prefix[0].length).trim() : null;
 }
 
-async function localMemoryRequest(text:string, candidate:string|null, recall:string|null) {
+function projectReviewQuery(text:string) {
+  if (!localMemory || document.querySelector('[data-mode=research][aria-pressed=true]')) return false;
+  return /^(?:what have we completed|what['’]s the progress|what did we decide|what should we do next) for project(?:[ .!?]|$)/i
+    .test(text.replace(/\s+/g,' '));
+}
+
+type AssessmentTask = {id:string; goal:string; state:string; freshness?:'current_verified'|'stale'|'unverified'};
+
+function assessmentTaskText(task:AssessmentTask) {
+  const evidence = {
+    current_verified:'Current owner-verified evidence',
+    stale:'Historical completion · evidence or review changed',
+    unverified:'Historical completion · current result not verified'
+  };
+  return [label(task.goal),label(task.state),task.freshness && evidence[task.freshness],task.id]
+    .filter(Boolean).join(' · ');
+}
+
+type ProjectReview = {
+  project:string; as_of:string; task_counts?:Record<string,number>;
+  projects?:PlanningRecord[]; goals?:PlanningRecord[]; decisions?:PlanningRecord[]; recent_tasks?:PlanningRecord[];
+  next_action?:{action:string; task?:PlanningRecord};
+  assessment_tasks?:{records:AssessmentTask[]; truncated:boolean};
+};
+
+function projectReviewText(result:ProjectReview) {
+  const lines = ['Private project review · '+result.project,'Recorded as of '+result.as_of];
+  const record = (row:PlanningRecord) => [row.topic,row.content+(row.excerpt_truncated ? ' …' : ''),
+    row.planning && ('Owner-recorded '+label(row.planning.state)),
+    row.source,'revision '+row.version].filter(Boolean).join(' · ');
+  if (result.task_counts) lines.push(Object.entries(result.task_counts)
+    .map(([state,count])=>'Recorded '+label(state)+': '+count).join(' · ') || 'No recorded tasks.');
+  if (result.next_action) {
+    lines.push('Suggested next action · '+label(result.next_action.action));
+    if (result.next_action.task) lines.push(record(result.next_action.task));
+  }
+  for (const [name,rows] of [['Projects',result.projects],['Goals',result.goals],['Decisions',result.decisions],['Tasks',result.recent_tasks]] as const) {
+    if (rows) lines.push(name,...(rows.length ? rows.map(record) : ['No matching current records.']));
+  }
+  if (result.assessment_tasks) {
+    const {records,truncated} = result.assessment_tasks;
+    lines.push('Authorized assessment tasks',...(records.length ? records.map(assessmentTaskText) : ['No matching authorized tasks.']));
+    if (truncated) lines.push('The task window is bounded.');
+  }
+  return lines.join('\n');
+}
+
+async function localMemoryRequest(text:string, candidate:string|null, recall:string|null, projectReview:boolean) {
   const status = $('chat-status');
   let recalled = false;
   chatStatus();
-  setOrb('processing','Checking local memory');
+  setOrb('processing',projectReview ? 'Checking recorded project work' : 'Checking local memory');
   busy = true;
   syncChat();
   try {
-    if (recall !== null) {
+    if (projectReview) {
+      const result:ProjectReview = await api('productivity/review',{query:text});
+      localTurns.push({after:current?.messages.at(-1)?.id ?? null,question:text,answer:projectReviewText(result),recall:true});
+      recalled = true;
+    } else if (recall !== null) {
       if (!recall) {
         status.textContent = 'Ask what you remember about a topic or project.';
         return;
@@ -184,17 +235,22 @@ async function localMemoryRequest(text:string, candidate:string|null, recall:str
     }
     if (input.value.trim() === text) input.value = '';
   } catch(error) {
-    chatStatus(describe(error),true);
+    const message = projectReview && error instanceof ApiError && error.message === 'explicit_project_required'
+      ? 'Enter one exact project slug or workspace ID.' : describe(error);
+    chatStatus(message,true);
   } finally {
     if ($('v-chat').dataset.orbState === 'processing') setOrb('idle');
     busy = false;
     if (recalled) renderChat();
     else syncChat();
+    if (projectReview && !$('v-chat').hidden && document.activeElement === document.body) input.focus();
   }
 }
 
 function syncChat() {
-  $<HTMLButtonElement>('send').disabled = busy || switching || voice.capturing || (!provider && !(localMemory && (memoryCandidate(input.value.trim()) !== null || recallQuery(input.value.trim()) !== null))) || !input.value.trim();
+  const text = input.value.trim();
+  const localRequest = localMemory && (memoryCandidate(text) !== null || recallQuery(text) !== null || projectReviewQuery(text));
+  $<HTMLButtonElement>('send').disabled = busy || switching || voice.capturing || !text || (!provider && !localRequest);
   document.querySelectorAll<HTMLButtonElement>('[data-new-chat]').forEach(control=>{control.disabled = busy;});
   for (const id of ['rename-chat','delete-chat']) {
     const action = $<HTMLButtonElement>(id);
@@ -688,8 +744,9 @@ async function send() {
   const raw = input.value.trim();
   const candidate = localMemory ? memoryCandidate(raw) : null;
   const recall = localMemory ? recallQuery(raw) : null;
-  if (candidate !== null || recall !== null) {
-    await localMemoryRequest(raw,candidate,recall);
+  const projectReview = projectReviewQuery(raw);
+  if (candidate !== null || recall !== null || projectReview) {
+    await localMemoryRequest(raw,candidate,recall,projectReview);
     return;
   }
   if (!provider) return;
@@ -1508,7 +1565,7 @@ function privateProjectReview() {
     }
     if (result.assessment_tasks) {
       summary.append(node('h4','Scoped assessment tasks'));
-      for (const task of result.assessment_tasks.records) summary.append(node('p',task.id+' · '+label(task.goal)+' · '+label(task.state)));
+      for (const task of result.assessment_tasks.records) summary.append(node('p',assessmentTaskText(task)));
       if (!result.assessment_tasks.records.length) summary.append(node('p','No current authorized tasks.','empty'));
       if (result.assessment_tasks.truncated) summary.append(node('p','The task window is bounded.'));
     }

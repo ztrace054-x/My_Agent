@@ -15,6 +15,15 @@ VIEWS = {
                   "আমরা কী ঠিক করেছিলাম", "decisiones del proyecto", "qué decidimos"),
 }
 COMMANDS = {fold_intent(phrase): view for view, phrases in VIEWS.items() for phrase in phrases}
+CHAT_VIEWS = {
+    "what have we completed": "completed",
+    "what's the progress": "progress",
+    "what did we decide": "decisions",
+    "what should we do next": "next",
+}
+CHAT_QUERY = re.compile(
+    r"(" + "|".join(map(re.escape, CHAT_VIEWS)) + r") for project(?: (.*))?"
+)
 LIMIT = 6
 MAX_ANCHOR_AGE = timedelta(minutes=30)
 CATEGORIES = ("project", "goal", "decision", "task")
@@ -31,6 +40,14 @@ def selection(text):
         return None, None
     phrase = re.sub(PROJECT_SCOPE, "", folded).strip().lstrip("¿¡").rstrip(".!?।").strip()
     return COMMANDS.get(phrase), tags[0] if tags else None
+
+
+def chat_selection(text):
+    match = CHAT_QUERY.fullmatch(re.sub(r"[.!?]+$", "", fold_intent(text).replace("’", "'")))
+    if not match:
+        return None, None
+    phrase, project = match.groups()
+    return CHAT_VIEWS[phrase], project if project and IDENT.fullmatch(project) else None
 
 
 def recent_project(db, conversation, at):
@@ -69,7 +86,7 @@ def projection(db, owner, project, at, view):
     scope = "owner=? AND project=? AND (expires IS NULL OR expires>?) AND source IN ('owner-cli','owner-feedback','owner-ui')"
     args = (owner, project, iso)
     rows = {}
-    chosen = {"decisions": ("decision",), "next": ("project", "goal")}.get(view, CATEGORIES)
+    chosen = {"decisions": ("decision",), "next": ("project", "goal"), "completed": ()}.get(view, CATEGORIES)
     for category in chosen:
         rows[category] = [card(row, at) for row in db.execute(
             "SELECT * FROM owner_memories WHERE " + scope + " AND category=? ORDER BY updated DESC,id LIMIT ?",
@@ -84,6 +101,11 @@ def projection(db, owner, project, at, view):
     counts = {row["status"]: row["total"] for row in db.execute(
         f"""SELECT coalesce({state},'untracked') AS status,count(*) AS total
              FROM owner_memories WHERE {work} GROUP BY status""", args)}
+    if view == "completed":
+        completed = db.execute(
+            f"""SELECT * FROM owner_memories WHERE {work} AND {state}='done'
+                ORDER BY updated DESC,id LIMIT ?""", (*args, LIMIT))
+        return {"task_counts": counts, "recent_tasks": [card(row, at) for row in completed]}
     eligible = work + f" AND {state} IN ('open','in_progress')"
     candidate = db.execute(f"""
         SELECT * FROM owner_memories WHERE {eligible}
@@ -112,11 +134,15 @@ def review(engine, body):
                                              or not WORKSPACE_ID.fullmatch(conversation)))):
         raise Problem(400, "invalid_productivity_query")
     view, project = selection(query)
+    chat_view = None
+    if view is None:
+        chat_view, project = chat_selection(query)
+        view = chat_view
     if view is None:
         raise Problem(400, "unrecognized_productivity_intent")
     at = current_time()
     with engine.store.tx(False) as db:
-        if not project and conversation is not None:
+        if not project and conversation is not None and chat_view is None:
             project = recent_project(db, conversation, at)
         if not project:
             raise Problem(400, "explicit_project_required")
@@ -124,6 +150,7 @@ def review(engine, body):
         if WORKSPACE_ID.fullmatch(project):
             engine.planner.ws._project(db, project)
             if view != "decisions":
-                result["assessment_tasks"] = engine.planner.productivity_progress(db, project, at.timestamp())
+                result["assessment_tasks"] = engine.planner.productivity_progress(
+                    db, project, at.timestamp(), completed_only=view == "completed")
     return {"project": project, "view": view, "as_of": at.isoformat(),
             "advisory_only": True, **result}

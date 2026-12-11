@@ -238,3 +238,106 @@ def test_local_cli_updates_and_explicitly_clears_deadline(tmp_path, monkeypatch,
     memory_cli.main()
     assert json.loads(memory.view(ident)["planning"]) == {"priority": "high", "state": "done", "due": None}
     assert [row["revision"] for row in memory.history(ident)] == [2, 1]
+
+
+def test_natural_progress_reads_owner_records_without_chat_dispatch(service):
+    server, provider, req = service()
+    engine = server.engine
+    cookie = login(req)
+    task = engine.memory.save("task", "museum", "label-trays", "Label the archive trays.",
+                              confirmed=True, planning={"state": "done"})
+    todo = engine.memory.save("task", "museum", "inventory", "Check the cabinet inventory.",
+                              confirmed=True, planning={"state": "open"})
+    engine.memory.save("decision", "museum", "lighting", "Use the low-light display.",
+                       confirmed=True)
+    engine.memory.save("task", "studio", "other", "Other project canary.",
+                       confirmed=True, planning={"state": "done"})
+    chat = engine.store.create()["id"]
+    record_turn(engine.store, chat, "Review the inventory.", answer="UNVERIFIED: Everything is complete.")
+    path = f"conversations/{chat}/messages"
+
+    cases = [
+        ("What have we completed for project museum?", "recent_tasks", task),
+        ("What’s the progress for project museum?", "recent_tasks", task),
+        ("What did we decide for project museum?", "decisions", "lighting"),
+        ("What should we do next for project museum?", "next_action", todo),
+    ]
+    for query, field, expected in cases:
+        status, body = invoke(req, query, cookie)
+        assert status == 200 and body["project"] == "museum" and body["advisory_only"]
+        recorded = body[field]
+        if field == "next_action":
+            assert recorded["task"]["id"] == expected
+        else:
+            assert expected in {row["id"] for row in recorded} | {row["topic"] for row in recorded}
+        assert not any(secret in json.dumps(body) for secret in ("Other project", "UNVERIFIED"))
+        assert req("POST", path, dict(text=query, request_id=str(uuid4()),
+                   approved_provider="Gemini", approved_context=True), cookie)[0] == 409
+
+    completed = cases[0][0]
+    assert invoke(req, completed, cookie)[1]["recent_tasks"][0]["id"] == task
+    assert len(invoke(req, completed, cookie)[1]["recent_tasks"]) == 1
+    assert invoke(req, "What have we completed for project museum and studio?", cookie,
+                  conversation=chat)[1]["error"] == "explicit_project_required"
+    assert invoke(req, "What have we completed for project unknown?", cookie)[1]["recent_tasks"] == []
+    assert req("POST", "productivity/review", {"query": completed})[0] == 401
+    assert req("POST", "productivity/review", {"query": completed}, cookie,
+               {"Origin": "https://fixture.invalid"})[0] == 403
+    assert len(engine.store.chat(chat)["messages"]) == 2
+    assert provider.calls == 0
+
+
+def test_completion_freshness_rechecks_snapshot_review_and_grants(service):
+    server, provider, req = service()
+    planner = server.engine.planner
+    ws = planner.ws
+    space = ws.create({"kind": "pentest", "name": "Scoped review"})["id"]
+    target = ws.add(space, "target", {"host": "fixture.example"})["id"]
+    ws.add(space, "authorization", dict(target=target, written_permission="Fixture scope",
+           rules_of_engagement="Stored evidence only", expires="2099-01-01T00:00:00Z",
+           operations=["assessment_plan", "evidence_review"], approve=True))
+    finding = ws.add(space, "finding", dict(target=target, title="Fixture", description="Recorded review"))["id"]
+    ws.add(space, "evidence", dict(finding=finding, name="Original", text="Private evidence canary"))
+    cookie = login(req)
+    query = f"What have we completed for project {space}?"
+
+    def result():
+        status, body = invoke(req, query, cookie)
+        assert status == 200
+        assert "Private evidence canary" not in json.dumps(body)
+        return {row["id"]: row["freshness"] for row in body["assessment_tasks"]["records"]}
+
+    def complete(goal="review_evidence"):
+        task = planner.create(space, dict(finding=finding, goal=goal))
+        planner.action(space, task["id"], "approve", {"approve": True})
+        for step in task["steps"]:
+            planner.action(space, task["id"], "advance", {"step": step["capability"]})
+        return task["id"]
+
+    unreviewed = complete()
+    assert result() == {unreviewed: "unverified"}
+    snapshot = ws.assessment(space, finding)["snapshot"]
+    review = dict(snapshot=snapshot, approve=True, outcome="verified", cvss_score=None, cvss_version=None)
+    ws.assessment(space, finding, review | {"reason": "Initial review"})
+    verified = complete()
+    legacy = complete()
+    references = complete("research_remediation")
+    with server.engine.store.tx() as db:
+        db.execute("UPDATE agent_tasks SET plan=json_remove(plan,'$.result.review_digest') WHERE id=?", (legacy,))
+    with server.engine.store.tx(False) as db:
+        before = [tuple(row) for row in db.execute("SELECT * FROM agent_tasks")]
+    expected = {verified: "current_verified", unreviewed: "unverified",
+                legacy: "unverified", references: "unverified"}
+    assert result() == result() == expected
+    with server.engine.store.tx(False) as db:
+        assert [tuple(row) for row in db.execute("SELECT * FROM agent_tasks")] == before
+    ws.assessment(space, finding, review | {"reason": "Revised interpretation", "outcome": "inconclusive"})
+    assert result()[verified] == "stale"
+    ws.add(space, "evidence", dict(finding=finding, name="New", text="Contradictory fixture observation"))
+    assert result() == dict.fromkeys(expected, "stale")
+    with server.engine.store.tx() as db:
+        db.execute("UPDATE agent_tasks SET expires=0 WHERE id=?", (verified,))
+    assert verified not in result()
+    ws.add(space, "revocation", dict(target=target, reason="Fixture window closed"))
+    assert result() == {}
+    assert provider.calls == 0

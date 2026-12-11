@@ -390,3 +390,24 @@ background fetch for evidence-only plans. Remediation synthesis costs one
 additional bounded local lookup. There are no additional executable
 capabilities, approval shortcuts, or model calls. The evaluation does not
 measure live provider or network behavior.
+
+### Private project progress from Chat
+
+On authenticated loopback Chat, ask “What have we completed for project museum?”,
+“What’s the progress for project museum?”, “What did we decide for project museum?”
+or “What should we do next for project museum?”. Supply one exact personal
+project slug or workspace ID. Ambiguous scopes require clarification. The
+matching questions use the existing private project review, including in
+Reasoning mode. Deep Research retains its own route. The reply clears on
+reload or chat switch and creates no chat message, task execution or provider
+request.
+
+Owner-recorded task states carry their saved revision. Assessment completions
+are historical records. The local view checks current grants, task expiry,
+the evidence snapshot and the owner review recorded at completion. A current
+owner-verified evidence result can be located by its task ID. Stale and
+unverified completions remain labeled as history. Older results without review
+provenance and reference-dependent results are conservative: their current
+validity is unverified. This view omits raw assessment evidence, references
+and lesson bodies. Existing scoped workspace views handle review and lesson
+reuse.
