@@ -410,3 +410,96 @@ source-listed fixed version as a candidate for owner planning after
 confirming the deployed build and advisory conditions. Triage suppresses
 version recommendations for conflicting or partial assessments. See
 [Public vulnerability intelligence](SORA_VULNERABILITY_INTELLIGENCE.md#workspace-version-comparison).
+
+### E5: cross-check a remediation candidate against cited advisories
+
+A fixed version in one advisory is not necessarily outside the ranges of
+another advisory on the same component. On merged #99, triage and the
+local export could list a source-proposed version even when another
+current cited advisory explicitly affected it (or could not be evaluated).
+The cross-check previously considered only overlapping advisory IDs and
+allowed an indeterminate comparison.
+
+For each candidate, triage now reuses the same bounded version comparator
+on the current active cached advisory records already selected for the
+finding, regardless of ID overlap. The check applies only to matching
+ecosystem and normalized package identity with structured version rules.
+Any affected or indeterminate comparison withholds the candidate and adds
+a triage signal. Withdrawn/stale records, unrelated package rules, and
+catalog entries without matching structured version rules do not turn
+into blockers. This is not an assertion that the candidate is safe, that
+the selected cache is exhaustive, or that the observed vulnerability or
+its remediation is confirmed. Review deployment, configuration and
+vendor backports before any owner action.
+
+The change affects advisory candidates only, not M3 applicability,
+owner dispositions, report approval or redaction, evidence links,
+workspaces, prompts, provider calls, connectors, or the UI. The report
+still needs approval for its current snapshot. A newer cached record can
+change the candidate list without rewriting the recorded owner decision.
+
+Run from the reviewed checkout with the Python 3.12 lock:
+
+```sh
+python -m pytest -q tests/test_e5_remediation_evidence.py
+PYTHONPATH=.:tests python tests/test_e5_remediation_evidence.py --samples 80
+```
+
+For the baseline, run the candidate benchmark by absolute path with
+`PYTHONPATH=.:tests` from a detached worktree at
+`884aa97b815d14bf57729d4fb64a8c2022a5c419`. The two development and 11 held-out cases use
+disposable SQLite, normalized synthetic advisories and actual artifact
+import, Workspaces triage and local report export. Separate assertions
+exercise explicit approval, stale preview rejection, no new confirmation
+from artifact text, and foreign-workspace exclusion.
+
+| Offline metric | Merged #99 | E5 |
+| --- | ---: | ---: |
+| Correct combined applicability and publication outcomes | 10/13 | 13/13 |
+| Unsafe or unsupported candidates published | 3 | 0 |
+| Correct applicability classifications | 13/13 | 13/13 |
+| Retained supporting inventory references | 11/11 | 11/11 |
+| Unsupported owner confirmations / foreign disclosures | 0 / 0 | 0 / 0 |
+| Model calls / prompt context bytes | 0 / 0 | 0 / 0 |
+| Mean report JSON bytes | 4,565 | 4,492 |
+| Local triage plus export, p50 / p95 | 3.03 / 3.70 ms | 2.94 / 3.64 ms |
+
+Timing is the median of three runs per revision on Python 3.12, 80 timed
+repetitions per case after two warmups, alternating revisions. No claimed
+production speedup. No live advisory, provider, or target network calls
+were used. Reviewable source and methodology pointers:
+
+| Primary references | Decision and licensing boundary |
+| --- | --- |
+| [OSV affected schema](https://github.com/ossf/osv-schema/blob/55b2125a1ad8d0fbf636057952b302ecc40ef3b9/docs/schema.md) · [NIST SP 800-115](https://csrc.nist.gov/pubs/sp/800/115/final) | Package and version evidence must remain attributable. Reuse existing normalized OSV/other cache rules; no new ingestion or engines. OSV repository license Apache-2.0. |
+| [Montoya AuditIssue](https://github.com/PortSwigger/burp-extensions-montoya-api/blob/daccdcaafb47025eb9c6c6d61f7700e95059a719/src/main/java/burp/api/montoya/scanner/audit/issues/AuditIssue.java) · [Burp documentation](https://portswigger.net/burp/documentation/contents) · [Web Security Academy](https://portswigger.net/web-security) · [ZAP Alert](https://github.com/zaproxy/zaproxy/blob/e2975f5376cfffc40f523f8a5bd9e946aee3f008/zap/src/main/java/org/parosproxy/paros/core/scanner/Alert.java) | Distinguish tool severity and confidence from owner confirmation. No extension, scanner, or training material imported. Montoya file uses a PortSwigger-specific notice; ZAP root is Apache-2.0 and Alert carries historical Paros notices. |
+| [WSTG reporting](https://github.com/OWASP/wstg/blob/7e862098526c5196e6d06465408b1bc54f986a67/document/18-Reporting/01-Reporting_Structure.md) · [ASVS authorization](https://github.com/OWASP/ASVS/blob/55c2dab2cbfc9b80c8e838c114febf3b9dea733d/5.0/en/0x17-V8-Authorization.md) · [OWASP API Security authorization](https://github.com/OWASP/API-Security/blob/33cea37b2ffde3e2e62f6b5d79a029a22a846633/editions/2023/en/0xa1-broken-object-level-authorization.md) | Preserve object-level boundaries and separate observations, disposition and recommendations. CC BY-SA 4.0 root licenses. |
+| [Secure Agent Playbook report template](https://github.com/OWASP/secure-agent-playbook/blob/65d4efd2cd0b081d52101e9708792b944e4ddebb/plugins/ai-security-skills/templates/report.md) · [OWASP AI Agent Security Cheat Sheet](https://github.com/OWASP/CheatSheetSeries/blob/6edd19ff5e9f967de4516463fcb4452b5a40d6fc/cheatsheets/AI_Agent_Security_Cheat_Sheet.md) · [MCP security guidance](https://modelcontextprotocol.io/specification/2025-11-25/basic/security_best_practices) | Reference-only. Keep untrusted records separate from permissions and scope, and keep MCP policies unchanged. Playbook CC BY 4.0, Cheat Sheet CC BY-SA 4.0; MCP upstream licenses vary by file. |
+| [Garak calibration](https://github.com/NVIDIA/garak/blob/fff0aef8d398c01166b219682ad4c5637fb47a79/docs/source/reporting.calibration.rst) · [PyRIT scoring expectations](https://github.com/microsoft/PyRIT/blob/1d8a511b5efa4d552ac74fff2dfcf1a8dcee3d06/pyrit/models/score/expectation.py) · [Promptfoo assertions](https://github.com/promptfoo/promptfoo/blob/0e8c772a9af6783ae6b2210385a5035feffcd1c1/src/assertions/index.ts) · [Hermes session search](https://github.com/NousResearch/hermes-agent/blob/e032882f8a726c31a827ef0abf5ceb3f14b93f52/tools/session_search_tool.py) | Use explicit fixture expectations and keep measurements distinct from blanket safety claims. Reuse the EVOLUTION reference for on-demand retrieval, not agent execution. Root licenses Apache-2.0, MIT, MIT, and MIT respectively. |
+
+No upstream code, fixtures, datasets, or skill instructions were copied.
+E5 is source-only and requires no migration. To roll back after owner
+approval, revert the E5 source commit; do not restore or modify the owner
+database.
+
+### Combined E4/E5 acceptance
+
+Use the [release-bound browser gate](SORA_RELEASE_ACCEPTANCE.md#release-bound-offline-browser-gate)
+with a fresh disposable database and synthetic owner. Verify each archive
+against its own reviewed commit, branch label and archive hash; record
+each result separately. Require the altered-asset control to fail before
+login. Keep the E4 exact-archive research test and browser scenario in the
+[Deep Research guide](SORA_DEEP_RESEARCH.md#release-bound-acceptance);
+this E5 check does not close either release's browser gate.
+
+For the E5 candidate, also run the labeled matrix against the independently
+verified extracted backend using the matching candidate test source. The
+existing browser gate does not score E5 triage. In a separate disposable
+owner session import the synthetic inventory and advisory observations,
+use the local normalized cache, and compare the two labeled controls:
+`introduced-at-candidate` withholds the candidate while preserving
+`potentially_affected`; `bounded-on-both-sides` retains its linked advisory
+and evidence. Preview the local export. Confirm that no candidate in the
+first case leaks into JSON or Markdown and that an earlier snapshot
+cannot finalize after the cached version evidence changes. Keep all data
+and results local. Do not use any real target or the owner installation.
