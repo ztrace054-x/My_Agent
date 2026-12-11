@@ -272,3 +272,7 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   next-action questions from private local records in Chat. Distinguish
   recorded workflow completion from evidence still verified under the current
   scope. Keep these reads ephemeral and outside provider context.
+
+- Open for review · Reject stale local task checkpoints on explicit resume
+  before marking them ready or spending an additional attempt. Existing
+  execution-time checks and owner approvals remain in force.
