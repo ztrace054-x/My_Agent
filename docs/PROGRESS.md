@@ -263,3 +263,7 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   requests through inline approval in the M4 chat. The approved values are
   session-bound and single-use. Results show source attribution and stay
   outside saved history and model context. See [the chat workflow](SORA_PUBLIC_INTELLIGENCE.md#chat-workflow).
+
+- Open for review · Keep standalone public lookups on the exact-input preview
+  path in Reasoning mode. Explicit commands and Research mode retain their
+  existing precedence. Cover the routing in the release browser fixture.

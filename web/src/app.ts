@@ -710,7 +710,9 @@ async function send() {
   let submittingChat = false;
   let localLookup = false;
   try {
-    if (!text.startsWith('/') && await previewLookup(text)) {
+    // Classify standalone input before the Reasoning prefix changes its grammar.
+    // Explicit slash commands and Research mode still use the model path.
+    if (!text.startsWith('/') && await previewLookup(raw)) {
       localLookup = true;
       setOrb('idle');
       return;
