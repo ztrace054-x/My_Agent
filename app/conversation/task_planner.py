@@ -259,6 +259,16 @@ class TaskPlanner:
                 expected = ("awaiting_approval",) if action == "approve" else ("interrupted", "paused")
                 if plan["state"] not in expected or body != {"approve": True, **generation}:
                     raise Problem(409, "task_state_conflict")
+                if action == "resume" and "inspect_evidence" in outputs:
+                    # Reject invalidated prerequisites before promising readiness or
+                    # reserving the next attempt. Advance still rechecks live inputs.
+                    report = outputs["inspect_evidence"]
+                    window = self.ws._evidence_window(db, project, plan["finding"], grants[1])
+                    if (report["snapshot"] != window.snapshot or report["review"] != window.review
+                            or report["complete"] != window.complete):
+                        raise Problem(409, "task_evidence_changed")
+                    if time() >= row["expires"]:
+                        raise Problem(409, "task_stopped")
                 plan.pop("pause_requested", None)
                 plan["state"] = "ready"
                 self._save(db, plan, outputs)

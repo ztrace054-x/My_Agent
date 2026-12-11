@@ -270,7 +270,6 @@ def test_owner_http_handoffs_from_import_to_review_report_and_private_lesson(
 
     # Even a new resume approval cannot make an old evidence checkpoint current.
     generation = {"generation": paused["generation"]}
-    post(task_url+"/resume", {"approve": True, **generation}, 200)
     original_refs = engine.planner.ws.references
     references_called = []
 
@@ -279,9 +278,11 @@ def test_owner_http_handoffs_from_import_to_review_report_and_private_lesson(
         return original_refs(*args, **kwargs)
 
     monkeypatch.setattr(engine.planner.ws, "references", record_reference)
-    error = post(task_url+"/advance", {"step": "retrieve_references", **generation}, 409)
+    error = post(task_url+"/resume", {"approve": True, **generation}, 409)
     assert error["error"] == "task_evidence_changed"
+    assert call("GET", task_url) == paused  # No readiness claim or additional attempt.
     assert not references_called
+    assert post(task_url+"/cancel", {}, 200)["state"] == "cancelled"
 
     new_task = post(root+"/tasks", {"goal": "research_remediation", "finding": finding})["id"]
     next_url = root+"/tasks/"+new_task

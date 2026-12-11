@@ -343,6 +343,14 @@ has state `interrupted`. Read status, then POST `tasks/<id>/resume` with
 in subsequent advances alongside `step`. Each restart invalidates the previous
 generation. The owner must still hold both original written grants. Resumption
 retains completed steps, checkpoints, consumed budget, and the original deadline.
+Before returning `ready` after a pause or restart, SORA compares the saved
+evidence snapshot, review, and bounded-window completeness under the current
+original grants. Stale evidence returns HTTP 409 `task_evidence_changed` and
+leaves the previous state and attempt count intact. Review the changed inputs,
+then explicitly cancel the old plan before creating its replacement. SORA does
+not replay the read or mark the old plan cancelled on its own.
+The execution-time evidence and reference checks still apply: successful
+resume is not approval to execute or proof that later inputs remain current.
 If the service stopped during a reserved step, its outcome is unknown. The plan
 ends with `task_step_outcome_unknown`; the owner can start a new plan after
 review. Startup performs recovery bookkeeping only. Execution always requires
@@ -411,3 +419,42 @@ provenance and reference-dependent results are conservative: their current
 validity is unverified. This view omits raw assessment evidence, references
 and lesson bodies. Existing scoped workspace views handle review and lesson
 reuse.
+
+
+## E3 checkpoint acceptance
+
+Run `python3.12 -m unittest discover -s tests -p test_task_checkpoint_resume.py`.
+The eight independent fixtures cover three stale prerequisites, valid recovery
+with no duplicate evidence read, dependency ordering, later edits, cancellation,
+and grant replacement. The authenticated handoff test in
+`tests/test_assessment_guidance.py` verifies stale resume returns 409 with an
+unchanged plan and no reference retrieval. The existing planner suite retains
+busy/unknown-outcome, ordering, budget and cancellation checks.
+
+On the same CPython 3.12 host, with temporary SQLite and 30 samples per path
+after two warmups, stale resume followed by advance only when marked ready
+changed from 30 wasted attempts/step dispatches to zero (p50 1.494 to 0.318
+ms; p95 1.866 to 0.364 ms). Valid resume remained 30/30 ready (p50 0.317
+to 0.370 ms; p95 0.544 to 0.423 ms). These are local timings, not live provider
+latency. Valid response size remained 869 bytes in the fixture; model
+dispatches and model prompt bytes remained zero. No provider, UI, storage
+schema, capability, or permission changes.
+
+Design references: keep SORA's exact-generation approval and local atomic
+checkpoints rather than import another orchestration engine. Prior Project
+Evolution reviews of Hermes, Deep Agents, OpenAI Agents SDK, and LangGraph
+informed bounded context, explicit approval state, and safe restart without
+replaying unknown outcomes. [OpenClaw's host tool policy and cancellation](https://github.com/openclaw/openclaw/blob/16318024d693287a7a06e78b8fa958ef74cb86ed/src/agents/harness/host-tool-loopback.ts)
+and [Pydantic AI's deferred approvals keyed by call ID](https://github.com/pydantic/pydantic-ai/blob/39066b9fe7e908d5691d89b7751d9ca0de19ef3b/pydantic_ai_slim/pydantic_ai/_deferred.py)
+reinforce separating permission and readiness from actual execution.
+
+For release acceptance, use the [existing M0 exact-archive procedure](SORA_RELEASE_ACCEPTANCE.md#release-bound-offline-browser-gate)
+with the reviewed candidate SHA, branch label, digest, pinned Node, and
+working sandboxed Chromium. For the affected behavior, in a separate
+authenticated synthetic instance open **Findings → Agent tasks**, approve and
+complete evidence inspection, pause (or restart on the same temporary DB),
+add a synthetic evidence note, then attempt Resume with the current generation.
+Require `task_evidence_changed`, unchanged attempt count, and no further step
+or reference read. On another unchanged fixture, explicitly resume and advance;
+one new step may finish without repeating inspection. Do not run against the
+owner's installed state or live providers.
