@@ -321,6 +321,7 @@ async function run() {
 
   if (release) {
     await release.cancellation(() => lastPost);
+    await release.runtime(() => lastPost, size);
     await release.providerIsolation();
     await release.publicLookups();
     await release.projectProgress();

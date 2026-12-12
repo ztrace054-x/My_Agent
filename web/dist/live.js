@@ -6,6 +6,12 @@
 const workspace = new AbortController();
 export const sessionSignal = workspace.signal;
 
+// Match Python len(str), including astral characters. Bound work on large pastes.
+export function messageTooLong(text       ) {
+  const limit = 4000;
+  return text.length > 2 * limit || (text.length > limit && [...text].length > limit);
+}
+
 export class ApiError extends Error {
            status       ;
   constructor(status       , code       ) { super(code); this.status=status; }

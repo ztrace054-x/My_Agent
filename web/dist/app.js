@@ -1,4 +1,4 @@
-import {api, ApiError, endSession, follow, requestId, sessionSignal} from './live.js';
+import {api, ApiError, endSession, follow, messageTooLong, requestId, sessionSignal} from './live.js';
 
 import {ChatVoice} from './voice.js';
 
@@ -728,12 +728,18 @@ async function openChat(id        ) {
   }
 }
 
+function slashCommand(text       ) {
+  // Match Python whitespace plus U+FEFF (already in JavaScript's \s).
+  return text.match(/^[\s\u001c-\u001f\u0085]*(\/[^\s\u001c-\u001f\u0085]*)/)?.[1];
+}
+
 function chatText(text       ) {
-  if (/^\/skill(?:\s|$)/.test(text)) return text;
-  if (document.querySelector('[data-mode=research][aria-pressed=true]') && !/^\/research(?:\s|$)/i.test(text)) {
+  const command = slashCommand(text);
+  if (command === '/kb' || command === '/skill' || command === '/research') return text;
+  if (document.querySelector('[data-mode=research][aria-pressed=true]')) {
     return '/research '+text;
   }
-  if (document.querySelector('[data-mode=reasoning][aria-pressed=true]') && !text.startsWith('/')) {
+  if (document.querySelector('[data-mode=reasoning][aria-pressed=true]') && !command) {
     return 'Reason through this request and explain your conclusion briefly:\n\n'+text;
   }
   return text;
@@ -745,16 +751,18 @@ async function send() {
   const candidate = localMemory ? memoryCandidate(raw) : null;
   const recall = localMemory ? recallQuery(raw) : null;
   const projectReview = projectReviewQuery(raw);
-  if (candidate !== null || recall !== null || projectReview) {
+  const local = candidate !== null || recall !== null || projectReview;
+  const text = local ? input.value : chatText(input.value);
+  if (messageTooLong(text)) {
+    chatStatus('Shorten your message to 4,000 characters including any mode prefix. Your draft is unchanged.',true);
+    input.focus();
+    return;
+  }
+  if (local) {
     await localMemoryRequest(raw,candidate,recall,projectReview);
     return;
   }
   if (!provider) return;
-  const text = chatText(input.value.trim());
-  if (text.length > 4000) {
-    chatStatus('The message and mode prefix must fit within 4,000 characters.',true);
-    return;
-  }
   const selected = provider.provider;
   const cloud = ['Gemini', 'GroqCloud', 'OpenAI'].includes(selected);
   voice.cancel();
@@ -769,7 +777,7 @@ async function send() {
   try {
     // Classify standalone input before the Reasoning prefix changes its grammar.
     // Explicit slash commands and Research mode still use the model path.
-    if (!text.startsWith('/') && await previewLookup(raw)) {
+    if (!slashCommand(text) && await previewLookup(raw)) {
       localLookup = true;
       setOrb('idle');
       return;

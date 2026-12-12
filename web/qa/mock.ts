@@ -1,3 +1,4 @@
+import {messageTooLong} from '../dist/live.js';
 export type Message = {role:'user'|'assistant', text:string, time:number, file?:string};
 export type Conversation = {id:number,title:string,messages:Message[]};
 export interface AdvisoryService {
@@ -21,8 +22,8 @@ export class MockService implements AdvisoryService {
   create(){const row={id:++this.seq,title:'New conversation',messages:[] as Message[]};this.rows.push(row);return row;}
   submit(id:number,text:string,file?:string){
     const row=this.rows.find(r=>r.id===id);
-    if(!row || !text.trim() || text.length>4000)throw Error('Enter a message between 1 and 4,000 characters.');
-    const message:Message={role:'user',text:text.trim(),time:Date.now(),file};
+    if(!row || !text.trim() || messageTooLong(text))throw Error('Enter a message between 1 and 4,000 characters.');
+    const message:Message={role:'user',text,time:Date.now(),file};
     if(!row.messages.length)row.title=message.text.slice(0,46);
     row.messages.push(message);return message;
   }

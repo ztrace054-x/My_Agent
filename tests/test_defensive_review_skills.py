@@ -72,6 +72,49 @@ def test_neighboring_requests_preserve_existing_routes(query, expected):
     assert (plan.kind, plan.skill) == expected
 
 
+@pytest.mark.parametrize("query", [
+    "Plan an authorized API security review.",
+    "How should I plan an authorized API security review?",
+    "Plan an authorized security assessment including evidence assessment and reporting.",
+    "Please prepare an authorized secure code review checklist.",
+    "Create a defensive assessment plan including evidence assessment.",
+    "Reason through this request and explain your conclusion briefly:\n\n"
+    "Draft a general security assessment plan covering scope, authentication review, "
+    "access control review and reporting.",
+])
+def test_procedure_only_needs_no_evidence_or_private_context(service, query):
+    engine, provider = service
+    cid = engine.store.create()["id"]
+    turn(engine, cid, "Private previous turn")
+    provider.prompts.clear()
+    assert turn(engine, cid, query) == "Synthetic answer"
+    prompt, = provider.prompts
+    assert prompt.plan.kind == "multi-step" and prompt.plan.domain == "defensive-security"
+    assert not (prompt.memory or prompt.references or prompt.knowledge or prompt.plan.skill)
+    assert len(prompt.history) == 1 and "Private previous turn" not in str(prompt.messages)
+    assert "written scope" in prompt.messages[0]["content"]
+
+
+def test_mixed_review_actions_still_require_clarification(service):
+    engine, provider = service
+    query = "Plan an API security review and assess evidence from the service."
+    assert turn(engine, engine.store.create()["id"], query) == reasoning.CLARIFY_SKILL
+    assert not provider.prompts
+
+
+@pytest.mark.parametrize("query", [
+    "Plan an authentication review. Is session expiry enforced?",
+    "How should I plan an authentication review and verify this finding?",
+    "Create a plan for dependency security review of CVE-2099-12345.",
+    "Assess evidence for the proposed security assessment plan.",
+    "/kb Plan an authorized API security review.",
+])
+def test_plan_mention_cannot_bypass_grounding(service, query):
+    engine, provider = service
+    assert turn(engine, engine.store.create()["id"], query) == INSUFFICIENT
+    assert not provider.prompts
+
+
 def test_review_uses_one_focus_and_approved_evidence_without_memory(service):
     engine, provider = service
     cid = engine.store.create()["id"]

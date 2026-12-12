@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import Protocol, Iterator
 from urllib.parse import urlsplit
 
+from app.core.config import reject_constant, unique_object
 from .instructions import wire_messages
 from .usage import Attempt, monotonic, utc
 from .routing import CAPABILITIES, VISION_CAPABILITY, Profile, load_profiles, prompt_size
@@ -253,6 +254,21 @@ class Config:
         except ValueError:
             raise ValueError("invalid_provider_configuration") from None
 
+def completion_packet(data):
+    try:
+        packet = json.loads(data.decode("utf-8"), object_pairs_hook=unique_object,
+                            parse_constant=reject_constant)
+    except (ValueError, RecursionError):
+        raise ProviderFailure("invalid_stream") from None
+    if not isinstance(packet, dict):
+        raise ProviderFailure("invalid_stream")
+    if "error" in packet:
+        raise ProviderFailure("provider_error")
+    if not isinstance(packet.get("choices"), list):
+        raise ProviderFailure("invalid_stream")
+    return packet
+
+
 class ChatCompletions:
     demo=False
     def __init__(self, config):
@@ -334,6 +350,7 @@ class ChatCompletions:
                 raise ProviderFailure("invalid_stream")
             finished=False
             total=0
+            fields = bytearray()
             phase = "first_byte"
             while True:
                 control.check()
@@ -341,39 +358,61 @@ class ChatCompletions:
                 if control.socket is not None:
                     control.socket.settimeout(min(cap, control.remaining()))
                 watchdog.set(phase, cap)
-                raw = response.readline(65537)
+                try:
+                    raw = response.readline(65537)
+                except TimeoutError:
+                    raise
+                except (OSError, http.client.HTTPException):
+                    control.check()
+                    raise ProviderFailure("incomplete_stream") from None
                 watchdog.set()
                 control.check()
                 phase = "stream_idle"
                 total+=len(raw)
                 if not raw or len(raw)>65536 or total>4000000:
                     raise ProviderFailure("incomplete_stream")
-                if not raw.startswith(b"data:"):
+                # SSE dispatches on the blank line, including for [DONE].
+                # A dropped connection must not complete an unfinished event.
+                if raw not in (b"\n", b"\r\n"):
+                    if raw.startswith(b"data:"):
+                        fields.extend(raw[5:].removeprefix(b" ").rstrip(b"\r\n") + b"\n")
+                        if len(fields) > 65536:
+                            raise ProviderFailure("invalid_stream")
                     continue
-                data=raw[5:].strip()
+                data = fields.strip()
+                fields.clear()
+                if not data:
+                    continue
                 if data==b"[DONE]":
                     if not finished:
                         raise ProviderFailure("incomplete_stream")
+                    if attempt.first_ms is None:
+                        raise ProviderFailure("empty_response")
                     attempt.success = True
                     return
-                packet=json.loads(data)
+                packet = completion_packet(data)
                 attempt.observe(packet)
                 if hasattr(self,"observe_usage"):
                     self.observe_usage(packet)
-                if "error" in packet:
-                    raise ProviderFailure("provider_error")
                 for choice in packet["choices"]:
+                    if not isinstance(choice, dict) or type(choice.get("index", 0)) is not int:
+                        raise ProviderFailure("invalid_stream")
                     if choice.get("index",0)!=0:
                         continue
-                    reason=choice.get("finish_reason")
-                    if reason is not None:
-                        if reason!="stop":
-                            raise ProviderFailure("incomplete_response")
-                        finished=True
-                    text=choice["delta"].get("content")
+                    delta = choice.get("delta")
+                    if finished or not isinstance(delta, dict):
+                        raise ProviderFailure("invalid_stream")
+                    reason = choice.get("finish_reason")
+                    if reason not in (None, "stop", "length"):
+                        raise ProviderFailure("incomplete_response")
+                    text = delta.get("content")
+                    if text is not None and not isinstance(text, str):
+                        raise ProviderFailure("invalid_stream")
                     if text:
-                        if not isinstance(text,str):
-                            raise ProviderFailure("invalid_stream")
+                        try:
+                            text.encode("utf-8")
+                        except UnicodeError:
+                            raise ProviderFailure("invalid_stream") from None
                         if attempt.first_ms is None:
                             attempt.first_ms = (monotonic() - attempt.clock) * 1000
                         paused = monotonic()
@@ -381,6 +420,10 @@ class ChatCompletions:
                             yield text
                         finally:
                             consumer_seconds += monotonic() - paused
+                    # The output limit can arrive with a final usable delta.
+                    if reason == "length":
+                        raise ProviderFailure("incomplete_response")
+                    finished = reason == "stop"
         except TimeoutError:
             control.failure_stage = phase
             raise ProviderFailure("provider_timeout") from None

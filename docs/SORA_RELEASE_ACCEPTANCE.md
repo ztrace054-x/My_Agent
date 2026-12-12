@@ -70,6 +70,12 @@ scripted provider payload must contain the shared Memory marker and exclude
 the private marker. Missing or mismatched provider consent must block
 dispatch. All provider responses are scripted.
 
+Desktop and narrow checks retain oversized drafts, compare accepted Unicode
+text with the request and saved history, and replay an interrupted reply.
+In default, Reasoning and Research modes a U+FEFF-prefixed `/kb` command
+must reach the server unchanged. An empty knowledge base must produce the
+insufficient-evidence reply without a provider attempt.
+
 Record the launcher output with the candidate evidence. The browser gate
 runs locally and supplements the release CI rehearsal. Owner-device and
 live checks require separate evidence. To roll back this gate, revert its QA

@@ -30,7 +30,7 @@ if stage:
 
 from app.conversation import server as backend
 from app.conversation.auth import auth_path, initialize
-from app.conversation.providers import ChatCompletions, Config, OpenAI
+from app.conversation.providers import ChatCompletions, Config, OpenAI, ProviderFailure
 from test_conversation_engine import Fixture
 
 OPERATION = "cc4601a9-3658-4ca3-9e5f-96aae36e7500"
@@ -52,6 +52,9 @@ class BrowserProvider(Fixture):
             first = json.loads(control.knowledge)[0]
             quote = first["body"].splitlines()[0] if first["name"] == "Approved local inspection" else EVIDENCE
             yield json.dumps({"status": "supported", "passages": [{"citation": "K1", "quote": quote}]})
+        elif history[-1]["text"] == "Interrupted stream fixture":
+            yield "Ready,"
+            raise ProviderFailure("incomplete_stream")
         elif history[-1]["text"] == "Reconnect fixture":
             yield "Reconnect prefix "
             end = time.monotonic() + (4.5 if stage else 2.5)

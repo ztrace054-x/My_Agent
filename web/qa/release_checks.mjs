@@ -177,6 +177,75 @@ export function releaseChecks(stage, driver) {
     console.log(`UI-04 cancelled in ${cancelMs} ms from Stop, original ID replayed without a new turn or adapter attempt. The next turn succeeded`);
   }
 
+  async function runtime(lastPost, size) {
+    await click('#new');
+    await until("!document.querySelector('#welcome').hidden && !document.querySelector('#new').disabled");
+    const prefix = 'Reason through this request and explain your conclusion briefly:\n\n';
+    const draft = "document.querySelector('#input')";
+    const answer = "document.querySelector('#stream .msg.ai:last-child')";
+    const ready = "!document.querySelector('#new').disabled";
+    async function checkKnowledgeCommand(submit, query) {
+      const calls = (await attempts()).length;
+      const before = counts();
+      await submit(query);
+      await until(`${ready} && ${answer}?.textContent.includes('insufficient verified evidence')`);
+      assert.equal(counts().posts, before.posts + 1);
+      const {path, body} = lastPost();
+      assert.equal(body.text, query);
+      const history = (await api(path.slice('/api/v1/'.length, -'/messages'.length))).body.messages;
+      assert.equal(history.at(-2).text, query);
+      assert.equal((await attempts()).length, calls);
+    }
+    for (const [width, mode] of [[1366, ''], [390, prefix]]) {
+      await size(width, 860);
+      if (mode) await click('[data-mode=reasoning]');
+      const ending = 'Use relevant existing SORA';
+      const start = mode ? '  বাংলা\nMixed 🧭\n' : 'Plan\n';
+      const text = start + 'x'.repeat(4001 - mode.length - [...start].length - ending.length) + ending;
+      const before = counts();
+      const calls = (await attempts()).length;
+      // Browser editing enforces textarea constraints. Assigning .value skips them.
+      await js(`${draft}.focus(); ${draft}.select()`);
+      await cmd('Input.insertText', {text});
+      assert.equal(await js(`[...${draft}.value].length`), [...text].length, 'draft clipped before submission');
+      await click('#send');
+      await until("document.querySelector('#chat-status').textContent.includes('4,000')");
+      assert.equal(await js(`${draft}.value`), text);
+      assert.equal(await js('document.activeElement.id'), 'input');
+      assert.deepEqual(counts(), before);
+      assert.equal((await attempts()).length, calls);
+      const accepted = text.slice(0, -1);
+      await enter(accepted);
+      await until(`${ready} && ${answer}?.textContent==='Synthetic reply'`);
+      const {path, body} = lastPost();
+      assert.equal(body.text, mode + accepted);
+      const history = (await api(path.slice('/api/v1/'.length, -'/messages'.length))).body.messages;
+      assert.equal(history.at(-2).text, body.text);
+      assert.equal(await js("[...document.querySelectorAll('#stream .message-text')].at(-1)?.textContent"), body.text);
+      assert.equal(counts().posts, before.posts + 1);
+      assert.equal((await attempts()).length, calls + 1);
+      assert(await js("document.querySelector('#stream').scrollWidth <= document.querySelector('#stream').clientWidth"));
+      await checkKnowledgeCommand(enter, mode ? ' \ufeff\u0085/kb\tQuartz gateway \ufeff' : '\ufeff/kb Quartz gateway');
+      if (mode) await click('[data-mode=reasoning]');
+    }
+    await click('[data-mode=research]');
+    await checkKnowledgeCommand(send, '\ufeff /kb missing evidence');
+    await click('[data-mode=research]');
+    console.log('Unicode /kb retained its evidence gate in default, Reasoning and Research modes');
+    await send('Interrupted stream fixture');
+    const interrupted = `${ready} && ${answer}?.querySelector('.message-status.chat-error')?.textContent==='incomplete stream'`;
+    await until(interrupted);
+    const before = counts();
+    await reload();
+    await until("!!document.querySelector('#list .item')");
+    await click('#list .item');
+    await until(interrupted);
+    assert.equal(await js(`${answer}.textContent.split('Ready,').length`), 2);
+    assert.deepEqual(counts(), before);
+    await size(1366, 860);
+    console.log('Runtime passed draft limits, wire and history equality, and interrupted replay');
+  }
+
   async function providerIsolation() {
     await switchProvider('Gemini');
     const before = (await attempts()).length;
@@ -307,5 +376,5 @@ export function releaseChecks(stage, driver) {
     console.log('E2 local completion and next action, ambiguous scope rejected, zero consent prompts, chat writes or adapter attempts');
   }
 
-  return {api, attempts, identity, deniedOrigin, reload, recall, cancellation, providerIsolation, publicLookups, projectProgress};
+  return {api, attempts, identity, deniedOrigin, reload, recall, cancellation, runtime, providerIsolation, publicLookups, projectProgress};
 }
