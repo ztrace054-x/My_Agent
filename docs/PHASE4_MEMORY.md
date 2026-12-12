@@ -74,7 +74,10 @@ Legacy aggregate events remain unlinked; this is not historical reconstruction
 or rollback. An approved deletion also removes the linked history, leaving
 only the aggregate deletion event without a memory identifier. Timing logs contain elapsed time and result counts only.
 
-Use a private terminal for management; search arguments and printed results may be visible to the local OS or terminal history. Secret checks reject credential indicators, common key formats, embedded credentials, and long opaque strings. No pattern filter can identify every arbitrary secret. Store only reviewed, non-secret facts. There is no document import path. Free-form chat text, tool output and model suggestions cannot write memory. The owner must explicitly save the reviewed draft in the local Memory panel or confirm it through the CLI.
+Use a private terminal for management; search arguments and printed results may be visible to the local OS or terminal history. Secret checks reject credential indicators, common key formats, embedded credentials, and long opaque strings. No pattern filter can identify every arbitrary secret. Store only reviewed, non-secret facts. There is no document import path. Tool output and model suggestions cannot write memory. With automatic capture
+off, save a reviewed draft in the local Memory panel or confirm it through
+the CLI. Opting in also allows eligible owner statements to create private
+`owner-auto` records.
 
 When asked to remember something across chats, SORA is instructed to
 explain the local review and sharing steps. For recall without a matching approved record in the prompt,
@@ -199,7 +202,7 @@ Finch?” or “Coral Finch সম্পর্কে কী মনে আছে?
 too, for example “মনে রাখো আমার প্রজেক্টের নাম Tulip, ভাষা Python, বাজেট
 ৫০০ টাকা, লক্ষ্য বই সাজানো।” Use a Latin project name convertible to the
 existing slug (up to five words). Separate labeled clauses with commas or
-periods. Use ungrouped numbers for budgets. An objective, constraint,
+periods. Use plain amounts or one thousands separator for budgets. An objective, constraint,
 language and budget can share one project-context revision. At least two
 distinct fields are required for this profile format. Corrections replace
 the profile, so repeat all intended fields after “Remember Correction:”.
@@ -244,7 +247,16 @@ the 22 negative statements.
 | Private Memory bytes injected | 0 | 0 |
 
 Precision held on this small set. Coverage improved. The cases are
-hand-labeled regression fixtures, not a population estimate or token count.
+hand-labeled regression fixtures. They do not estimate performance on
+unseen requests. A separate follow-up set checks polite questions, grouped
+amounts, malformed scopes, extra sensitive fields and retention refusals.
+The measurements above exclude these follow-up cases.
+The existing temporal test passed all 11 cases on each revision. Across
+220 lookups per run, median / p95 latency was 1.24 / 2.53 ms on #102
+and 1.72 / 3.19 ms on the candidate under concurrent test load. These
+single runs do not establish a speed change. Both packed 282 bytes for
+the shared positive control and zero automatic memory bytes for providers.
+
 Additional tests exercise conflicting corrections, disabled capture, stale
 records, approval, private context, project isolation and deletion.
 

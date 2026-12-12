@@ -141,3 +141,61 @@ def test_local_http_lifecycle():
         assert not post("recall", text="Coral Finch")["records"]
     finally:
         api.tearDown()
+
+
+@pytest.mark.parametrize("text", [
+    "I prefer bullet lists but this is only a test", "My editor is Vim for the moment",
+    "I prefer tea but please don't add this to memory",
+    "I prefer short messages, no need to remember this", "I prefer this key: fake",
+    "I prefer answers that include my personal ID", "আমি আপাতত ছোট উত্তর পছন্দ করি।",
+    "I prefer lists, মনে রাখবে না", "I prefer this @project:oak.other",
+])
+def test_followup_refusals_and_transient_statements(text):
+    assert candidate(text) is None
+    assert candidate("Remember " + text, explicit=True) is None
+
+
+def test_polite_request_and_grouped_amount():
+    assert candidate("Could you remember that I prefer concise replies?", explicit=True)[3] == "I prefer concise replies"
+    note = "Remember my project Finch uses Go, budget $1,200, objective sort books."
+    profile = candidate(note, explicit=True)
+    assert profile[1:4] == ("finch", "project-context",
+                            "Project: Finch. Language: Go. Budget: $1,200. Objective: sort books.")
+    assert candidate(note.replace("$1,200", "$12,00"), explicit=True) is None
+
+
+def test_direct_chat_consent_and_private_project_context():
+    api = fixture.ConversationAPI()
+    api.setUp()
+    try:
+        provider = api.server.engine.router.provider
+        calls = []
+
+        def scripted(history, control):
+            calls.append(control.prompt)
+            yield "I saved an unrelated fact about Fir."
+
+        provider.stream = scripted
+        profile = "My project Finch uses Python, budget $500, objective count books."
+
+        def chat(text):
+            status, turn = api.submit(text)
+            assert status == 202
+            api.events(turn["id"])
+
+        memory = api.server.engine.memory
+        chat(profile)
+        assert not memory.list()
+        assert api.req("POST", "memory/settings", {"enabled": True, "approve": True})[0] == 200
+        chat(profile)
+        record, = memory.list()
+        assert record["project"] == "finch" and not record["share"]
+        assert record["source"] == "owner-auto" and record["expires"]
+        api.cid = api.req("POST", "conversations", {})[1]["id"]
+        chat("What is the budget for project Finch?")
+        assert len(calls) == 3 and not calls[-1].memory
+        assert "$500" not in str(calls[-1].messages)
+        assert len(memory.list()) == 1
+        assert not memory.context("Fir", [], 3, 1200, shared=False)
+    finally:
+        api.tearDown()

@@ -16,10 +16,10 @@ export function messageTooLong(text:string) {
 export function memoryCandidate(text:string) {
   const value = text.replace(/[\ufeff\u001c-\u001f\u0085]/g,' ').trim();
   if (value.startsWith('/') && !/^\/remember(?=[\s:,]|$)/i.test(value)) return null;
-  if (/\b(?:(?:do not|don['’]t|never|not to)\s+(?:ever\s+)?(?:remember|save|retain|store|memorize|keep)|no retention|off the record|forget this|not (?:for|in) memory)\b|মনে (?:রেখো|রাখো|রাখবেন|রাখুন|রাখিস|রাখ) না|(?:সংরক্ষণ|সেভ) (?:করো|করবেন|কর) না/i.test(value)) return '';
-  const command = value.match(/^(?:\/remember|(?:(?:can|could|would) you\s+)?(?:please\s+)?(?:remember|save (?:this )?(?:to|in) (?:my |your )?memory|keep in mind)|(?:দয়া করে\s+)?মনে (?:রাখো|রাখুন|রেখো|রাখ))(?=[\s:,]|$)(?:\s+(?:this(?: for future chats)?|that|যে)(?=[\s:,]|$))?[\s:,]*/i);
+  if (/\b(?:(?:do\s+not|don['’]t|never|not\s+to|no\s+need\s+to)\s+(?:ever\s+)?(?:remember|save|retain|store|memorize|keep|record|log|add\b[^.!?\n]{0,48}\bmemory)|no retention|off the record|forget this|without saving|without storing|not (?:for|in) memory)\b|মনে\s+(?:রেখো|রাখো|রাখবেন|রাখুন|রাখিস|রাখ|রাখবে|রাখতে হবে)\s+না|(?:সংরক্ষণ|সেভ) (?:করো|করবেন|কর) না/i.test(value)) return '';
+  const command = value.match(/^(?:\/remember|(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:remember|save\s+(?:this\s+)?(?:to|in)\s+(?:(?:my|your)\s+)?memory|keep\s+in\s+mind)|(?:দয়া করে\s+)?মনে\s+(?:রাখো|রাখুন|রেখো|রাখ))(?=[\s:,]|$)(?:\s+(?:this(?: for future chats)?|that|যে)(?=[\s:,]|$))?[\s:,]*/i);
   if (command) return value.slice(command[0].length).trim();
-  const suffix = value.match(/[,। ]+মনে (?:রাখো|রাখুন|রেখো|রাখ)[।.!]*$/);
+  const suffix = value.match(/[,। ]+মনে\s+(?:রাখো|রাখুন|রেখো|রাখ)[।.!]*$/);
   return suffix ? value.slice(0,suffix.index).trim() : null;
 }
 

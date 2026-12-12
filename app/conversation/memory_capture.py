@@ -11,20 +11,22 @@ from .memory import IDENT, SECRET, PROJECT_SCOPE, WORKSPACE_ID, prompt_scope, va
 
 # Keep these routing cues paired with memoryCandidate in web/src/live.ts.
 REMEMBER = re.compile(
-    r"^(?:/remember|(?:(?:can|could|would) you\s+)?(?:please\s+)?"
-    r"(?:remember|save (?:this )?(?:to|in) (?:my |your )?memory|keep in mind)|"
-    r"(?:দয়া করে\s+)?মনে (?:রাখো|রাখুন|রেখো|রাখ))(?=[\s:,]|$)"
+    r"^(?:/remember|(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?"
+    r"(?:remember|save\s+(?:this\s+)?(?:to|in)\s+(?:(?:my|your)\s+)?memory|keep\s+in\s+mind)|"
+    r"(?:দয়া করে\s+)?মনে\s+(?:রাখো|রাখুন|রেখো|রাখ))(?=[\s:,]|$)"
     r"(?:\s+(?:this(?: for future chats)?|that|যে)(?=[\s:,]|$))?[\s:,]*", re.I)
-SUFFIX = re.compile(r"[,। ]+মনে (?:রাখো|রাখুন|রেখো|রাখ)[।.!]*$")
+SUFFIX = re.compile(r"[,। ]+মনে\s+(?:রাখো|রাখুন|রেখো|রাখ)[।.!]*$")
 VETO = re.compile(
-    r"\b(?:(?:do not|don['’]t|never|not to)\s+(?:ever\s+)?(?:remember|save|retain|store|memorize|keep)"
-    r"|no retention|off the record|forget this|not (?:for|in) memory)\b|মনে (?:রেখো|রাখো|রাখবেন|রাখুন|রাখিস|রাখ) না|"
+    r"\b(?:(?:do\s+not|don['’]t|never|not\s+to|no\s+need\s+to)\s+(?:ever\s+)?"
+    r"(?:remember|save|retain|store|memorize|keep|record|log|add\b[^.!?\n]{0,48}\bmemory)"
+    r"|no retention|off the record|forget this|without saving|without storing|not (?:for|in) memory)\b|"
+    r"মনে\s+(?:রেখো|রাখো|রাখবেন|রাখুন|রাখিস|রাখ|রাখবে|রাখতে হবে)\s+না|"
     r"(?:সংরক্ষণ|সেভ) (?:করো|করবেন|কর) না", re.I)
 
 
 def memory_request(text):
     """None means ordinary chat. Route refusals locally even with capture off."""
-    text = text.replace("\ufeff", " ").strip()
+    text = re.sub(r"[\ufeff\u001c-\u001f\u0085]", " ", text).strip()
     if text.startswith("/") and not REMEMBER.match(text):
         return None
     if VETO.search(text):
@@ -50,7 +52,8 @@ LABELS = {
 
 
 def project_profile(text):
-    parts = re.split(r"[,;\n।]\s*|\.\s+", text.rstrip(".।"))
+    parts = re.split(r",(?!\d)|[;\n।]|\.\s+", text.rstrip(".।"))
+    parts = [part.strip() for part in parts]
     parts[:1] = re.split(r"\s+(?=uses |is written in )", parts[0], maxsplit=1, flags=re.I)
     if not 3 <= len(parts) <= 5:
         return None
@@ -72,9 +75,9 @@ def project_profile(text):
         else:
             return None
     if "Budget" in values and not re.fullmatch(
-            r"(?:[$€£৳]|(?:USD|BDT) )?\d{1,7}(?:\.\d{1,2})?(?: (?:USD|BDT|টাকা|dollars))?", values["Budget"], re.I):
+            r"(?:[$€£৳]|(?:USD|BDT) )?(?:\d{1,7}|\d{1,3},\d{3})(?:\.\d{1,2})?(?: (?:USD|BDT|টাকা|dollars))?", values["Budget"], re.I):
         return None
-    if "Language" in values and not re.fullmatch(r"[\w#+. -]{1,32}", values["Language"]):
+    if "Language" in values and not re.fullmatch(r"[a-zA-Zঅ-হ][a-zA-Z0-9\u0980-\u09ff#+. -]{0,31}", values["Language"]):
         return None
     fields = " ".join(f"{key}: {values[key]}." for key in LABELS if key in values)
     return slug, f"Project: {name[1]}. {fields}"
@@ -115,14 +118,16 @@ UNSAFE = re.compile(
     r"assistant|system|user|document|transcript|pasted|quoted|hypothetical|imagine|if|maybe|"
     r"email|birthday|cookie|jwt|session id|security finding|is secure|is insecure|"
     r"allergy|allergic|medication|diabetes|religion|political|national id|home location|"
+    r"keys?|personal id|identity number|login|biometric|tax id|account number|"
+    r"for the moment|for a while|as a test|only a test|just a test|once only|this morning|"
     r"just now|currently|suppose|example|pretend|sample text|until|for this|this month|"
     r"might|temporary|for now|this chat|this session|this time|only once)\b|"
     r"পাসওয়ার্ড|পাসওয়ার্ড|টোকেন|গোপন|ফোন|ঠিকানা|ব্যাংক|স্বাস্থ্য|রোগ|যদি|আজ|আগামীকাল|এখন|সাময়িক|"
-    r"যাচাই|দুর্বলতা|নিশ্চিত|[<>]|(?:^|\s)>", re.I)
+    r"যাচাই|দুর্বলতা|নিশ্চিত|পরিচয়পত্র|পাসপোর্ট|জন্মতারিখ|এপিআই কি|শুধু এবার|আপাতত|[<>]|(?:^|\s)>", re.I)
 
 
 def excluded(text):
-    text = unicodedata.normalize("NFKC", text).replace("\ufeff", " ")
+    text = re.sub(r"[\ufeff\u001c-\u001f\u0085]", " ", unicodedata.normalize("NFKC", text))
     return (SENSITIVE.search(text) or TEMPORARY.search(text) or EXPERIENCE.search(text)
             or UNSAFE.search(text) or VETO.search(text) or SECRET.search(text)
             or redact_evidence(text) != text)
@@ -136,6 +141,8 @@ def project_slug(label):
 def candidate(text, *, explicit=False):
     """Return a typed owner statement or decline uncertain/transient input."""
     text = unicodedata.normalize("NFKC", text).strip()
+    if explicit and re.match(r"^(?:can|could|would)\s+you\s+", text, re.I):
+        text = text.removesuffix("?").rstrip()
     if len(text) > 700 or not text or "?" in text:
         return None
     free_note = re.match(r"^(?:/remember(?=\s|$)|(?:please )?remember(?: that\s|(?: this(?: for future chats)?)?\s*:))", text, re.I)
@@ -151,6 +158,8 @@ def candidate(text, *, explicit=False):
     correction = text.casefold().startswith("correction:")
     if correction:
         text = text[len("correction:"):].strip()
+    if re.search(r"@project:(?![a-z0-9_-]+(?:\s|$))", text, re.I):
+        return None
     project = prompt_scope(text)
     if project is None or WORKSPACE_ID.fullmatch(project):
         return None
