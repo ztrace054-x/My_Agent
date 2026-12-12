@@ -45,6 +45,8 @@ CHAT_FAILURE_MESSAGES = {
     "provider_error": "The request failed without a confirmed cause. Check local diagnostics.",
     "incomplete_stream": "The provider stream ended before completion. Treat any partial reply as incomplete.",
     "incomplete_response": "The provider did not finish the reply. Treat any partial reply as incomplete.",
+    "invalid_stream": "The provider sent an invalid stream. Treat any partial reply as incomplete.",
+    "empty_response": "The provider finished without returning any text.",
 }
 
 
@@ -86,14 +88,15 @@ class Engine:
                 raise Problem(503, "draining")
             if self.pending:
                 raise Problem(503, "storage_recovery")
-            if not (is_skill_request(text) or local_reply(text) or text in {"/kb", "/research"}):
+            command = text.strip()
+            if not (is_skill_request(command) or local_reply(command) or command in {"/kb", "/research"}):
                 if reason := configuration_failure(p):
                     raise Problem(503, reason)
             if len(self.active) >= self.max_workers:
                 raise Problem(429, "capacity")
             mid, new = self.store.reserve(cid, request, text, p.name, p.model)
             if new:
-                timeout = min(p.timeout, self.research_limits.seconds) if is_research_request(text) else p.timeout
+                timeout = min(p.timeout, self.research_limits.seconds) if is_research_request(command) else p.timeout
                 control = Control(timeout)
                 def observe_attempt(attempt, index):
                     try:
@@ -299,6 +302,11 @@ class Engine:
         try:
             length=0
             history = self.store.context(cid,request)
+            # Keep slash-command routing and prior-turn fences independent of
+            # surrounding whitespace, without changing the stored transcript.
+            for row in history:
+                if row["role"] == "user" and row["text"].lstrip().startswith("/"):
+                    row["text"] = row["text"].strip()
             query = history[-1]["text"]
             if reply := local_reply(query):
                 terminal_text = reply

@@ -8,6 +8,22 @@ The conversation API records a turn in SQLite, the engine builds recent history,
 
 config/sora-core.md defines SORA's identity, Saad as owner, language matching, evidence discipline and instruction hierarchy. Persistent chat history is separate from the prompt. Model compliance is probabilistic.
 
+### Chat message integrity
+
+Send and Enter accept up to 4,000 Unicode code points including the mode
+prefix. The composer keeps the entire draft for correction on overflow.
+On the #101 baseline Chromium clipped a 4,001-character multiline insertion
+at the textarea's native maximum before submission. The old submit check
+also counted UTF-16 units, so some emoji used two places in the UI.
+
+The JSON message route returns HTTP 400 with
+`message_exceeds_4000_characters` on overflow. The independent 32,768-byte
+request body limit still returns HTTP 413. Accepted message text, including
+surrounding whitespace, is the value used for duplicate checks, SQLite
+history and the user bubble. Only the initial chat title takes the first
+64 characters. Slash commands ignore outer whitespace during routing.
+Existing prompt redaction and context budgets still apply.
+
 ## Request orchestration
 
 The conversation engine classifies the current request locally. Explicit
@@ -48,6 +64,21 @@ skills can use the optional public vulnerability cache under its existing
 settings. Explicit `/research` retains its separate planner, citation
 checks, input and output budgets, and optional web setting. Profiles add
 no model calls and leave execution policy in the backend.
+
+On #101, “Plan an authorized API security review” selected a grounded
+review skill before the general security category in `context.py` ran.
+With no eligible evidence the engine returned the insufficient-evidence
+answer without a model call. A general security plan with no such skill
+match already followed the ordinary multi-step route.
+
+For an otherwise grounded request, `reasoning.py` now recognizes a narrow
+set of English plan and checklist forms, including the Reasoning prefix.
+The entire request must describe procedure using recognized review topics
+and planning items. This route uses only the redacted current turn with
+defensive guidance. It grants no authority and loads no prior turns, Memory
+or KB evidence. Requests to assess supplied facts, named advisory identifiers,
+additional factual clauses and explicit commands retain their normal
+grounding or clarification gates. Unrecognized phrasing can still abstain.
 
 `SORA_PROMPT_BYTES` caps the compact UTF-8 JSON message array at 65,536 bytes by default, configurable from 32,768 to 131,072. This is a deterministic payload bound, not a provider token count. The current request and required instruction block are preserved. Older turns compete for the remaining budget and duplicate historical pairs are dropped. `SORA_CONTEXT_CHARS` continues to provide the optional earlier history-selection pass.
 

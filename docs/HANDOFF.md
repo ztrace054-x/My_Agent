@@ -143,6 +143,12 @@ live provider and MCP interoperability, and VPS acceptance remain owner checks.
 
 ## Pending
 
+- P0 runtime candidate on the #101 baseline. See [chat input and planning](SORA_BACKEND.md#chat-message-integrity)
+  and [stream diagnosis](GEMINI.md#diagnosing-an-incomplete-stream). Run the
+  release browser gate for draft overflow, Unicode, Reasoning mode and
+  interrupted replay. The original prompts, installed model selection and
+  live terminal sequence remain unverified. No rollout or provider spend.
+
 - Knowledge Base workflow hints in the web UI ([PR #16](https://github.com/ztrace054-x/My_Agent/pull/16)); document management is already available.
 - Owner-device acceptance of [local chat voice](../web/README.md#voice-in-ai-chat) with installed English and Bengali language support.
 - Live Gemini quality, latency, and quota checks.

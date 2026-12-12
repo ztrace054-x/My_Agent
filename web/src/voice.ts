@@ -1,3 +1,5 @@
+import {messageTooLong} from './live.js';
+
 type Recorder = EventTarget & {
   processLocally: boolean;
   lang: string;
@@ -218,7 +220,7 @@ export class ChatVoice {
     const draft = input.value;
     const value = draft + (draft && !/\s$/.test(draft) ? ' ' : '') + text;
     if (!allowed() || !text) this.feedback = 'No speech recognized.';
-    else if (value.length > input.maxLength) this.feedback = 'The transcription exceeds the remaining draft space.';
+    else if (messageTooLong(value)) this.feedback = 'The transcription exceeds the remaining draft space.';
     else {
       input.value = value;
       this.feedback = 'Transcription added to draft.';

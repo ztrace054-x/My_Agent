@@ -293,3 +293,12 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   prior evidence and adds three held-out private-progress/public-lookup
   owner journeys. No production changes. Exact package offline checks
   passed; owner-installed, browser and live acceptance remain separate.
+
+- P0 runtime reliability · Reproduced pre-submit browser clipping, a
+  procedural plan selecting a grounded skill, and an interrupted partial
+  reply on scripted EOF against #101. Preserve the draft and validate the
+  4,000-code-point limit, isolate recognized planning requests, and parse
+  complete Chat Completions events with strict terminal checks. Added
+  [offline regressions](SORA_BACKEND.md#chat-message-integrity) and
+  [owner diagnostic guidance](GEMINI.md#diagnosing-an-incomplete-stream).
+  The cause of the original provider interruption remains unknown.

@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {MockService} from './qa/mock.ts';
+import {messageTooLong} from './dist/live.js';
+test('chat counts Unicode code points including mode prefixes',()=>{
+  const prefix='Reason through this request and explain your conclusion briefly:\n\n';
+  for (const start of ['', prefix, 'বাংলা\nMixed ']) {
+    const full = start + '🧭'.repeat(4000 - [...start].length);
+    assert.equal(messageTooLong(full), false);
+    assert.equal(messageTooLong(full+'x'), true);
+  }
+});
 test('isolated conversations, validation, streaming, metadata and history',async()=>{
  const service=new MockService(),one=service.create(),two=service.create();
  assert.throws(()=>service.submit(one.id,' '));assert.throws(()=>service.submit(999,'test'));

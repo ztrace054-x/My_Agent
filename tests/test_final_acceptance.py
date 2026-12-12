@@ -25,6 +25,8 @@ class GeminiTransport:
         self.payloads = []
         self.chunks = ("Fixture ", "answer")
         self.complete = True
+        self.frames = None
+        self.status = 200
 
     def __call__(self, host, port, *, timeout):
         assert (host, port) == ("generativelanguage.googleapis.com", None)
@@ -37,7 +39,7 @@ class GeminiTransport:
             assert payload["stream"] is True
             self.payloads.append(payload)
 
-        response = Mock(status=200)
+        response = Mock(status=self.status)
         response.headers = Message()
         response.headers["Content-Type"] = "text/event-stream"
         packets = [{"choices": [{"index": 0, "delta": {"content": chunk}}]} for chunk in self.chunks]
@@ -45,6 +47,8 @@ class GeminiTransport:
             packets.append({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
         data = "".join(f"data: {json.dumps(packet)}\n\n" for packet in packets)
         response.readline = io.BytesIO((data + ("data: [DONE]\n\n" if self.complete else "")).encode()).readline
+        if self.frames is not None:
+            response.readline = Mock(side_effect=[*self.frames, b""])
         conn.request.side_effect = request
         conn.getresponse.return_value = response
         return conn
@@ -76,6 +80,83 @@ def submit(client, text, request_id=None):
     assert status == 202
     events = client.events(result["id"])
     return result["id"], events[-1]["state"], "".join(event["delta"] for event in events)
+
+
+READY = b'data: {"choices":[{"delta":{"content":"Ready,"}}]}\n\n'
+STOP = b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
+DONE = b"data: [DONE]\n\n"
+USAGE = b'data: {"choices":[],"usage":{"total_tokens":8}}\n\n'
+
+
+@pytest.mark.parametrize(("tail", "state", "error"), [
+    (STOP + USAGE + DONE, "completed", None),
+    (b': ping\r\n\r\ndata: {"choices":\r\ndata: [{"delta":{},"finish_reason":"stop"}]}\r\n\r\n'
+     b'data:\r\n\r\n' + DONE, "completed", None),
+    (b"", "interrupted", "incomplete_stream"),
+    (STOP, "interrupted", "incomplete_stream"),
+    (USAGE + DONE, "interrupted", "incomplete_stream"),
+    (STOP + b"data: [DONE]\n", "interrupted", "incomplete_stream"),
+    (ConnectionResetError(), "interrupted", "incomplete_stream"),
+    (TimeoutError(), "failed", "provider_timeout"),
+    (b'data: {"choices":[{"delta":{"content":" last"},"finish_reason":"length"}]}\n\n',
+     "interrupted", "incomplete_response"),
+    (b"data: {malformed}\n\n", "failed", "invalid_stream"),
+    (b'data: {"choices":[{"delta":false}]}\n\n', "failed", "invalid_stream"),
+    (STOP + READY + DONE, "failed", "invalid_stream"),
+])
+def test_gemini_stream_to_stored_replay(service, tail, state, error):
+    client, engine, wire = service
+    wire.frames = READY.splitlines(True) + (tail.splitlines(True) if isinstance(tail, bytes) else [tail])
+    mid, actual, text = submit(client, "Give a short reply.")
+    assert (actual, engine.store.message(mid)["error"]) == (state, error)
+    assert text.startswith("Ready, last" if error == "incomplete_response" else "Ready,")
+    assert "".join(row["delta"] for row in client.events(mid)) == text == engine.store.message(mid)["text"]
+    assert engine.router.status()["state"] == ("ERROR" if error else "CONNECTED")
+    payload, = wire.payloads
+    assert payload["model"] == "gemini-2.5-flash" and payload["stream_options"] == {"include_usage": True}
+    if not error:
+        assert text == "Ready,"
+
+
+@pytest.mark.parametrize(("status", "error"), [(401, "provider_auth"), (403, "provider_auth"),
+                                              (429, "provider_quota")])
+def test_gemini_rejection_no_redispatch(service, status, error):
+    client, engine, wire = service
+    wire.status = status
+    mid, state, text = submit(client, "One request")
+    assert (state, engine.store.message(mid)["error"]) == ("failed", error)
+    assert "No automatic retry" in text and len(wire.payloads) == 1
+    assert engine.router.status()["state"] == "ERROR"
+
+
+def test_empty_terminal_and_explicit_next_turn(service):
+    client, engine, wire = service
+    wire.frames = (STOP + USAGE + DONE).splitlines(True)
+    mid, state, _ = submit(client, "Empty reply fixture")
+    assert (state, engine.store.message(mid)["error"]) == ("failed", "empty_response")
+    assert engine.router.status()["state"] == "ERROR" and len(wire.payloads) == 1
+    wire.frames = None
+    assert submit(client, "New request")[1:] == ("completed", "Fixture answer")
+    assert engine.router.status()["state"] == "CONNECTED" and len(wire.payloads) == 2
+
+
+def test_message_roundtrip_and_limit(service):
+    client, _, wire = service
+    for prefix, size in [("", 3999), ("", 4000),
+                         ("Reason through this request and explain your conclusion briefly:\n\n", 4000)]:
+        start = prefix + "  বাংলা\nMixed 🧭\n"
+        end = "Use relevant existing SORA\n "
+        query = start + "x" * (size - len(start) - len(end)) + end
+        assert submit(client, query)[1] == "completed"
+        assert wire.payloads[-1]["messages"][-1]["content"] == query
+        history = client.req("GET", f"conversations/{client.cid}")[1]["messages"]
+        assert history[-2]["text"] == query
+    assert client.req("POST", f"conversations/{client.cid}/messages", {
+        "text": query + "x", "request_id": uid(), "approved_context": True, "approved_provider": "Gemini",
+    }) == (400, {"error": "message_exceeds_4000_characters"})
+    assert client.req("GET", f"conversations/{client.cid}")[1]["messages"] == history
+    assert submit(client, "  /kb missing evidence  ")[2] == INSUFFICIENT
+    assert len(wire.payloads) == 3
 
 
 def test_routes_memory_update_and_interrupted_replay(service):

@@ -312,6 +312,40 @@ ADVISORY_ACTION = re.compile(
     r"\b(?:review|analy[sz]e|interpret|assess) (?:an? |the |this |that )?security advisory\b"
 )
 
+# Match a whole planning request, never just the presence of "plan". Only
+# nominal review topics can be checklist items. Extra factual clauses,
+# identifiers and requests to perform a review keep their existing route.
+PLAN_TOPICS = {
+    trigger for name in DEFENSIVE_REVIEW_SKILLS
+    for trigger in SKILLS.entries[name]["triggers"] if trigger.endswith(" review")
+} | {"evidence assessment", "scope", "scope review", "rules of engagement",
+     "authorization", "evidence collection", "reporting", "stop conditions"}
+PLAN_REQUEST = re.compile(
+    r"(?:(?:please|(?:can|could) you|how (?:do|can|should) (?:i|we)) )?"
+    r"((?:help me )?plan|draft|create|prepare|outline|write|make|give me) (.+)"
+)
+PLAN_MODIFIERS = r"(?:an? |the )?(?:(?:general|authorized|defensive|security) )*"
+PLAN_LINK = r" (?:for|including|covering|with|that includes) "
+
+
+def planning_only(text):
+    text = text.removeprefix("reason through this request and explain your conclusion briefly: ")
+    request = PLAN_REQUEST.fullmatch(text.rstrip(".?"))
+    if not request:
+        return False
+    action, subjects = request.groups()
+    if action in {"plan", "help me plan"}:
+        subjects = re.sub("^" + PLAN_MODIFIERS + "assessment" + PLAN_LINK, "", subjects)
+    elif header := re.match(PLAN_MODIFIERS + r"(?:assessment )?(?:plan|checklist)" + PLAN_LINK, subjects):
+        subjects = subjects[header.end():]
+    elif subjects.endswith((" plan", " checklist")):
+        subjects = subjects.rsplit(" ", 1)[0]
+    else:
+        return False
+    topics = re.split(r", (?:and )?| and ", subjects)
+    return all(re.sub(r"^(?:an? |the )?(?:(?:general|authorized|defensive) )*", "", topic)
+               in PLAN_TOPICS for topic in topics)
+
 
 def editorial_request(text, bengali):
     if EDITORIAL_START.match(text):
@@ -371,6 +405,11 @@ def classify(query, *, prior=()):
     skill, ambiguous = chat_selection(query, text, bengali)
     if (skill or ambiguous or domain) and editorial_request(text, bengali):
         return RequestPlan("direct", "conversation", isolated=True)
+    if (ambiguous or (skill and SKILLS.entries[skill].get("grounded"))) and planning_only(text):
+        return RequestPlan("multi-step", "security analysis", (
+            "Outline a general procedure only. Require written scope and stop conditions.",
+            "Do not infer authorization, findings, or applicability. Do not perform any action.",
+        ), domain="defensive-security", isolated=True)
     if ambiguous:
         return RequestPlan("clarify-skill", "conversation")
     if skill and SKILLS.entries[skill].get("grounded"):
@@ -496,7 +535,7 @@ def prepare(history, plan, memory, knowledge, *, history_chars, budget, memory_l
             memory_budget, knowledge_limit, artifact=None) -> TurnPrompt | None:
     query = history[-1]["text"]
     if plan.isolated:
-        # Text transforms must not broaden a misclassified advisory's context.
+        # Text transforms and planning must not broaden advisory context.
         row = {"role": "user", "text": redact_evidence(re.sub(PROJECT_SCOPE, " ", query, flags=re.I))}
         return assemble([row], plan, budget=budget)
     if plan.kind == "defensive-advisory":
