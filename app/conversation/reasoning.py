@@ -99,6 +99,22 @@ def public_lookup_intent(query):
     return None
 
 
+def command_text(text):
+    """Interpret slash-command boundaries without rewriting the stored draft."""
+    # Browser whitespace includes U+FEFF. Use the mask only for offsets so
+    # ordinary input and characters inside the argument survive unchanged.
+    mask = text.replace("\ufeff", " ")
+    match = re.match(r"\s*(/(?:kb|skill|research))(?=\s|$)", mask)
+    if not match:
+        return text
+    end = len(mask.rstrip())
+    # A nonstandard separator must not turn a pasted string into a tool
+    # invocation or a research run. Route those to the existing usage reply.
+    if end == match.end() or (match[1] != "/kb" and text[match.end()] != " "):
+        return match[1]
+    return match[1] + " " + text[match.end() + 1:end]
+
+
 def is_skill_request(query):
     return query == "/skill" or query.startswith("/skill ")
 

@@ -184,6 +184,18 @@ export function releaseChecks(stage, driver) {
     const draft = "document.querySelector('#input')";
     const answer = "document.querySelector('#stream .msg.ai:last-child')";
     const ready = "!document.querySelector('#new').disabled";
+    async function checkKnowledgeCommand(submit, query) {
+      const calls = (await attempts()).length;
+      const before = counts();
+      await submit(query);
+      await until(`${ready} && ${answer}?.textContent.includes('insufficient verified evidence')`);
+      assert.equal(counts().posts, before.posts + 1);
+      const {path, body} = lastPost();
+      assert.equal(body.text, query);
+      const history = (await api(path.slice('/api/v1/'.length, -'/messages'.length))).body.messages;
+      assert.equal(history.at(-2).text, query);
+      assert.equal((await attempts()).length, calls);
+    }
     for (const [width, mode] of [[1366, ''], [390, prefix]]) {
       await size(width, 860);
       if (mode) await click('[data-mode=reasoning]');
@@ -213,8 +225,13 @@ export function releaseChecks(stage, driver) {
       assert.equal(counts().posts, before.posts + 1);
       assert.equal((await attempts()).length, calls + 1);
       assert(await js("document.querySelector('#stream').scrollWidth <= document.querySelector('#stream').clientWidth"));
+      await checkKnowledgeCommand(enter, mode ? ' \ufeff\u0085/kb\tQuartz gateway \ufeff' : '\ufeff/kb Quartz gateway');
       if (mode) await click('[data-mode=reasoning]');
     }
+    await click('[data-mode=research]');
+    await checkKnowledgeCommand(send, '\ufeff /kb missing evidence');
+    await click('[data-mode=research]');
+    console.log('Unicode /kb retained its evidence gate in default, Reasoning and Research modes');
     await send('Interrupted stream fixture');
     const interrupted = `${ready} && ${answer}?.querySelector('.message-status.chat-error')?.textContent==='incomplete stream'`;
     await until(interrupted);

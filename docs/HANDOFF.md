@@ -144,9 +144,11 @@ live provider and MCP interoperability, and VPS acceptance remain owner checks.
 ## Pending
 
 - P0 runtime candidate on the #101 baseline. See [chat input and planning](SORA_BACKEND.md#chat-message-integrity)
-  and [stream diagnosis](GEMINI.md#diagnosing-an-incomplete-stream). Run the
-  release browser gate for draft overflow, Unicode, Reasoning mode and
-  interrupted replay. The original prompts, installed model selection and
+  and [stream diagnosis](GEMINI.md#diagnosing-an-incomplete-stream). The
+  [release browser gate](SORA_RELEASE_ACCEPTANCE.md#release-bound-offline-browser-gate)
+  checks draft overflow, interrupted replay and U+FEFF before `/kb` in all
+  three chat modes. Verify CI on the submitted head after owner approval.
+  The original prompts, installed model selection and
   live terminal sequence remain unverified. No rollout or provider spend.
 
 - Knowledge Base workflow hints in the web UI ([PR #16](https://github.com/ztrace054-x/My_Agent/pull/16)); document management is already available.

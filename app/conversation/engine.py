@@ -18,7 +18,7 @@ from app.security.redaction import redact_evidence
 from .providers import Control, ProviderFailure, configuration_failure
 from .operations import event
 from .reasoning import (
-    CLARIFY, CLARIFY_SKILL, ArtifactReview, RequestPlan, TurnPrompt, classify, is_research_request,
+    CLARIFY, CLARIFY_SKILL, ArtifactReview, RequestPlan, TurnPrompt, classify, command_text, is_research_request,
     is_skill_request, prepare, prompt_budget, skill_answer,
 )
 from .skill_execution import Journal
@@ -88,7 +88,7 @@ class Engine:
                 raise Problem(503, "draining")
             if self.pending:
                 raise Problem(503, "storage_recovery")
-            command = text.strip()
+            command = command_text(text)
             if not (is_skill_request(command) or local_reply(command) or command in {"/kb", "/research"}):
                 if reason := configuration_failure(p):
                     raise Problem(503, reason)
@@ -186,9 +186,10 @@ class Engine:
                 self.active.pop(ident)
 
     def recommend_provider(self, query, context_bytes, output_tokens):
-        plan = classify(query)
+        command = command_text(query)
+        plan = classify(command)
         calls = 2 if self.research_limits.steps > 1 else 1
-        complexity, capabilities, calls = requirements(plan, query, calls)
+        complexity, capabilities, calls = requirements(plan, command, calls)
         # Without a caller estimate this is only the request's byte floor.
         size = max(len(query.encode("utf-8")), context_bytes or 0) if calls else 0
         output = output_tokens if calls else 0
@@ -305,8 +306,8 @@ class Engine:
             # Keep slash-command routing and prior-turn fences independent of
             # surrounding whitespace, without changing the stored transcript.
             for row in history:
-                if row["role"] == "user" and row["text"].lstrip().startswith("/"):
-                    row["text"] = row["text"].strip()
+                if row["role"] == "user":
+                    row["text"] = command_text(row["text"])
             query = history[-1]["text"]
             if reply := local_reply(query):
                 terminal_text = reply

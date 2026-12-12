@@ -728,13 +728,18 @@ async function openChat(id?:string) {
   }
 }
 
+function slashCommand(text:string) {
+  // Match Python whitespace plus U+FEFF (already in JavaScript's \s).
+  return text.match(/^[\s\u001c-\u001f\u0085]*(\/[^\s\u001c-\u001f\u0085]*)/)?.[1];
+}
+
 function chatText(text:string) {
-  const command = text.trimStart();
-  if (/^\/skill(?:\s|$)/.test(command)) return text;
-  if (document.querySelector('[data-mode=research][aria-pressed=true]') && !/^\/research(?:\s|$)/i.test(command)) {
+  const command = slashCommand(text);
+  if (command === '/kb' || command === '/skill' || command === '/research') return text;
+  if (document.querySelector('[data-mode=research][aria-pressed=true]')) {
     return '/research '+text;
   }
-  if (document.querySelector('[data-mode=reasoning][aria-pressed=true]') && !command.startsWith('/')) {
+  if (document.querySelector('[data-mode=reasoning][aria-pressed=true]') && !command) {
     return 'Reason through this request and explain your conclusion briefly:\n\n'+text;
   }
   return text;
@@ -772,7 +777,7 @@ async function send() {
   try {
     // Classify standalone input before the Reasoning prefix changes its grammar.
     // Explicit slash commands and Research mode still use the model path.
-    if (!text.trimStart().startsWith('/') && await previewLookup(raw)) {
+    if (!slashCommand(text) && await previewLookup(raw)) {
       localLookup = true;
       setOrb('idle');
       return;

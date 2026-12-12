@@ -21,8 +21,20 @@ The JSON message route returns HTTP 400 with
 request body limit still returns HTTP 413. Accepted message text, including
 surrounding whitespace, is the value used for duplicate checks, SQLite
 history and the user bubble. Only the initial chat title takes the first
-64 characters. Slash commands ignore outer whitespace during routing.
-Existing prompt redaction and context budgets still apply.
+64 characters. Existing prompt redaction and context budgets still apply.
+
+For command routing, the browser and backend recognize whitespace and
+U+FEFF (a byte order mark sometimes present in pasted text). Explicit
+commands take precedence over Reasoning and Research prefixes. A leading
+U+FEFF before `/kb` must still select the knowledge base. A tab or other
+whitespace separator after `/kb` is valid. Without shared evidence, the
+reply reports insufficient evidence with zero provider calls.
+
+The engine uses the same command interpretation for admission, provider
+recommendations, dispatch and exclusion of past command turns from chat
+context. Use a literal space before arguments to `/skill` and `/research`.
+Other separators show usage help. Tool execution still requires the exact
+approved operation and conversation grant.
 
 ## Request orchestration
 
