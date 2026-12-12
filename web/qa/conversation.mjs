@@ -209,6 +209,30 @@ async function run() {
   assert.equal(messagePosts,beforeMemory);
   if (release) assert.equal((await release.attempts()).length, attemptsBeforeRemember);
 
+  if (release) {
+    const project = 'Could you please remember my fictional project is called Coral Finch, its programming language is Python, its budget is $500, and its objective is to sort books.';
+    await send(project);
+    await until("document.querySelector('#chat-status').textContent.includes('Saved privately')");
+    await send(project);
+    await until("document.querySelector('#chat-status').textContent.includes('Already saved')");
+    await send("I prefer lists but don't save this");
+    await until("document.querySelector('#chat-status').textContent.includes('Nothing was saved')");
+    await size(390,860);
+    await click('#new');
+    await enter('Coral Finch সম্পর্কে কী মনে আছে?');
+    await until("document.querySelector('#stream .msg.ai:last-child')?.textContent.includes('Language: Python. Budget: $500. Objective: to sort books.')");
+    await enter('মনে রাখো আমার প্রজেক্টের নাম Tulip, ভাষা Python, বাজেট ৫০০ টাকা, লক্ষ্য বই সাজানো।');
+    await until("document.querySelector('#chat-status').textContent.includes('Saved privately')");
+    const rows = (await release.api('memory/list',{project:'tulip'})).body.records;
+    assert.equal(rows.length,1);
+    assert.equal(rows[0].content,'Project: Tulip. Language: Python. Budget: ৫০০ টাকা. Objective: বই সাজানো.');
+    assert.equal(rows[0].share,0);
+    assert.equal(messagePosts,beforeMemory);
+    assert.equal((await release.attempts()).length, attemptsBeforeRemember);
+    await size(1366,860);
+    console.log('Private project save, duplicate, veto and narrow cross-chat recall passed');
+  }
+
   const preference = 'I prefer short headings, plain decimal labels, and tabular fixture summaries.';
   await click('#new');
   await send(preference);

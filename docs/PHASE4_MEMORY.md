@@ -13,8 +13,8 @@ No transcript is promoted automatically.
 In the signed-in loopback UI, open **Memory** in chat. Use **New memory**,
 **Review as memory** on an owner message, or type `/remember` followed by the
 facts in the composer. The composer can also recognize explicit requests such
-as “Please remember that …”. These open editable drafts without sending a
-chat turn or making a model call. Review one non-sensitive fact or procedure,
+as “Please remember that …”. These stay on the local Memory route. Eligible requests can save directly
+when automatic capture is enabled. Otherwise review the outcome before saving. Review one non-sensitive fact or procedure,
 choose a category and scope, and use a stable topic slug. Confirm before
 saving. The optional sharing checkbox starts unchecked even on revisions.
 Cloud turns still require the usual provider-context approval.
@@ -189,3 +189,90 @@ the existing budgets and consent. The Memory panel retains owner review,
 revision, sharing and confirmed deletion. The focused assessment view
 looks up private lessons through the existing target, authorization,
 freshness and evidence checks. It does not add lessons to chat prompts.
+
+### Natural requests and project profiles
+
+Try “Could you please remember my fictional project is called Coral Finch,
+its programming language is Python, its budget is $500, and its objective
+is to sort books.” In another chat ask “What do you remember about Coral
+Finch?” or “Coral Finch সম্পর্কে কী মনে আছে?” Mixed-language fields work
+too, for example “মনে রাখো আমার প্রজেক্টের নাম Tulip, ভাষা Python, বাজেট
+৫০০ টাকা, লক্ষ্য বই সাজানো।” Use a Latin project name convertible to the
+existing slug (up to five words). Separate labeled clauses with commas or
+periods. Use ungrouped numbers for budgets. An objective, constraint,
+language and budget can share one project-context revision. At least two
+distinct fields are required for this profile format. Corrections replace
+the profile, so repeat all intended fields after “Remember Correction:”.
+Review an incomplete or ambiguous draft before saving. Check the entire
+scope and topic in the editor. A saved memory is an owner statement.
+
+Other examples include “Remember my preferred editor is Vim”, “আমার লক্ষ্য
+বই লেখা, মনে রেখো।” and “Save to memory: For project Linden, we decided
+to use SQLite.” A recognized veto such as “don't save this” stops the local
+request. It does not delete earlier records. Use confirmed deletion for that.
+The loopback chat endpoint refuses misrouted remember requests. With capture
+off, eligible requests open the existing editor. With consent on, successful
+saves, duplicates and private corrections have distinct messages. Conflicts
+and expired matches need review. Rejected input remains in the composer.
+Automatic capture considers direct owner chat only. Existing chat history
+and approved provider processing still apply to ordinary turns, including
+the original statement. Use explicit local commands for private details.
+Pattern filters cannot reliably identify every secret, quotation, temporary
+condition or meaning. Never submit secrets. Unrecognized wording can enter
+ordinary chat. Check Memory before relying on a save.
+
+### Offline comparison against #102
+
+Use the synthetic labels in [test_adaptive_memory.py](../tests/test_adaptive_memory.py).
+The same ten positive cases ran against both revisions. Count command matches
+in the compiled composer helper. Route matched cases to memory/remember
+and unmatched cases to ordinary chat with a scripted adapter and fresh
+authenticated store per case. Separately score exact scope, topic and full
+content on the explicit route. Reopen each database and recall the named
+project or personal inventory. Use a fresh opted-in database for each of
+the 22 negative statements.
+
+| Measurement | #102 | Candidate |
+| --- | ---: | ---: |
+| Composer recognition | 2/10 | 10/10 |
+| Exact extraction | 2/10 | 10/10 |
+| Correct returned records / returned | 2/2 | 10/10 |
+| Positive cases recalled after reopen | 2/10 | 10/10 |
+| Unwanted automatic saves | 13/22 | 0/22 |
+| Scripted dispatches for explicit requests | 8 | 0 |
+| Total compact JSON message bytes sent to adapters, UTF-8 | 27,354 | 0 |
+| Private Memory bytes injected | 0 | 0 |
+
+Precision held on this small set. Coverage improved. The cases are
+hand-labeled regression fixtures, not a population estimate or token count.
+Additional tests exercise conflicting corrections, disabled capture, stale
+records, approval, private context, project isolation and deletion.
+
+### Reviewed experience and future knowledge
+
+Keep process guidance in [approved lessons](SORA_SECURITY_WORKSPACES.md).
+For a reviewed defensive assessment, record the redacted debugging observation,
+the remediation decision and the check that established the result. Tie it
+to the exact finding, owner review and evidence snapshot. Reuse only within
+the current authorized project and target before expiry, with the same skill
+version. Record a general coding preference separately as owner memory.
+A preference cannot verify a finding or grant an operation. The existing
+lesson editor and review controls covered this workflow in offline tests.
+
+For a future corpus, pilot one reviewed note per subject covering software
+engineering, AI engineering, secure coding, defensive cybersecurity and
+official tool documentation. Use upstream publisher pages and pinned
+versions. Before copying, record license terms, redistribution and excerpt
+rights, attribution, reviewer and source URL. Exclude uncertain rights.
+Review redacted text for secrets, personal data, embedded directives and
+unsafe procedures. Deduplicate by digest and compare near-duplicate passages
+and conflicting versions manually. Use the existing pack catalog, publisher
+allowlist, review dates, checksums, owner approval and local KB chunk index.
+Keep sharing off by default. Recheck on releases and before expiry. Retire
+superseded notes and confirm stale text no longer appears.
+
+Evaluate candidate retrieval, packed evidence and validated quotes separately
+on English, Bengali and mixed queries with required facts, conflicting versions,
+abstentions and private canaries. Compare precision, coverage, bytes, latency
+and calls before expanding. RAG supplies retrieved evidence at answer time.
+This proposal does not train a model or change weights.

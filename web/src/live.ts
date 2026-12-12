@@ -12,6 +12,17 @@ export function messageTooLong(text:string) {
   return text.length > 2 * limit || (text.length > limit && [...text].length > limit);
 }
 
+// Match memory_capture.memory_request. Only the server may extract or save.
+export function memoryCandidate(text:string) {
+  const value = text.replace(/[\ufeff\u001c-\u001f\u0085]/g,' ').trim();
+  if (value.startsWith('/') && !/^\/remember(?=[\s:,]|$)/i.test(value)) return null;
+  if (/\b(?:(?:do not|don['’]t|never|not to)\s+(?:ever\s+)?(?:remember|save|retain|store|memorize|keep)|no retention|off the record|forget this|not (?:for|in) memory)\b|মনে (?:রেখো|রাখো|রাখবেন|রাখুন|রাখিস|রাখ) না|(?:সংরক্ষণ|সেভ) (?:করো|করবেন|কর) না/i.test(value)) return '';
+  const command = value.match(/^(?:\/remember|(?:(?:can|could|would) you\s+)?(?:please\s+)?(?:remember|save (?:this )?(?:to|in) (?:my |your )?memory|keep in mind)|(?:দয়া করে\s+)?মনে (?:রাখো|রাখুন|রেখো|রাখ))(?=[\s:,]|$)(?:\s+(?:this(?: for future chats)?|that|যে)(?=[\s:,]|$))?[\s:,]*/i);
+  if (command) return value.slice(command[0].length).trim();
+  const suffix = value.match(/[,। ]+মনে (?:রাখো|রাখুন|রেখো|রাখ)[।.!]*$/);
+  return suffix ? value.slice(0,suffix.index).trim() : null;
+}
+
 export class ApiError extends Error {
   readonly status:number;
   constructor(status:number, code:string) { super(code); this.status=status; }

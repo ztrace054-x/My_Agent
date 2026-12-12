@@ -4,7 +4,7 @@ from contextlib import closing, contextmanager
 import os
 from .task_planner import TaskPlanner
 from .memory import Memory
-from .memory_capture import capture
+from .memory_capture import capture, memory_request
 from .knowledge import Knowledge
 from .evidence import INSUFFICIENT, knowledge_answer
 from .defensive_intelligence import answer as defensive_answer
@@ -84,6 +84,8 @@ class Engine:
             p = self.router.provider
             if mid := self.store.lookup(cid, request, text):
                 return mid
+            if self.local_memory_capture and memory_request(text) is not None:
+                raise Problem(409, "memory_requires_local_route")
             if self.draining:
                 raise Problem(503, "draining")
             if self.pending:

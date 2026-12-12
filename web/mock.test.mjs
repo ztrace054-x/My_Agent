@@ -31,3 +31,17 @@ test('separate messages generate identical deterministic replies',async()=>{
  }
  assert.equal(await example(),await example());
 });
+
+import {memoryCandidate} from './dist/live.js';
+test('local memory commands preserve project scope and do not intercept other commands',()=>{
+  for (const prefix of ['Please remember that ', 'Could you please remember ', 'Save to memory: ',
+                       'মনে রাখো ', 'মনে রাখুন যে ', '\ufeff\u0085/remember\t']) {
+    assert.equal(memoryCandidate(prefix+'project Tulip'), 'project Tulip');
+  }
+  assert.equal(memoryCandidate('আমার লক্ষ্য বই লেখা, মনে রেখো।'),'আমার লক্ষ্য বই লেখা');
+  assert.equal(memoryCandidate("I prefer lists but don't save this"),'');
+  for (const text of ['What do you remember about Tulip?', '/kb remember me','/skill remember',
+                      'I remember Tulip', 'remembering Tulip','/research do not remember']) {
+    assert.equal(memoryCandidate(text),null);
+  }
+});

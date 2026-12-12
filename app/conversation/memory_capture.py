@@ -2,19 +2,94 @@
 
 import hashlib
 import re
+import unicodedata
 from datetime import datetime, timedelta, timezone
 
 from app.security.redaction import redact_evidence
 
-from .memory import IDENT, PROJECT_SCOPE, WORKSPACE_ID, prompt_scope, validate_text, words
+from .memory import IDENT, SECRET, PROJECT_SCOPE, WORKSPACE_ID, prompt_scope, validate_text, words
 
-REMEMBER = re.compile(r"^(?:/remember(?=\s|$)|(?:please )?remember(?:(?: this(?: for future chats)?)?\s*:| that\s+))", re.I)
+# Keep these routing cues paired with memoryCandidate in web/src/live.ts.
+REMEMBER = re.compile(
+    r"^(?:/remember|(?:(?:can|could|would) you\s+)?(?:please\s+)?"
+    r"(?:remember|save (?:this )?(?:to|in) (?:my |your )?memory|keep in mind)|"
+    r"(?:দয়া করে\s+)?মনে (?:রাখো|রাখুন|রেখো|রাখ))(?=[\s:,]|$)"
+    r"(?:\s+(?:this(?: for future chats)?|that|যে)(?=[\s:,]|$))?[\s:,]*", re.I)
+SUFFIX = re.compile(r"[,। ]+মনে (?:রাখো|রাখুন|রেখো|রাখ)[।.!]*$")
+VETO = re.compile(
+    r"\b(?:(?:do not|don['’]t|never|not to)\s+(?:ever\s+)?(?:remember|save|retain|store|memorize|keep)"
+    r"|no retention|off the record|forget this|not (?:for|in) memory)\b|মনে (?:রেখো|রাখো|রাখবেন|রাখুন|রাখিস|রাখ) না|"
+    r"(?:সংরক্ষণ|সেভ) (?:করো|করবেন|কর) না", re.I)
+
+
+def memory_request(text):
+    """None means ordinary chat. Route refusals locally even with capture off."""
+    text = text.replace("\ufeff", " ").strip()
+    if text.startswith("/") and not REMEMBER.match(text):
+        return None
+    if VETO.search(text):
+        return ""
+    if command := REMEMBER.match(text):
+        return text[command.end():].strip()
+    if suffix := SUFFIX.search(text):
+        return text[:suffix.start()].strip()
+    return None
+
+
+# One versioned profile prevents partial saves and mixed revisions.
+PROFILE = (
+    r"(?:(?:my|our|the|I have a) )?(?:fictional )?project(?: name)?(?: is called| is named| is| called| named)?"
+    r"|(?:আমার |আমাদের )?(?:প্রজেক্ট|প্রকল্প)(?:ের নাম)?"
+)
+LABELS = {
+    "Language": r"(?:programming )?language|uses|is written in|written in|ভাষা|প্রোগ্রামিং ভাষা",
+    "Budget": r"budget|বাজেট",
+    "Objective": r"objective|goal|উদ্দেশ্য|লক্ষ্য",
+    "Constraint": r"constraint|সীমাবদ্ধতা",
+}
+
+
+def project_profile(text):
+    parts = re.split(r"[,;\n।]\s*|\.\s+", text.rstrip(".।"))
+    parts[:1] = re.split(r"\s+(?=uses |is written in )", parts[0], maxsplit=1, flags=re.I)
+    if not 3 <= len(parts) <= 5:
+        return None
+    name = re.fullmatch(rf"(?:{PROFILE})(?:\s*:\s*|\s+)([a-z0-9][a-z0-9 -]{{0,63}})", parts[0], re.I)
+    if not name or re.search(r"\b(?:is|and|with|uses|budget|objective|language|project)\b", name[1], re.I):
+        return None
+    slug = project_slug(name[1])
+    if not slug or len(slug.split("-")) > 5:
+        return None
+    values = {}
+    for part in parts[1:]:
+        for field, label in LABELS.items():
+            match = re.fullmatch(rf"(?:(?:and|এবং) )?(?:(?:its|it|the|our|এর) )?(?:{label})(?: is)?(?:\s*:\s*|\s+)(.+)", part, re.I)
+            if match:
+                if field in values or not match[1].strip():
+                    return None
+                values[field] = match[1].strip()
+                break
+        else:
+            return None
+    if "Budget" in values and not re.fullmatch(
+            r"(?:[$€£৳]|(?:USD|BDT) )?\d{1,7}(?:\.\d{1,2})?(?: (?:USD|BDT|টাকা|dollars))?", values["Budget"], re.I):
+        return None
+    if "Language" in values and not re.fullmatch(r"[\w#+. -]{1,32}", values["Language"]):
+        return None
+    fields = " ".join(f"{key}: {values[key]}." for key in LABELS if key in values)
+    return slug, f"Project: {name[1]}. {fields}"
+
+
 NAMED = re.compile(r"^for project ([\w -]{1,64}),\s*", re.I)
 PROJECT_NOTE = re.compile(
     r"(?:- )?project: *([\w -]{1,64})\n(?:- )?objective: *([^\n]+)\n(?:- )?constraint: *([^\n]+)",
     re.I,
 )
 FIELDS = (
+    (re.compile(r"^(?:আমি .+ পছন্দ করি[।.!]*$|আমার পছন্দ\s+\S|my preference is\s+\S)", re.I), "preference", "preference"),
+    (re.compile(r"^(?:আমার|আমাদের) লক্ষ্য\s+\S"), "goal", "goal"),
+    (re.compile(r"^(?:আমরা সিদ্ধান্ত নিয়েছি|আমাদের সিদ্ধান্ত|our decision is)\s+\S", re.I), "decision", "decision"),
+    (re.compile(r"^(?:আমাদের সীমাবদ্ধতা|my constraint is)\s+\S", re.I), "project", "constraint"),
     (re.compile(r"^my preferred (?:response |reply )?language is\s+\S", re.I), "preference", "language"),
     (re.compile(r"^my (?:preferred )?editor is\s+\S", re.I), "preference", "editor"),
     (re.compile(r"^my (?:preferred )?test runner is\s+\S", re.I), "personal", "test-runner"),
@@ -34,6 +109,25 @@ TEMPORARY = re.compile(r"\b(?:today|tomorrow|tonight|temporarily|right now|this 
 EXPERIENCE = re.compile(r"\b(?:verified|confirmed|reproduced|proved|demonstrated|observed|learned)\b", re.I)
 
 
+UNSAFE = re.compile(
+    r"\b(?:tokens?|pin|otp|passcode|bank|address|passport|phone|ssn|dob|date of birth|medical|"
+    r"diagnosis|health|prescription|salary|vulnerab\w*|exploited|compromised|breach|CVE-\d+|"
+    r"assistant|system|user|document|transcript|pasted|quoted|hypothetical|imagine|if|maybe|"
+    r"email|birthday|cookie|jwt|session id|security finding|is secure|is insecure|"
+    r"allergy|allergic|medication|diabetes|religion|political|national id|home location|"
+    r"just now|currently|suppose|example|pretend|sample text|until|for this|this month|"
+    r"might|temporary|for now|this chat|this session|this time|only once)\b|"
+    r"পাসওয়ার্ড|পাসওয়ার্ড|টোকেন|গোপন|ফোন|ঠিকানা|ব্যাংক|স্বাস্থ্য|রোগ|যদি|আজ|আগামীকাল|এখন|সাময়িক|"
+    r"যাচাই|দুর্বলতা|নিশ্চিত|[<>]|(?:^|\s)>", re.I)
+
+
+def excluded(text):
+    text = unicodedata.normalize("NFKC", text).replace("\ufeff", " ")
+    return (SENSITIVE.search(text) or TEMPORARY.search(text) or EXPERIENCE.search(text)
+            or UNSAFE.search(text) or VETO.search(text) or SECRET.search(text)
+            or redact_evidence(text) != text)
+
+
 def project_slug(label):
     slug = "-".join(label.lower().replace("-", " ").split())
     return slug if IDENT.fullmatch(slug) and not WORKSPACE_ID.fullmatch(slug) else None
@@ -41,14 +135,19 @@ def project_slug(label):
 
 def candidate(text, *, explicit=False):
     """Return a typed owner statement or decline uncertain/transient input."""
-    text = text.strip()
+    text = unicodedata.normalize("NFKC", text).strip()
     if len(text) > 700 or not text or "?" in text:
         return None
-    command = REMEMBER.match(text)
-    if explicit and not command:
+    free_note = re.match(r"^(?:/remember(?=\s|$)|(?:please )?remember(?: that\s|(?: this(?: for future chats)?)?\s*:))", text, re.I)
+    request = memory_request(text)
+    if (request is not None) != explicit:
         return None
-    if command:
-        text = text[command.end():].strip()
+    if explicit:
+        text = request
+    if not text or excluded(text) or re.match(r"^(?:when|whether|how|what|why|who)\b", text, re.I):
+        return None
+    if not explicit and ("\n" in text or "fictional" in text.casefold()):
+        return None
     correction = text.casefold().startswith("correction:")
     if correction:
         text = text[len("correction:"):].strip()
@@ -56,8 +155,17 @@ def candidate(text, *, explicit=False):
     if project is None or WORKSPACE_ID.fullmatch(project):
         return None
     text = re.sub(PROJECT_SCOPE, " ", text, flags=re.I).strip()
-    structured = PROJECT_NOTE.fullmatch(text) if command else None
-    if structured:
+    structured = PROJECT_NOTE.fullmatch(text) if explicit else None
+    if not structured and re.match(rf"^(?:{PROFILE})(?=[\s:])", text, re.I) and not re.match(
+            r"^project (?:objective|constraint) is ", text, re.I):
+        if not explicit and not re.match(r"^(?:my |our |আমার |আমাদের )", text, re.I):
+            return None
+        profile = project_profile(text)
+        if not profile or (project and project != profile[0]):
+            return None
+        project, text = profile
+        structured = True
+    elif structured:
         name = project_slug(structured[1])
         if not name or (project and project != name):
             return None
@@ -69,12 +177,11 @@ def candidate(text, *, explicit=False):
             return None
         project = name
         text = text[named.end():]
-    if (not text or "@project:" in text.casefold() or SENSITIVE.search(text)
-            or TEMPORARY.search(text) or EXPERIENCE.search(text) or redact_evidence(text) != text):
+    if not text or "@project:" in text.casefold():
         return None
     # Capture one statement, never fenced material, a pasted transcript,
     # or several instructions in a single automatically retained record.
-    if "`" in text or "\n" in text or (not structured and re.search(r"[.!;]\s+\S", text)):
+    if "`" in text or "\n" in text or (not structured and re.search(r"[.!;।]\s+\S", text)):
         return None
     try:
         content = validate_text(text)
@@ -84,13 +191,15 @@ def candidate(text, *, explicit=False):
     if not terms:
         return None
     if structured:
+        if len(content.encode()) > 800:
+            return None
         return "project", project, "project-context", content, correction
     for cue, category, topic in FIELDS:
         if cue.match(content):
             if not project and category == "decision":
                 return None
             return category if project or category != "project" else "personal", project, topic, content, correction
-    if not command or correction:
+    if not explicit or correction or not free_note:
         return None
     digest = hashlib.sha256(content.casefold().encode()).hexdigest()[:12]
     return "project" if project else "personal", project, "note-" + digest, content, False
@@ -104,6 +213,8 @@ def capture(memory, text, *, explicit=False):
         return "disabled"
     category, project, topic, content, correction = parsed
     old = memory.topic_record(category, project, topic)
+    if old and old["expires"] and old["expires"] <= datetime.now(timezone.utc).isoformat():
+        return "review"
     if old and old["normalized"] == content.casefold():
         return "existing"
     if (old and not correction) or (correction and not old):
@@ -112,8 +223,7 @@ def capture(memory, text, *, explicit=False):
     try:
         memory.save(category, project, topic, content, confirmed=True, automatic=True,
                     expires=(datetime.now(timezone.utc) + timedelta(days=90)).isoformat(), **revision)
-    except ValueError as error:
-        if str(error).startswith("Duplicate content"):
-            return "existing"
+    except ValueError:
+        # A uniqueness conflict may be a different value or an expired record.
         return "review"
     return "updated" if old else "saved"

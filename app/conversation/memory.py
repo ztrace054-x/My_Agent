@@ -182,7 +182,7 @@ class Memory:
     def topic_record(self, category, project, topic):
         with self.tx(False) as db:
             row = db.execute(
-                "SELECT id,version,normalized FROM owner_memories WHERE owner=? AND category=? AND project=? AND topic=?",
+                "SELECT id,version,normalized,expires FROM owner_memories WHERE owner=? AND category=? AND project=? AND topic=?",
                 (self.owner, category, project, topic),
             ).fetchone()
             return dict(row) if row else None
