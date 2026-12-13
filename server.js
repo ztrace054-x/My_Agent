@@ -1,8 +1,10 @@
 const express = require("express");
 const cors = require("cors");
 const { Pool } = require("pg");
+const rateLimit = require("express-rate-limit");
 
 const app = express();
+app.set("trust proxy", 1);
 app.use(cors({ origin: "*" }));
 app.use(express.json({ limit: "1mb" }));
 
@@ -49,7 +51,7 @@ app.get("/api/data", async (_req, res) => {
   }
 });
 
-app.post("/api/data", async (req, res) => {
+app.post("/api/data", rateLimit({ windowMs: 10 * 60 * 1000, limit: 20, standardHeaders: "draft-7", legacyHeaders: false, message: { error: "Too many updates. Try again later." } }), async (req, res) => {
   try {
     const incoming = req.body && req.body.records;
     if (!Array.isArray(incoming) || incoming.length < 1 || incoming.length > 500) {
