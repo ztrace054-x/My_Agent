@@ -17,10 +17,10 @@ export function memoryCandidate(text       ) {
   const value = text.normalize('NFC').replace(/[\ufeff\u001c-\u001f\u0085]/g,' ').trim();
   if (value.startsWith('/') && !/^\/remember(?=[\s:,]|$)/i.test(value)) return null;
   const compact = value.replace(/\s+/g,' ');
-  const veto = /\b(?:(?:not|don['’]t|didn['’]t|shouldn['’]t|never|no need|no permission)\s+(?:(?:want you to|want (?:this|it|that)(?: to be)?|to|to be|consent to)\s+)?(?:ever\s+)?(?:remember(?:ed|ing)?|sav(?:e[ds]?|ing)|retain(?:ed|ing)?|stor(?:e[ds]?|ing)|memorize|keep|record|log|(?:add|put)\b[^.!?\n]{0,48}\bmemory)|no retention|no memory please|off the record|forget (?:this|that|it)|without saving|without storing|not (?:for|in) memory|keep this between us)\b/i;
+  const veto = /\b(?:(?:not|don['’]t|didn['’]t|shouldn['’]t|never|no need|no permission)\s+(?:(?:want you to|want (?:this|it|that)(?: to be)?|to|to be|consent to)\s+)?(?:ever\s+)?(?:remember(?:ed|ing)?|sav(?:e[ds]?|ing)|retain(?:ed|ing)?|stor(?:e[ds]?|ing)|persist(?:ed|ing)?|memorize|keep|record|log|(?:add|put|write)\b[^.!?\n]{0,48}\bmemory)|no retention|no memory please|off the record|forget (?:this|that|it)|without saving|without storing|not (?:for|in) memory|keep this between us)\b/i;
   const bengaliVeto = /মনে\s+(?:(?:রেখো|রেখ|রাখো|রাখবেন|রাখুন|রাখিস|রাখ|রাখবে|রাখতে হবে)\s+না|রাখার দরকার নেই)|(?:সংরক্ষণ|সেভ|save|store|remember)\s+(?:(?:করো|করবেন|কর|করুন|করবে)\s+)?না/i;
   if (veto.test(compact) || bengaliVeto.test(compact)) return '';
-  const command = value.match(/^(?:\/remember|(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:remember|save\s+(?:this\s+)?(?:to|in)\s+(?:(?:my|your)\s+)?memory|keep\s+in\s+mind)|(?:দয়া করে\s+)?মনে\s+(?:রাখো|রাখুন|রেখো|রাখ))(?=[\s:,]|$)(?:\s+(?:this(?: for future chats)?|that|যে)(?=[\s:,]|$))?[\s:,]*/i);
+  const command = value.match(/^(?:\/remember|(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:remember|(?:save|store)\s+(?:(?:this|the following)\s+(?:project (?:details|information|profile)\s+)?)?(?:to|in|into)\s+(?:(?:my|your)\s+)?(?:persistent\s+)?memory|keep\s+in\s+mind)|(?:দয়া করে\s+)?মনে\s+(?:রাখো|রাখুন|রেখো|রাখ))(?=[\s:,]|$)(?:\s+(?:this(?: for future chats)?|that|যে)(?=[\s:,]|$))?[\s:,]*/i);
   if (command) return value.slice(command[0].length).trim();
   const suffix = value.match(/[,। ]+মনে\s+(?:রাখো|রাখুন|রেখো|রাখ)[।.!]*$/);
   return suffix ? value.slice(0,suffix.index).trim() : null;

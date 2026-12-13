@@ -52,6 +52,8 @@ let busy = false;
 let sending = false;
 let switching = false;
 let request                                           = null;
+// In-memory only. The empty key belongs to the unsent new conversation.
+const drafts = new Map                                               ();
 let historyOffset = 0;
 let moreChats = false;
 
@@ -201,6 +203,7 @@ function projectReviewText(result              ) {
 
 async function localMemoryRequest(text       , candidate            , recall            , projectReview        ) {
   const status = $('chat-status');
+  const submitted = input.value;
   let recalled = false;
   chatStatus();
   setOrb('processing',projectReview ? 'Checking recorded project work' : 'Checking local memory');
@@ -226,27 +229,34 @@ async function localMemoryRequest(text       , candidate            , recall    
       const result = await api('memory/remember',{text});
       if (result.status === 'disabled' || result.status === 'review') {
         const reason = result.status === 'disabled' ? 'Automatic memory is off.' : 'Review required.';
-        openMemory(candidate ?? '',input.value,result.draft ?? undefined,reason+' Nothing was saved.');
+        chatStatus(reason+' Nothing was saved.');
+        openMemory(candidate ?? '',submitted,result.draft ?? undefined,reason+' Nothing was saved.');
         return;
       }
-      if (!['existing','updated','saved'].includes(result.status)) {
-        status.textContent = 'Nothing was saved. Check retention instructions and remove sensitive or temporary details.';
+      if (result.status === 'rejected') {
+        chatStatus(candidate === '' ? 'Nothing was saved. Check the request and any instructions against saving.'
+          : 'Nothing was saved. Check for sensitive, quoted or temporary details.',true);
         return;
       }
-      status.textContent = result.status === 'existing' ? 'Already saved locally.'
+      if (!['existing','updated','saved'].includes(result.status)) throw new Error('Unconfirmed memory write');
+      const outcome = result.status === 'existing' ? 'Already saved locally.'
         : result.status === 'updated' ? 'Private memory updated.' : 'Saved privately.';
+      chatStatus(outcome + (result.project ? ' Project '+result.project+'.' : '')
+        + (result.version ? ' Revision '+result.version+'.' : ''));
     }
-    if (input.value.trim() === text) input.value = '';
+    if (input.value === submitted) input.value = '';
   } catch(error) {
     const message = projectReview && error instanceof ApiError && error.message === 'explicit_project_required'
       ? 'Enter one exact project slug or workspace ID.' : describe(error);
-    chatStatus(message,true);
+    chatStatus(candidate !== null
+      ? 'Could not verify local storage. Check Memory before retrying.'
+      : message,true);
   } finally {
     if ($('v-chat').dataset.orbState === 'processing') setOrb('idle');
     busy = false;
     if (recalled) renderChat();
     else syncChat();
-    if (projectReview && !$('v-chat').hidden && document.activeElement === document.body) input.focus();
+    if (!$('v-chat').hidden && !memoryDialog.open && !voice.capturing) input.focus();
   }
 }
 
@@ -307,8 +317,9 @@ function renderProvider(selection        ) {
   select.disabled = switching || !choices.length;
   $('modelName').textContent = provider?.model || 'Provider unavailable';
   if (provider?.state && provider.state !== 'LIVE') $('modelName').append(' · '+provider.state);
-  $('model-control').title = 'Models: '+$('modelName').textContent;
-  $('model-control').setAttribute('aria-label','Models, '+$('modelName').textContent);
+  const hint = provider?.state === 'DISCONNECTED' ? ' · Configured. Connection untested.' : '';
+  $('model-control').title = 'Models: '+$('modelName').textContent+hint;
+  $('model-control').setAttribute('aria-label','Models, '+$('modelName').textContent+hint);
   syncChat();
 }
 
@@ -706,10 +717,15 @@ async function openChat(id        ) {
   let resumed = false;
   try {
     const selected                   = id ? await api('conversations/'+id) : null;
+    if (current?.id !== id) {
+      if (input.value) drafts.set(current?.id ?? '', {text:input.value, pending:request});
+      const draft = drafts.get(id ?? '');
+      drafts.delete(id ?? '');
+      input.value = draft?.text ?? '';
+      request = draft?.pending ?? null;
+    }
     if (!id || current?.id !== id) localTurns = [];
     current = selected;
-    request = null;
-    input.value = '';
     window.soraShow('chat');
     renderChat();
     const running = current?.messages.find(message=>message.state==='streaming');
@@ -836,7 +852,7 @@ input.addEventListener('input',()=>{
 input.addEventListener('keydown',event=>{
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
-    void send();
+    if (!event.repeat) void send();
   }
 });
 $('send').onclick = ()=>void send();
@@ -875,7 +891,8 @@ $('delete-chat').onclick = async ()=>{
       current = null;
       localTurns = [];
       request = null;
-      input.value = '';
+      input.value = drafts.get('')?.text ?? '';
+      drafts.delete('');
       chatStatus();
       setOrb('idle');
     }
@@ -1423,6 +1440,7 @@ function openMemory(candidate='', composerDraft        , proposal               
       }
       editor.replaceChildren();
       notice.remove();
+      if (composerDraft !== undefined) chatStatus('Memory saved.');
       const saved = node('p','Memory saved.');
       saved.setAttribute('role','status');
       editor.append(saved);

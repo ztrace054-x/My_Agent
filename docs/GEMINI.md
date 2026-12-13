@@ -1,5 +1,11 @@
 # Gemini provider
 
+A configured Gemini provider starts as `DISCONNECTED` after restart.
+The header has no connection result yet. A model attempt can change the
+state to `CONNECTED` or `ERROR`. Missing configuration has a separate
+`NOT CONFIGURED` state. Local Memory save and recall need no model attempt.
+
+
 The running Groq release always constructed GroqFree, ignoring GEMINI_API_KEY.
 Select explicitly with MY_AGENT_PROVIDER=Gemini. Set GEMINI_API_KEY privately in
 that server process. MY_AGENT_MODEL defaults to gemini-2.5-flash and may select

@@ -313,3 +313,8 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   Independent review added Bengali spelling variants, indirect refusals,
   ambiguous fields, transaction rollback and expiry at write time.
   Run `tests/test_adaptive_memory.py` and the authenticated release gate.
+
+- [Multiline project memory](PHASE4_MEMORY.md#multiline-project-requests)
+  accepts labeled English profiles with bounded verification requests.
+  Check committed content before acknowledging a save, keep unsent drafts
+  scoped to their chats and exercise disconnected Enter and Send in Chrome.
