@@ -197,13 +197,11 @@ function memoryReceipt(answer       , failed=false, detail='') {
   chatStatus(answer,failed);
   localTurns.push({after:current?.messages.at(-1)?.id ?? null,question:'Local memory request',
     answer:answer+detail,recall:true});
-  renderChat();
 }
 
 async function localMemoryRequest(text       , candidate            , recall            , projectReview        ) {
   const status = $('chat-status');
   const submitted = input.value;
-  let recalled = false;
   chatStatus();
   setOrb('processing',projectReview ? 'Checking recorded project work' : 'Checking local memory');
   busy = true;
@@ -212,7 +210,6 @@ async function localMemoryRequest(text       , candidate            , recall    
     if (projectReview) {
       const result               = await api('productivity/review',{query:text});
       localTurns.push({after:current?.messages.at(-1)?.id ?? null,question:text,answer:projectReviewText(result),recall:true});
-      recalled = true;
     } else if (recall !== null) {
       if (!recall) {
         status.textContent = 'Ask what you remember about a topic or project.';
@@ -223,7 +220,6 @@ async function localMemoryRequest(text       , candidate            , recall    
         || 'No matching current memory was found locally.';
       localTurns.push({after:current?.messages.at(-1)?.id ?? null,question:text,answer,recall:true});
       status.textContent = '';
-      recalled = true;
     } else {
       const result = await api('memory/remember',{text});
       if (result.status === 'disabled' || result.status === 'review') {
@@ -255,8 +251,8 @@ async function localMemoryRequest(text       , candidate            , recall    
   } finally {
     if ($('v-chat').dataset.orbState === 'processing') setOrb('idle');
     busy = false;
-    if (recalled) renderChat();
-    else syncChat();
+    // History buttons inherit busy when rendered. Restore navigation on every outcome.
+    renderChat();
     if (!$('v-chat').hidden && !memoryDialog.open && !voice.capturing) input.focus();
   }
 }
@@ -1441,7 +1437,10 @@ function openMemory(candidate='', composerDraft        , proposal               
       }
       editor.replaceChildren();
       notice.remove();
-      if (composerDraft !== undefined) memoryReceipt('Memory saved.');
+      if (composerDraft !== undefined) {
+        memoryReceipt('Memory saved.');
+        renderChat();
+      }
       const saved = node('p','Memory saved.');
       saved.setAttribute('role','status');
       editor.append(saved);

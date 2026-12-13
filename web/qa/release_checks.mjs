@@ -158,6 +158,7 @@ export function releaseChecks(stage, driver) {
     await outcome('Could not verify local storage');
     assert.equal(await js(draft+'.value'),atlas);
     await js('window.restoreMemory()');
+    assert.equal(await js("document.querySelector('#list .item').disabled"),false);
     await click('#list .item');
     await until(ready);
     assert.equal(await js(active),title);
