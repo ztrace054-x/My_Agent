@@ -1,4 +1,4 @@
-import {api, ApiError, endSession, follow, messageTooLong, requestId, sessionSignal} from './live.js';
+import {api, ApiError, endSession, follow, memoryCandidate, messageTooLong, requestId, sessionSignal} from './live.js';
 
 import {ChatVoice} from './voice.js';
 
@@ -143,13 +143,11 @@ function chatStatus(text='', error=false) {
 
 const localMemory = location.protocol === 'http:' && ['localhost','127.0.0.1'].includes(location.hostname);
 
-function memoryCandidate(text       ) {
-  const command = text.match(/^(?:\/remember(?=\s|$)|(?:please\s+)?remember(?:(?:\s+this(?:\s+for\s+future\s+chats)?)?\s*:|\s+that\s+))/i);
-  return command ? text.slice(command[0].length).trim() : null;
-}
-
 function recallQuery(text       ) {
   if (/^(?:what are|list) my (?:saved )?preferences[.!?]*$/i.test(text.replace(/\s+/g,' '))) return text;
+  if (/^আমার (?:পছন্দগুলো|লক্ষ্যগুলো) (?:কী|দেখাও)[।!?]*$/.test(text)) return text;
+  const bengali = text.normalize('NFC').match(/^(.+?) (?:সম্পর্কে|নিয়ে) (?:তোমার )?(?:কী|কি) মনে আছে[?।]*$/);
+  if (bengali && !slashCommand(text)) return bengali[1].replace(/^(?:প্রকল্প|প্রজেক্ট) /,'project ');
   const prefix = text.match(/^(?:\/recall(?=\s|$)|what do you remember about\s+)/i);
   return prefix ? text.slice(prefix[0].length).trim() : null;
 }
@@ -227,7 +225,12 @@ async function localMemoryRequest(text       , candidate            , recall    
     } else {
       const result = await api('memory/remember',{text});
       if (result.status === 'disabled' || result.status === 'review') {
-        openMemory(candidate ?? '',input.value,result.draft ?? undefined);
+        const reason = result.status === 'disabled' ? 'Automatic memory is off.' : 'Review required.';
+        openMemory(candidate ?? '',input.value,result.draft ?? undefined,reason+' Nothing was saved.');
+        return;
+      }
+      if (!['existing','updated','saved'].includes(result.status)) {
+        status.textContent = 'Nothing was saved. Check retention instructions and remove sensitive or temporary details.';
         return;
       }
       status.textContent = result.status === 'existing' ? 'Already saved locally.'
@@ -749,7 +752,7 @@ async function send() {
   if (busy || switching || voice.capturing || !input.value.trim()) return;
   const raw = input.value.trim();
   const candidate = localMemory ? memoryCandidate(raw) : null;
-  const recall = localMemory ? recallQuery(raw) : null;
+  const recall = localMemory && candidate === null ? recallQuery(raw) : null;
   const projectReview = projectReviewQuery(raw);
   const local = candidate !== null || recall !== null || projectReview;
   const text = local ? input.value : chatText(input.value);
@@ -1369,11 +1372,13 @@ const memoryButton = $                   ('owner-memory');
 memoryButton.hidden = !localMemory;
 memoryButton.onclick = ()=>openMemory();
 
-function openMemory(candidate='', composerDraft        , proposal                                                          ) {
+function openMemory(candidate='', composerDraft        , proposal                                                          , reason='') {
   if (!localMemory || $('sora-app').inert || memoryDialog.open) return;
   const heading = node('h2','Memory');
   heading.id = 'memory-heading';
   const intro = node('p','Save only reviewed, non-sensitive facts. Sharing is optional and still requires provider approval.');
+  const notice = node('span',reason ? reason+' ' : '');
+  intro.prepend(notice);
   const browser = node('div');
   const editor = node('div');
   const automation = node('div');
@@ -1417,6 +1422,7 @@ function openMemory(candidate='', composerDraft        , proposal               
         syncChat();
       }
       editor.replaceChildren();
+      notice.remove();
       const saved = node('p','Memory saved.');
       saved.setAttribute('role','status');
       editor.append(saved);

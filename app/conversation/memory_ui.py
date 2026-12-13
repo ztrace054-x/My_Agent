@@ -2,7 +2,7 @@
 
 import json
 
-from .memory_capture import candidate, capture
+from .memory_capture import candidate, capture, excluded, memory_request
 from .memory import IDENT, WORKSPACE_ID, KEEP_EXPIRY
 from .store import Problem
 
@@ -31,6 +31,9 @@ def handle(memory, path, data):
         except UnicodeError:
             raise Problem(400, "invalid_memory_request") from None
         if path == "memory/remember":
+            request = memory_request(text)
+            if request is None or excluded(text):
+                return {"status": "rejected", "draft": None}
             status = capture(memory, text, explicit=True)
             draft = candidate(text, explicit=True) if status in {"disabled", "review"} else None
             return {"status": status, "draft": dict(zip(("category", "project", "topic", "content"), draft)) if draft else None}

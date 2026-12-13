@@ -31,3 +31,32 @@ test('separate messages generate identical deterministic replies',async()=>{
  }
  assert.equal(await example(),await example());
 });
+
+import {memoryCandidate} from './dist/live.js';
+test('local memory commands preserve project scope and do not intercept other commands',()=>{
+  for (const prefix of ['Please remember that ', 'Could you please remember ', 'Save to memory: ',
+                       'মনে রাখো ', 'মনে রাখুন যে ', '\ufeff\u0085/remember\t']) {
+    assert.equal(memoryCandidate(prefix+'project Tulip'), 'project Tulip');
+  }
+  assert.equal(memoryCandidate('আমার লক্ষ্য বই লেখা, মনে রেখো।'),'আমার লক্ষ্য বই লেখা');
+  assert.equal(memoryCandidate("I prefer lists but don't save this"),'');
+  for (const refusal of ["don't add this to memory", 'no need to remember this', 'মনে রাখবে না']) {
+    assert.equal(memoryCandidate('I prefer lists, '+refusal),'');
+  }
+  for (const text of ['What do you remember about Tulip?', '/kb remember me','/skill remember',
+                      'I remember Tulip', 'remembering Tulip','/research do not remember']) {
+    assert.equal(memoryCandidate(text),null);
+  }
+});
+
+test('equivalent Bengali spellings and indirect retention refusals stay local',()=>{
+  for (const prefix of ['দয়া করে', 'দয়া করে']) {
+    assert.equal(memoryCandidate(prefix+' মনে রাখো যে আমার লক্ষ্য গান শেখা।'),'আমার লক্ষ্য গান শেখা।');
+  }
+  for (const veto of ["don't put this in memory", "I do not want you to remember this",
+                      "don't want this saved", 'no memory please', 'please forget that', 'no permission to store it',
+                      'মনে রেখ না', 'মনে রাখার দরকার নেই', 'save করো না', 'no  need to ever store it']) {
+    assert.equal(memoryCandidate('I prefer tea, '+veto),'');
+    assert.equal(memoryCandidate('/research '+veto),null);
+  }
+});

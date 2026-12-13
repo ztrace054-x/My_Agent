@@ -143,6 +143,10 @@ live provider and MCP interoperability, and VPS acceptance remain owner checks.
 
 ## Pending
 
+- Adaptive memory on #102. See [local examples and measurements](PHASE4_MEMORY.md#natural-requests-and-project-profiles).
+  Recheck [independent cases](PHASE4_MEMORY.md#independent-review-on-the-102-branch)
+  and the authenticated browser gate on each new candidate. Confirm CI
+  and the approved archive before any separately authorized update.
 - P0 runtime candidate on the #101 baseline. See [chat input and planning](SORA_BACKEND.md#chat-message-integrity)
   and [stream diagnosis](GEMINI.md#diagnosing-an-incomplete-stream). The
   [release browser gate](SORA_RELEASE_ACCEPTANCE.md#release-bound-offline-browser-gate)

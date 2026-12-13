@@ -305,3 +305,11 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   [offline regressions](SORA_BACKEND.md#chat-message-integrity) and
   [owner diagnostic guidance](GEMINI.md#diagnosing-an-incomplete-stream).
   The cause of the original provider interruption remains unknown.
+
+- Adaptive memory · Route bounded English, Bengali and mixed remember
+  requests locally. Store related project details in a private revision,
+  respect retention vetoes and require review for expired matches. See
+  [evaluation and future corpus proposal](PHASE4_MEMORY.md#offline-comparison-against-102).
+  Independent review added Bengali spelling variants, indirect refusals,
+  ambiguous fields, transaction rollback and expiry at write time.
+  Run `tests/test_adaptive_memory.py` and the authenticated release gate.

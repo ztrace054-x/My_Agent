@@ -179,8 +179,10 @@ async function run() {
   assert.equal(await js(`document.querySelector('${memoryEditor} [name=content]').value`),'Use a glass reference probe.');
   assert.equal(await js(`document.querySelector('${memoryEditor} [name=share]').checked`),false);
   if (release) assert.deepEqual((await release.api('memory/list', {project:'juniper'})).body.records, []);
+  assert(await js("document.querySelector('dialog.memory-dialog').textContent.includes('Nothing was saved')"));
   await submit(memoryEditor,{topic:'probe',approve:true});
   await until("document.querySelector('dialog.memory-dialog').textContent.includes('Revision 1')");
+  assert(await js("!document.querySelector('dialog.memory-dialog').textContent.includes('Nothing was saved')"));
   await expand('probe',memory);
   await action('Edit memory',memory);
   await submit(memoryEditor,{content:'Use a calibrated reference probe.',share:true,approve:true});
@@ -208,6 +210,37 @@ async function run() {
   await until(`document.querySelector('#stream .msg.ai:last-child')?.textContent.includes(${JSON.stringify(projectObjective)})`);
   assert.equal(messagePosts,beforeMemory);
   if (release) assert.equal((await release.attempts()).length, attemptsBeforeRemember);
+
+  if (release) {
+    const project = 'Could you please remember my fictional project is called Coral Finch, its programming language is Python, its budget is $500, and its objective is to sort books.';
+    await send(project);
+    await until("document.querySelector('#chat-status').textContent.includes('Saved privately')");
+    await send(project);
+    await until("document.querySelector('#chat-status').textContent.includes('Already saved')");
+    await send("I prefer lists but don't save this");
+    await until("document.querySelector('#chat-status').textContent.includes('Nothing was saved')");
+    await size(390,860);
+    await click('#new');
+    await enter('Coral Finch সম্পর্কে কী মনে আছে?');
+    await until("document.querySelector('#stream .msg.ai:last-child')?.textContent.includes('Language: Python. Budget: $500. Objective: to sort books.')");
+    await enter('Coral Finch নিয়ে কী মনে আছে?');
+    await until("document.querySelectorAll('#stream .msg.ai').length >= 2 && document.querySelector('#stream .msg.ai:last-child').textContent.includes('Budget: $500.')");
+    await enter('দয়া করে মনে রাখো আমার প্রজেক্টের নাম Tulip, ভাষা Python, বাজেট ৫০০ টাকা, লক্ষ্য বই সাজানো।');
+    await until("document.querySelector('#chat-status').textContent.includes('Saved privately')");
+    const rows = (await release.api('memory/list',{project:'tulip'})).body.records;
+    assert.equal(rows.length,1);
+    assert.equal(rows[0].content,'Project: Tulip. Language: Python. Budget: ৫০০ টাকা. Objective: বই সাজানো.');
+    assert.equal(rows[0].share,0);
+    const veto = 'I prefer maps, মনে রাখার দরকার নেই';
+    await enter(veto);
+    await until("document.querySelector('#chat-status').textContent.includes('Nothing was saved')");
+    assert.equal(await js("document.querySelector('#input').value"),veto);
+    assert(await js("document.activeElement === document.querySelector('#input')"));
+    assert.equal(messagePosts,beforeMemory);
+    assert.equal((await release.attempts()).length, attemptsBeforeRemember);
+    await size(1366,860);
+    console.log('Private project save, duplicate, veto and narrow cross-chat recall passed');
+  }
 
   const preference = 'I prefer short headings, plain decimal labels, and tabular fixture summaries.';
   await click('#new');

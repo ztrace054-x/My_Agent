@@ -182,7 +182,7 @@ class Memory:
     def topic_record(self, category, project, topic):
         with self.tx(False) as db:
             row = db.execute(
-                "SELECT id,version,normalized FROM owner_memories WHERE owner=? AND category=? AND project=? AND topic=?",
+                "SELECT id,version,normalized,expires FROM owner_memories WHERE owner=? AND category=? AND project=? AND topic=?",
                 (self.owner, category, project, topic),
             ).fetchone()
             return dict(row) if row else None
@@ -272,6 +272,9 @@ class Memory:
                                      (self.owner, ident)).fetchone()
                 if automatic and ident is not None and (not old or old["source"] != AUTO_SOURCE or old["share"]):
                     raise ValueError("Automatic revision requires a private automatic record")
+                # A correction may wait for the writer lock past the original expiry.
+                if automatic and old and old["expires"] and old["expires"] <= stamp():
+                    raise ValueError("Expired memory requires review")
                 if via_ui and old and old["planning"] is not None:
                     raise ValueError("Manage records with planning metadata through the local CLI")
                 if inferred is None:
