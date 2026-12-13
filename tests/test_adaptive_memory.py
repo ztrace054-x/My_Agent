@@ -5,7 +5,8 @@ import pytest
 
 import test_conversation_engine as fixture
 from app.conversation.memory import Memory
-from app.conversation.memory_capture import candidate, capture
+from app.conversation.memory_capture import candidate, capture, memory_request
+from app.conversation.memory_ui import handle
 from app.conversation.store import Store
 
 PROJECT = ("Could you please remember my fictional project is called Coral Finch, "
@@ -199,3 +200,157 @@ def test_direct_chat_consent_and_private_project_context():
         assert not memory.context("Fir", [], 3, 1200, shared=False)
     finally:
         api.tearDown()
+
+
+# Labeled separately from the original comparison. Each positive has fresh state.
+REVIEW_REQUESTS = [
+    ("Keep in mind my preferred reply language is Italian.",
+     "", "language", "my preferred reply language is Italian."),
+    ("Would you remember my test runner is Nose?",
+     "", "test-runner", "my test runner is Nose"),
+    ("Save this in my memory: for project Birch Bay, our decision is to use JSON.",
+     "birch-bay", "decision", "our decision is to use JSON."),
+    ("Remember our project Sun Hare, constraint offline, goal map trails, budget €42.50, language Go.",
+     "sun-hare", "project-context", "Project: Sun Hare. Language: Go. Budget: €42.50. Objective: map trails. Constraint: offline."),
+    ("আমার পছন্দ নীল কাগজ, মনে রাখুন।",
+     "", "preference", "আমার পছন্দ নীল কাগজ"),
+    ("দয়া করে মনে রাখো যে আমার লক্ষ্য গান শেখা।",
+     "", "goal", "আমার লক্ষ্য গান শেখা।"),
+    ("মনে রেখো আমি বিস্তারিত ব্যাখ্যা পছন্দ করি।",
+     "", "preference", "আমি বিস্তারিত ব্যাখ্যা পছন্দ করি।"),
+    ("মনে রাখুন আমাদের প্রকল্প Amber, লক্ষ্য সুর খোঁজা, বাজেট ৯০০ টাকা, ভাষা Go।",
+     "amber", "project-context", "Project: Amber. Language: Go. Budget: ৯০০ টাকা. Objective: সুর খোঁজা."),
+    ("Remember আমাদের প্রকল্প Lime, বাজেট ৩০ টাকা, language Ruby.",
+     "lime", "project-context", "Project: Lime. Language: Ruby. Budget: ৩০ টাকা."),
+    ("মনে রেখো my editor is Kate",
+     "", "editor", "my editor is Kate"),
+    ("আমাদের সিদ্ধান্ত ছবি আঁকা @project:harbor, মনে রাখো।",
+     "harbor", "decision", "আমাদের সিদ্ধান্ত ছবি আঁকা"),
+    ("/remember project Iris, ভাষা Rust, budget $2,500, সীমাবদ্ধতা অফলাইন।",
+     "iris", "project-context", "Project: Iris. Language: Rust. Budget: $2,500. Constraint: অফলাইন."),
+]
+
+REVIEW_AUTO = [
+    ("Our project Fern uses Swift, budget 72 USD, objective map footpaths.",
+     "fern", "project-context", "Project: Fern. Language: Swift. Budget: 72 USD. Objective: map footpaths."),
+    ("আমি সাদা কাগজ পছন্দ করি।",
+     "", "preference", "আমি সাদা কাগজ পছন্দ করি।"),
+    ("আমার প্রজেক্ট Dune, language Kotlin, বাজেট ৫০ টাকা।",
+     "dune", "project-context", "Project: Dune. Language: Kotlin. Budget: ৫০ টাকা."),
+]
+
+VETO = [
+    'I prefer prose, please do not ever store it',
+    "I prefer tea but don't put this in memory",
+    "I prefer blue but please don't save it",
+    'I prefer tea, never remember that',
+    'I prefer lists but do not keep a record',
+    'আমার লক্ষ্য ছবি আঁকা, মনে রাখবেন না',
+    'আমার লক্ষ্য লেখা, মনে রেখো না',
+    'I prefer maps, মনে রাখো না',
+    'আমার লক্ষ্য লেখা, সেভ করো না',
+    "I prefer tables, don't memorize this",
+    'আমার লক্ষ্য লেখা, মনে রাখবেন না।',
+    'I prefer rice, মনে রেখ না',
+    'I prefer blue but I do not want you to remember this',
+    "I prefer prose, don't save this to memory",
+    'I prefer blue, মনে রাখার দরকার নেই',
+]
+FOLLOWUP_VETO = [
+    "I prefer tea but don't want this saved",
+    "I prefer brief notes, no memory please",
+    "I prefer tea, please forget that",
+    "My preference is prose, no permission to store it",
+]
+UNCERTAIN = [
+    'I prefer prose, not sure whether to save this',
+    'I prefer prose, perhaps save it',
+    'I prefer tea, should you remember that?',
+    'I prefer rice, only in this conversation',
+    'I prefer bullet points for this answer',
+    'I prefer prose, if possible',
+    'My editor is Helix today',
+    'আমার লক্ষ্য পরীক্ষামূলক লেখা, হয়তো মনে রাখবে',
+    'My project Cedar, budget $40, budget $80, language R.',
+    'My project Pine, language Rust, goal count birds @project:oak',
+    'Our project Dawn, language Go, constraint offline, goal count leaves and project Sky',
+    'My project Finch, budget 25, language Rust and budget 20',
+    'My project East, language C, objective sort, goal test',
+]
+SENSITIVE = [
+    'I prefer to share my PIN',
+    'I prefer to keep my debit card here',
+    'My goal is to change my passphrase',
+    'I prefer my mobile number here',
+    'আমার লক্ষ্য পিন সংরক্ষণ',
+    'আমার লক্ষ্য ওটিপি রাখা',
+    'আমার লক্ষ্য পাসওয়ার্ড সংরক্ষণ',
+    'I prefer reporting my blood type',
+    'My goal is to record my passport number',
+    'I prefer to record my email',
+    'I prefer a confirmed result',
+    'My goal is to save my session cookie',
+    'I prefer to list my diagnosis',
+]
+
+
+def test_review_scope_and_reopen(tmp_path):
+    for index, (text, project, topic, expected) in enumerate(REVIEW_REQUESTS + REVIEW_AUTO):
+        path = tmp_path / f"review-{index}.sqlite3"
+        m = Memory(Store(path).tx, embedder=None)
+        explicit = index < len(REVIEW_REQUESTS)
+        assert (memory_request(text) is not None) == explicit
+        assert capture(m, text, explicit=explicit) == "disabled"
+        assert not m.list()
+        m.set_capture(True)
+        assert capture(m, text, explicit=explicit) == "saved"
+        record, = m.list()
+        assert record["source"] == "owner-auto" and not record["share"]
+        assert capture(m, text, explicit=explicit) == "existing"
+        assert m.list() == [record]
+        m = Memory(Store(path).tx, embedder=None)
+        query = project.replace("-", " ") or "me"
+        row, = handle(m, "memory/recall", {"text": query})["records"]
+        assert (row["project"], row["topic"], row["content"]) == (project, topic, expected)
+        assert not m.context(expected, [], 3, 1200, scope=project)
+
+
+def test_review_refusals_and_uncertainty(tmp_path):
+    m = Memory(Store(tmp_path / "review.sqlite3").tx, embedder=None)
+    m.set_capture(True)
+    refusals = VETO + FOLLOWUP_VETO
+    for text in refusals + UNCERTAIN + SENSITIVE:
+        if text in refusals:
+            assert memory_request(text) == ""
+        assert capture(m, text) == "review"
+        outcome = handle(m, "memory/remember", {"text": "Remember " + text})
+        if text in refusals + SENSITIVE:
+            assert outcome == {"status": "rejected", "draft": None}
+        else:
+            assert outcome["status"] in {"review", "rejected"}
+        assert not m.list()
+
+
+def test_correction_rechecks_expiry_under_write_lock(tmp_path, monkeypatch):
+    m = Memory(Store(tmp_path / "expiry.sqlite3").tx, embedder=None)
+    m.set_capture(True)
+    assert capture(m, "My editor is Atom") == "saved"
+    # Advance the storage clock after the preliminary topic lookup.
+    monkeypatch.setattr("app.conversation.memory.stamp", lambda: "2099-01-01T00:00:00+00:00")
+    assert capture(m, "Correction: My editor is Kate") == "review"
+    assert m.list()[0]["version"] == 1
+
+
+def test_failed_audit_rolls_back_profile_terms_and_acknowledgment(tmp_path):
+    m = Memory(Store(tmp_path / "atomic.sqlite3").tx, embedder=None)
+    m.set_capture(True)
+    assert capture(m, PROJECT, explicit=True) == "saved"
+    before, = m.list()
+    with m.tx() as db:
+        db.execute("""CREATE TRIGGER fail_revision BEFORE INSERT ON memory_audit
+                      BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END""")
+    change = "Remember Correction: project Coral Finch, language Ruby, budget $22."
+    assert handle(m, "memory/remember", {"text": change})["status"] == "review"
+    assert m.list() == [before] and len(m.history(before["id"])) == 1
+    assert m.search("Python", "coral-finch")[0]["id"] == before["id"]
+    assert not m.search("Ruby", "coral-finch")

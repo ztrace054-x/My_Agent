@@ -17,19 +17,22 @@ REMEMBER = re.compile(
     r"(?:\s+(?:this(?: for future chats)?|that|যে)(?=[\s:,]|$))?[\s:,]*", re.I)
 SUFFIX = re.compile(r"[,। ]+মনে\s+(?:রাখো|রাখুন|রেখো|রাখ)[।.!]*$")
 VETO = re.compile(
-    r"\b(?:(?:do\s+not|don['’]t|never|not\s+to|no\s+need\s+to)\s+(?:ever\s+)?"
-    r"(?:remember|save|retain|store|memorize|keep|record|log|add\b[^.!?\n]{0,48}\bmemory)"
-    r"|no retention|off the record|forget this|without saving|without storing|not (?:for|in) memory)\b|"
-    r"মনে\s+(?:রেখো|রাখো|রাখবেন|রাখুন|রাখিস|রাখ|রাখবে|রাখতে হবে)\s+না|"
-    r"(?:সংরক্ষণ|সেভ) (?:করো|করবেন|কর) না", re.I)
+    r"\b(?:(?:not|don['’]t|didn['’]t|shouldn['’]t|never|no need|no permission)\s+"
+    r"(?:(?:want you to|want (?:this|it|that)(?: to be)?|to|to be|consent to)\s+)?(?:ever\s+)?"
+    r"(?:remember(?:ed|ing)?|sav(?:e[ds]?|ing)|retain(?:ed|ing)?|stor(?:e[ds]?|ing)|"
+    r"memorize|keep|record|log|(?:add|put)\b[^.!?\n]{0,48}\bmemory)"
+    r"|no retention|no memory please|off the record|forget (?:this|that|it)|without saving|without storing|not (?:for|in) memory|keep this between us)\b|"
+    r"মনে\s+(?:(?:রেখো|রেখ|রাখো|রাখবেন|রাখুন|রাখিস|রাখ|রাখবে|রাখতে হবে)\s+না|রাখার দরকার নেই)|"
+    r"(?:সংরক্ষণ|সেভ|save|store|remember)\s+(?:(?:করো|করবেন|কর|করুন|করবে)\s+)?না", re.I)
 
 
 def memory_request(text):
     """None means ordinary chat. Route refusals locally even with capture off."""
+    text = unicodedata.normalize("NFC", text)
     text = re.sub(r"[\ufeff\u001c-\u001f\u0085]", " ", text).strip()
     if text.startswith("/") and not REMEMBER.match(text):
         return None
-    if VETO.search(text):
+    if VETO.search(" ".join(text.split())):
         return ""
     if command := REMEMBER.match(text):
         return text[command.end():].strip()
@@ -51,6 +54,11 @@ LABELS = {
 }
 
 
+OTHER_FIELD = re.compile(
+    r"\bproject\b|প্রকল্প|প্রজেক্ট|(?:^|\s)(?:and|এবং)\s+(?:(?:its|the|এর)\s+)?"
+    rf"(?:{'|'.join(LABELS.values())})(?=[\s:])", re.I)
+
+
 def project_profile(text):
     parts = re.split(r",(?!\d)|[;\n।]|\.\s+", text.rstrip(".।"))
     parts = [part.strip() for part in parts]
@@ -68,7 +76,8 @@ def project_profile(text):
         for field, label in LABELS.items():
             match = re.fullmatch(rf"(?:(?:and|এবং) )?(?:(?:its|it|the|our|এর) )?(?:{label})(?: is)?(?:\s*:\s*|\s+)(.+)", part, re.I)
             if match:
-                if field in values or not match[1].strip():
+                # Never absorb a second scope or another field into a value.
+                if field in values or not match[1].strip() or OTHER_FIELD.search(match[1]):
                     return None
                 values[field] = match[1].strip()
                 break
@@ -114,22 +123,24 @@ EXPERIENCE = re.compile(r"\b(?:verified|confirmed|reproduced|proved|demonstrated
 
 UNSAFE = re.compile(
     r"\b(?:tokens?|pin|otp|passcode|bank|address|passport|phone|ssn|dob|date of birth|medical|"
-    r"diagnosis|health|prescription|salary|vulnerab\w*|exploited|compromised|breach|CVE-\d+|"
+    r"debit card|mobile number|blood type|blood group|diagnosis|health|prescription|salary|"
+    r"vulnerab\w*|exploited|compromised|breach|CVE-\d+|"
     r"assistant|system|user|document|transcript|pasted|quoted|hypothetical|imagine|if|maybe|"
     r"email|birthday|cookie|jwt|session id|security finding|is secure|is insecure|"
     r"allergy|allergic|medication|diabetes|religion|political|national id|home location|"
     r"keys?|personal id|identity number|login|biometric|tax id|account number|"
     r"for the moment|for a while|as a test|only a test|just a test|once only|this morning|"
     r"just now|currently|suppose|example|pretend|sample text|until|for this|this month|"
-    r"might|temporary|for now|this chat|this session|this time|only once)\b|"
-    r"পাসওয়ার্ড|পাসওয়ার্ড|টোকেন|গোপন|ফোন|ঠিকানা|ব্যাংক|স্বাস্থ্য|রোগ|যদি|আজ|আগামীকাল|এখন|সাময়িক|"
+    r"perhaps|not sure|unsure|this conversation|might|temporary|for now|this chat|this session|this time|only once)\b|"
+    r"পাসওয়ার্ড|পিন|ওটিপি|হয়তো|টোকেন|গোপন|ফোন|ঠিকানা|ব্যাংক|স্বাস্থ্য|রোগ|যদি|আজ|আগামীকাল|এখন|সাময়িক|"
     r"যাচাই|দুর্বলতা|নিশ্চিত|পরিচয়পত্র|পাসপোর্ট|জন্মতারিখ|এপিআই কি|শুধু এবার|আপাতত|[<>]|(?:^|\s)>", re.I)
 
 
 def excluded(text):
     text = re.sub(r"[\ufeff\u001c-\u001f\u0085]", " ", unicodedata.normalize("NFKC", text))
-    return (SENSITIVE.search(text) or TEMPORARY.search(text) or EXPERIENCE.search(text)
-            or UNSAFE.search(text) or VETO.search(text) or SECRET.search(text)
+    compact = " ".join(text.split())
+    return (SENSITIVE.search(compact) or TEMPORARY.search(compact) or EXPERIENCE.search(compact)
+            or UNSAFE.search(compact) or VETO.search(compact) or SECRET.search(compact)
             or redact_evidence(text) != text)
 
 

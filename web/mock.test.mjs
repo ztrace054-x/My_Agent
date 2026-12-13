@@ -48,3 +48,15 @@ test('local memory commands preserve project scope and do not intercept other co
     assert.equal(memoryCandidate(text),null);
   }
 });
+
+test('equivalent Bengali spellings and indirect retention refusals stay local',()=>{
+  for (const prefix of ['দয়া করে', 'দয়া করে']) {
+    assert.equal(memoryCandidate(prefix+' মনে রাখো যে আমার লক্ষ্য গান শেখা।'),'আমার লক্ষ্য গান শেখা।');
+  }
+  for (const veto of ["don't put this in memory", "I do not want you to remember this",
+                      "don't want this saved", 'no memory please', 'please forget that', 'no permission to store it',
+                      'মনে রেখ না', 'মনে রাখার দরকার নেই', 'save করো না', 'no  need to ever store it']) {
+    assert.equal(memoryCandidate('I prefer tea, '+veto),'');
+    assert.equal(memoryCandidate('/research '+veto),null);
+  }
+});

@@ -13,10 +13,10 @@ No transcript is promoted automatically.
 In the signed-in loopback UI, open **Memory** in chat. Use **New memory**,
 **Review as memory** on an owner message, or type `/remember` followed by the
 facts in the composer. The composer can also recognize explicit requests such
-as “Please remember that …”. These stay on the local Memory route. Eligible requests can save directly
-when automatic capture is enabled. Otherwise review the outcome before saving. Review one non-sensitive fact or procedure,
-choose a category and scope, and use a stable topic slug. Confirm before
-saving. The optional sharing checkbox starts unchecked even on revisions.
+as “Please remember that …”. These stay on the local Memory route. Eligible
+requests can save directly when automatic capture is enabled. For a manual
+save, review one non-sensitive fact or procedure, choose a category and
+scope, and confirm the content and stable topic slug before saving. The optional sharing checkbox starts unchecked even on revisions.
 Cloud turns still require the usual provider-context approval.
 
 To review or update saved entries, enter the exact project slug or leave the
@@ -122,9 +122,9 @@ Earlier turns from a different or ambiguous scope and prior skill or evidence
 turns are excluded from ordinary prompt history. The current request remains
 intact.
 
-These controls keep models, tools, retrieved material, and ordinary chat
-requests outside the persistent write path. Explicit owner feedback is the
-only new learning input. Topic uniqueness, version checks, and expiry keep
+These controls keep models, tools and retrieved material outside the
+persistent write path. Ordinary owner statements are eligible for private
+capture only after the owner opts in on loopback. Topic uniqueness, version checks, and expiry keep
 reviewed records manageable. Treat memory and excerpts as context, never as
 authorization.
 
@@ -259,6 +259,28 @@ the shared positive control and zero automatic memory bytes for providers.
 
 Additional tests exercise conflicting corrections, disabled capture, stale
 records, approval, private context, project isolation and deletion.
+
+### Independent review on the #102 branch
+
+The separate review fixtures in `tests/test_adaptive_memory.py` cover 12
+explicit requests and three direct statements across English, Bengali
+and mixed input. On `2025593` the composer recognized 11/12 requests.
+One Bengali spelling used a different Unicode representation. Of 41
+negative cases, 15 produced unwanted saves on each path. These included
+indirect refusals, uncertain consent, sensitive details and two ambiguous
+project profiles. Four additional refusal variants also failed separately.
+
+The revised composer and server normalize equivalent Bengali spellings.
+All 12 explicit requests and three opted-in statements returned the exact
+scope, topic and content after reopening storage. Neither path retained
+any of the 41 negatives or four follow-ups. These are regression cases
+after correction. They cannot establish accuracy on arbitrary new wording.
+
+The write transaction rechecks expiry before revising a private automatic
+record. A simulated audit failure rolled back the profile and its search
+terms together. The response required review. If an acknowledgment is
+missing, check Memory before retrying. A recognized refusal such as
+“মনে রাখার দরকার নেই” prevents a new save and leaves the draft intact.
 
 ### Reviewed experience and future knowledge
 
