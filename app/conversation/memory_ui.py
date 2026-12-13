@@ -3,7 +3,7 @@
 import json
 
 from .memory_capture import candidate, capture, excluded, memory_request
-from .memory import IDENT, WORKSPACE_ID, KEEP_EXPIRY
+from .memory import IDENT, WORKSPACE_ID, KEEP_EXPIRY, stamp
 from .store import Problem
 
 PAGE_SIZE = 20
@@ -35,7 +35,15 @@ def handle(memory, path, data):
             if request is None or excluded(text):
                 return {"status": "rejected", "draft": None}
             status = capture(memory, text, explicit=True)
-            draft = candidate(text, explicit=True) if status in {"disabled", "review"} else None
+            draft = candidate(text, explicit=True)
+            if status in {"saved", "updated", "existing"}:
+                # Read through a new transaction before confirming the current value.
+                category, project, topic, content, _ = draft
+                row = memory.topic_record(category, project, topic)
+                if (not row or row["normalized"] != content.casefold()
+                        or (row["expires"] and row["expires"] <= stamp())):
+                    raise Problem(409, "memory_revision_changed_reload")
+                return {"status": status, "draft": None, "project": project, "version": row["version"]}
             return {"status": status, "draft": dict(zip(("category", "project", "topic", "content"), draft)) if draft else None}
         result = memory.context(text, [], 3, 1200, shared=False)
         return {"records": json.loads(result or "[]")}

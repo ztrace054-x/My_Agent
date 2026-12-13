@@ -90,6 +90,78 @@ export function releaseChecks(stage, driver) {
     await until("!document.querySelector('#sora-app').inert && !document.querySelector('#new').disabled");
   }
 
+  async function projectMemory(title) {
+    const atlas = (await readFile(new URL('../../tests/fixtures/atlas-memory.txt', import.meta.url),'utf8')).trim();
+    const profile = 'Project: ATLAS-TEST-05. Language: Rust. Budget: $275. Objective: Offline document organization.';
+    const draft = "document.querySelector('#input')";
+    const active = "document.querySelector('#list [aria-current=true]')?.textContent ?? null";
+    const ready = "!document.querySelector('#new').disabled";
+    const outcome = message => until(ready+" && document.querySelector('#chat-status').textContent.includes("+JSON.stringify(message)+")");
+    const list = async () => (await api('memory/list',{project:'atlas-test-05'})).body.records;
+    assert.deepEqual(await list(),[]);
+    const before = counts();
+    const calls = (await attempts()).length;
+    // Hold the first response to exercise busy handling and edits while pending.
+    await js(`{
+      const original = window.fetch;
+      window.memoryPosts = 0;
+      window.fetch = async (url, options) => {
+        if (url === '/api/v1/memory/remember') {
+          window.memoryPosts++;
+          if (window.memoryPosts === 1) await new Promise(resolve=>window.finishMemory=resolve);
+          if (window.failMemory) return new Response('{"error":"storage_unavailable"}',{status:503});
+        }
+        return original(url,options);
+      };
+      window.restoreMemory = ()=>{window.fetch=original;};
+    }`);
+    await enter(atlas);
+    await until("typeof window.finishMemory==='function'");
+    await click('#send');
+    await cmd('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,autoRepeat:true});
+    await js(`${draft}.value='Next draft'; window.finishMemory()`);
+    await outcome('Saved privately. Project atlas-test-05. Revision 1.');
+    assert.equal(await js('window.memoryPosts'),1);
+    assert.equal(await js(draft+'.value'),'Next draft');
+    assert.equal(await js(active),title);
+    const rows = await list();
+    assert.equal(rows.length,1);
+    assert.equal(rows[0].content,profile);
+    assert.equal(rows[0].share,0);
+    await click('#new');
+    await until(ready);
+    assert.equal(await js(active),null);
+    assert.equal(await js(draft+'.value'),'');
+    await send(atlas);
+    await outcome('Already saved locally.');
+    assert.equal(await js(draft+'.value'),'');
+    assert.deepEqual(await list(),rows);
+    await enter('What do you remember about ATLAS-TEST-05?');
+    await until(ready+" && document.querySelector('#stream .msg.ai:last-child')?.textContent.includes("+JSON.stringify(profile)+")");
+    await send(atlas.replace('$275','$380'));
+    await until("document.querySelector('dialog.memory-dialog').open && document.querySelector('dialog.memory-dialog').textContent.includes('Review required.')");
+    await js("document.querySelector('dialog.memory-dialog').close()");
+    await until(ready);
+    await js('window.failMemory=true');
+    await enter(atlas);
+    await outcome('Could not verify local storage');
+    assert.equal(await js(draft+'.value'),atlas);
+    await js('window.restoreMemory()');
+    await click('#list .item');
+    await until(ready);
+    assert.equal(await js(active),title);
+    assert.equal(await js(draft+'.value'),'Next draft');
+    assert(!await js("document.querySelector('#stream').textContent.includes('ATLAS-TEST-05')"));
+    await click('#new');
+    await until(ready);
+    assert.equal(await js(draft+'.value'),atlas);
+    assert.equal(await js(active),null);
+    assert.deepEqual(await list(),rows);
+    assert.deepEqual(counts(),before);
+    assert.equal((await attempts()).length,calls);
+    console.log('ATLAS saved, duplicate and recall verified offline. Review, error, draft isolation and busy checks passed');
+  }
+
   async function recall(preference, chatPath, title) {
     const records = (await api('memory/list', {project: ''})).body.records;
     const captured = records.find(row => row.content === preference);
@@ -109,6 +181,9 @@ export function releaseChecks(stage, driver) {
     await click('#list .item');
     await until("!!document.querySelector('#list [aria-current=true]') && !document.querySelector('#new').disabled");
 
+    await projectMemory(title);
+    await click('#list .item');
+    await until("!!document.querySelector('#list [aria-current=true]') && !document.querySelector('#new').disabled");
     for (const existing of [true, false]) {
       for (const submit of [enter, send]) {
         if (!existing) {

@@ -143,6 +143,9 @@ live provider and MCP interoperability, and VPS acceptance remain owner checks.
 
 ## Pending
 
+- [Multiline memory follow-up](PHASE4_MEMORY.md#multiline-project-requests)
+  on #103. Run the authenticated release gate with scripted providers.
+  Owner-device acceptance remains pending a separately approved update.
 - Adaptive memory on #102. See [local examples and measurements](PHASE4_MEMORY.md#natural-requests-and-project-profiles).
   Recheck [independent cases](PHASE4_MEMORY.md#independent-review-on-the-102-branch)
   and the authenticated browser gate on each new candidate. Confirm CI

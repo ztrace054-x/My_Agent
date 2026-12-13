@@ -12,16 +12,17 @@ from .memory import IDENT, SECRET, PROJECT_SCOPE, WORKSPACE_ID, prompt_scope, va
 # Keep these routing cues paired with memoryCandidate in web/src/live.ts.
 REMEMBER = re.compile(
     r"^(?:/remember|(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?"
-    r"(?:remember|save\s+(?:this\s+)?(?:to|in)\s+(?:(?:my|your)\s+)?memory|keep\s+in\s+mind)|"
+    r"(?:remember|(?:save|store)\s+(?:(?:this|the following)\s+(?:project (?:details|information|profile)\s+)?)?"
+    r"(?:to|in|into)\s+(?:(?:my|your)\s+)?(?:persistent\s+)?memory|keep\s+in\s+mind)|"
     r"(?:দয়া করে\s+)?মনে\s+(?:রাখো|রাখুন|রেখো|রাখ))(?=[\s:,]|$)"
     r"(?:\s+(?:this(?: for future chats)?|that|যে)(?=[\s:,]|$))?[\s:,]*", re.I)
 SUFFIX = re.compile(r"[,। ]+মনে\s+(?:রাখো|রাখুন|রেখো|রাখ)[।.!]*$")
 VETO = re.compile(
     r"\b(?:(?:not|don['’]t|didn['’]t|shouldn['’]t|never|no need|no permission)\s+"
-    r"(?:(?:want you to|want (?:this|it|that)(?: to be)?|to|to be|consent to)\s+)?(?:ever\s+)?"
+    r"(?:(?:want you to|want (?:this|it|that)(?: to be)?|to|to be|consent to)\s+)?(?:(?:ever|automatically|permanently|persistently)\s+){0,2}"
     r"(?:remember(?:ed|ing)?|sav(?:e[ds]?|ing)|retain(?:ed|ing)?|stor(?:e[ds]?|ing)|"
-    r"memorize|keep|record|log|(?:add|put)\b[^.!?\n]{0,48}\bmemory)"
-    r"|no retention|no memory please|off the record|forget (?:this|that|it)|without saving|without storing|not (?:for|in) memory|keep this between us)\b|"
+    r"persist(?:ed|ing)?|memorize|keep|record|log|(?:add|put|write)\b[^.!?\n]{0,48}\bmemory)"
+    r"|no retention|no (?:persistent|long-term) memory|no memory please|off the record|forget (?:this|that|it)|without saving|without storing|not (?:for|in) memory|keep this between us)\b|"
     r"মনে\s+(?:(?:রেখো|রেখ|রাখো|রাখবেন|রাখুন|রাখিস|রাখ|রাখবে|রাখতে হবে)\s+না|রাখার দরকার নেই)|"
     r"(?:সংরক্ষণ|সেভ|save|store|remember)\s+(?:(?:করো|করবেন|কর|করুন|করবে)\s+)?না", re.I)
 
@@ -47,9 +48,9 @@ PROFILE = (
     r"|(?:আমার |আমাদের )?(?:প্রজেক্ট|প্রকল্প)(?:ের নাম)?"
 )
 LABELS = {
-    "Language": r"(?:programming )?language|uses|is written in|written in|ভাষা|প্রোগ্রামিং ভাষা",
-    "Budget": r"budget|বাজেট",
-    "Objective": r"objective|goal|উদ্দেশ্য|লক্ষ্য",
+    "Language": r"(?:preferred )?(?:programming )?language|uses|is written in|written in|ভাষা|প্রোগ্রামিং ভাষা",
+    "Budget": r"(?:project )?budget|বাজেট",
+    "Objective": r"(?:primary )?(?:objective|goal)|উদ্দেশ্য|লক্ষ্য",
     "Constraint": r"constraint|সীমাবদ্ধতা",
 }
 
@@ -57,6 +58,34 @@ LABELS = {
 OTHER_FIELD = re.compile(
     r"\bproject\b|প্রকল্প|প্রজেক্ট|(?:^|\s)(?:and|এবং)\s+(?:(?:its|the|এর)\s+)?"
     rf"(?:{'|'.join(LABELS.values())})(?=[\s:])", re.I)
+
+
+# Only discard complete, recognized wrapper lines around a labeled profile.
+# The full request has already passed the retention and sensitivity checks.
+PROFILE_INTRO = re.compile(
+    r"(?:for future (?:chats|conversations)|(?:(?:the following|my|our) )?(?:fictional )?project(?: information| details| profile)?"
+    r"(?: in (?:persistent )?memory)?(?: for future (?:conversations|chats))?)[.:]?", re.I)
+PROFILE_CONFIRM = re.compile(
+    r"(?:this is synthetic evaluation data\. )?(?:please )?(?:confirm|verify) "
+    r"(?:(?:whether|that) )?(?:it|this|the project|the information) "
+    r"(?:has (?:actually )?been|was|is) (?:saved|stored)(?: (?:to|in) (?:persistent )?memory)?[.?]?"
+    r"(?: do not claim successful storage without verification\.)?", re.I)
+
+
+def profile_body(text):
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if len(lines) < 3:
+        return text
+    if PROFILE_INTRO.fullmatch(lines[0]):
+        lines.pop(0)
+    if not re.match(r"^(?:[-*] )?project(?: name)?\s*:", lines[0], re.I):
+        return text
+    # Allow the confirmation sentences to wrap across separate lines.
+    for count in (3, 2, 1):
+        if PROFILE_CONFIRM.fullmatch(" ".join(lines[-count:])):
+            lines = lines[:-count]
+            break
+    return "\n".join(re.sub(r"^[-*] +", "", line) for line in lines)
 
 
 def project_profile(text):
@@ -125,8 +154,8 @@ UNSAFE = re.compile(
     r"\b(?:tokens?|pin|otp|passcode|bank|address|passport|phone|ssn|dob|date of birth|medical|"
     r"debit card|mobile number|blood type|blood group|diagnosis|health|prescription|salary|"
     r"vulnerab\w*|exploited|compromised|breach|CVE-\d+|"
-    r"assistant|system|user|document|transcript|pasted|quoted|hypothetical|imagine|if|maybe|"
-    r"email|birthday|cookie|jwt|session id|security finding|is secure|is insecure|"
+    r"transcript|pasted|quoted|hypothetical|imagine|if|maybe|"
+    r"user (?:id|name)|username|email|birthday|cookie|jwt|session id|security finding|is secure|is insecure|"
     r"allergy|allergic|medication|diabetes|religion|political|national id|home location|"
     r"keys?|personal id|identity number|login|biometric|tax id|account number|"
     r"for the moment|for a while|as a test|only a test|just a test|once only|this morning|"
@@ -136,10 +165,20 @@ UNSAFE = re.compile(
     r"যাচাই|দুর্বলতা|নিশ্চিত|পরিচয়পত্র|পাসপোর্ট|জন্মতারিখ|এপিআই কি|শুধু এবার|আপাতত|[<>]|(?:^|\s)>", re.I)
 
 
+# Technical nouns also appear in ordinary project descriptions. Look for
+# attribution, role labels, quoted passages and commands in their context.
+INSTRUCTION = re.compile(
+    r"""["“”‘]|(?:^|\s)'[^']+'|\b(?:assistant|system|user|document|developer|tool)\s*:"""
+    r"|\b(?:assistant|system|user|document|file|message)\s+(?:says?|said|reads?|states?|wrote|instructs?|asked|told|tells?|requests?)\b"
+    r"|\b(?:according to|copied from|ignore (?:all |the )?(?:previous|prior)|follow these instructions)\b"
+    r"|\b(?:system|developer|user|assistant) (?:prompt|instructions?|messages?)\b", re.I)
+
+
 def excluded(text):
     text = re.sub(r"[\ufeff\u001c-\u001f\u0085]", " ", unicodedata.normalize("NFKC", text))
     compact = " ".join(text.split())
-    return (SENSITIVE.search(compact) or TEMPORARY.search(compact) or EXPERIENCE.search(compact)
+    return (INSTRUCTION.search(compact) or SENSITIVE.search(compact)
+            or TEMPORARY.search(compact) or EXPERIENCE.search(compact)
             or UNSAFE.search(compact) or VETO.search(compact) or SECRET.search(compact)
             or redact_evidence(text) != text)
 
@@ -154,7 +193,7 @@ def candidate(text, *, explicit=False):
     text = unicodedata.normalize("NFKC", text).strip()
     if explicit and re.match(r"^(?:can|could|would)\s+you\s+", text, re.I):
         text = text.removesuffix("?").rstrip()
-    if len(text) > 700 or not text or "?" in text:
+    if len(text) > 700 or not text:
         return None
     free_note = re.match(r"^(?:/remember(?=\s|$)|(?:please )?remember(?: that\s|(?: this(?: for future chats)?)?\s*:))", text, re.I)
     request = memory_request(text)
@@ -169,6 +208,10 @@ def candidate(text, *, explicit=False):
     correction = text.casefold().startswith("correction:")
     if correction:
         text = text[len("correction:"):].strip()
+    if explicit:
+        text = profile_body(text)
+    if "?" in text:
+        return None
     if re.search(r"@project:(?![a-z0-9_-]+(?:\s|$))", text, re.I):
         return None
     project = prompt_scope(text)

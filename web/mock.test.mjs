@@ -60,3 +60,17 @@ test('equivalent Bengali spellings and indirect retention refusals stay local',(
     assert.equal(memoryCandidate('/research '+veto),null);
   }
 });
+
+test('persistent memory phrasing stays local without swallowing unrelated commands',()=>{
+  for (const prefix of ['Please store this in persistent memory: ', 'Save the following project details in memory: ']) {
+    assert.equal(memoryCandidate(prefix+'Project: Swift Lake'),'Project: Swift Lake');
+  }
+  assert.equal(memoryCandidate('I prefer tables, do not persist this'),'');
+  assert.equal(memoryCandidate('Never write this to memory'),'');
+  for (const refusal of ["please don't automatically save this", 'do not permanently retain this',
+                         'no persistent memory', 'never persistently store this', 'no long-term memory']) {
+    assert.equal(memoryCandidate('I prefer document summaries, '+refusal),'');
+  }
+  assert.equal(memoryCandidate('Save this file to disk'),null);
+  assert.equal(memoryCandidate('/kb store this in memory'),null);
+});

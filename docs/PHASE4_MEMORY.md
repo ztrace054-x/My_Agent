@@ -224,6 +224,45 @@ Pattern filters cannot reliably identify every secret, quotation, temporary
 condition or meaning. Never submit secrets. Unrecognized wording can enter
 ordinary chat. Check Memory before relying on a save.
 
+### Multiline project requests
+
+With automatic capture on, try this in the signed-in loopback composer.
+
+```text
+Please remember the following project profile:
+Project name: Swift Lake
+Preferred programming language: Rust
+Project budget: $275
+Primary objective: Offline document organization.
+
+Please confirm it was saved.
+```
+
+Ask “What do you remember about Swift Lake?” in a new chat. Enter and
+Send use the same local route. The server checks the whole request for
+retention refusals, sensitive content and quoted instructions before
+removing recognized introductory and confirmation lines. Use one labeled
+field per line. Unknown trailing tasks and conflicting fields require
+review. The four fields are stored together. English is the primary
+language for new examples and evaluation. Existing Bengali and mixed
+requests remain supported.
+
+A save, correction or duplicate shows the revision after a separate read
+of the committed record. Check **Memory** before retrying if storage could
+not be verified. Disabled capture and conflicts open the review editor.
+Rejection leaves the draft available. Switching chats preserves unsent
+drafts by conversation in the current tab, including one new-chat draft.
+Reloading or ending the session discards those drafts. Local requests
+leave the selected chat and its saved history unchanged.
+
+On #103, the [reported ATLAS request](../tests/fixtures/atlas-memory.txt)
+failed because “document” was excluded anywhere and the profile grammar
+did not accept the framing or field labels. The installed code also
+cleared drafts on navigation. The isolated reproduction showed no automatic
+history switch. Run `tests/test_memory_profiles.py` for commit, restart
+and rejection coverage and the [browser gate](SORA_RELEASE_ACCEPTANCE.md#release-bound-offline-browser-gate)
+for disconnected submission and history checks.
+
 ### Offline comparison against #102
 
 Use the synthetic labels in [test_adaptive_memory.py](../tests/test_adaptive_memory.py).
