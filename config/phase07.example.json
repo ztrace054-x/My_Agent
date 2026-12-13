@@ -1,7 +1,0 @@
-{
-  "asset_id": "sample-inventory",
-  "evidence": {
-    "owner_status": "missing",
-    "observation": "Synthetic inventory entry has no assigned maintainer."
-  }
-}

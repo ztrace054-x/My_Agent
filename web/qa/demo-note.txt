@@ -1,1 +1,0 @@
-Synthetic, inert file selection fixture.
