@@ -1,4 +1,4 @@
-import {api, ApiError, endSession, follow, memoryCandidate, messageTooLong, requestId, sessionSignal} from './live.js';
+import {api, ApiError, endSession, follow, memoryCandidate, recallQuery, messageTooLong, requestId, sessionSignal} from './live.js';
 import type {Conversation, Message, ProviderStatus} from './live.js';
 import {ChatVoice} from './voice.js';
 
@@ -145,15 +145,6 @@ function chatStatus(text='', error=false) {
 
 const localMemory = location.protocol === 'http:' && ['localhost','127.0.0.1'].includes(location.hostname);
 
-function recallQuery(text:string) {
-  if (/^(?:what are|list) my (?:saved )?preferences[.!?]*$/i.test(text.replace(/\s+/g,' '))) return text;
-  if (/^আমার (?:পছন্দগুলো|লক্ষ্যগুলো) (?:কী|দেখাও)[।!?]*$/.test(text)) return text;
-  const bengali = text.normalize('NFC').match(/^(.+?) (?:সম্পর্কে|নিয়ে) (?:তোমার )?(?:কী|কি) মনে আছে[?।]*$/);
-  if (bengali && !slashCommand(text)) return bengali[1].replace(/^(?:প্রকল্প|প্রজেক্ট) /,'project ');
-  const prefix = text.match(/^(?:\/recall(?=\s|$)|what do you remember about\s+)/i);
-  return prefix ? text.slice(prefix[0].length).trim() : null;
-}
-
 function projectReviewQuery(text:string) {
   if (!localMemory || document.querySelector('[data-mode=research][aria-pressed=true]')) return false;
   return /^(?:what have we completed|what['’]s the progress|what did we decide|what should we do next) for project(?:[ .!?]|$)/i
@@ -201,6 +192,14 @@ function projectReviewText(result:ProjectReview) {
   return lines.join('\n');
 }
 
+// A local receipt never echoes potentially sensitive input or enters chat history.
+function memoryReceipt(answer:string, failed=false, detail='') {
+  chatStatus(answer,failed);
+  localTurns.push({after:current?.messages.at(-1)?.id ?? null,question:'Local memory request',
+    answer:answer+detail,recall:true});
+  renderChat();
+}
+
 async function localMemoryRequest(text:string, candidate:string|null, recall:string|null, projectReview:boolean) {
   const status = $('chat-status');
   const submitted = input.value;
@@ -229,28 +228,30 @@ async function localMemoryRequest(text:string, candidate:string|null, recall:str
       const result = await api('memory/remember',{text});
       if (result.status === 'disabled' || result.status === 'review') {
         const reason = result.status === 'disabled' ? 'Automatic memory is off.' : 'Review required.';
-        chatStatus(reason+' Nothing was saved.');
+        memoryReceipt(reason+' Nothing was saved.');
         openMemory(candidate ?? '',submitted,result.draft ?? undefined,reason+' Nothing was saved.');
         return;
       }
       if (result.status === 'rejected') {
-        chatStatus(candidate === '' ? 'Nothing was saved. Check the request and any instructions against saving.'
+        memoryReceipt(candidate === '' ? 'Nothing was saved. Check the request and any instructions against saving.'
           : 'Nothing was saved. Check for sensitive, quoted or temporary details.',true);
         return;
       }
       if (!['existing','updated','saved'].includes(result.status)) throw new Error('Unconfirmed memory write');
       const outcome = result.status === 'existing' ? 'Already saved locally.'
         : result.status === 'updated' ? 'Private memory updated.' : 'Saved privately.';
-      chatStatus(outcome + (result.project ? ' Project '+result.project+'.' : '')
-        + (result.version ? ' Revision '+result.version+'.' : ''));
+      const detail = result.status === 'existing' ? ' No duplicate was created.'
+        : result.status === 'updated' ? ' This replaces the previous version.'
+        : ' You can ask me to recall it in a new chat.';
+      memoryReceipt(outcome + (result.project ? ' Project '+result.project+'.' : '')
+        + (result.version ? ' Revision '+result.version+'.' : ''),false,detail);
     }
     if (input.value === submitted) input.value = '';
   } catch(error) {
     const message = projectReview && error instanceof ApiError && error.message === 'explicit_project_required'
       ? 'Enter one exact project slug or workspace ID.' : describe(error);
-    chatStatus(candidate !== null
-      ? 'Could not verify local storage. Check Memory before retrying.'
-      : message,true);
+    if (candidate !== null) memoryReceipt('Could not verify local storage. Check Memory before retrying.',true);
+    else chatStatus(message,true);
   } finally {
     if ($('v-chat').dataset.orbState === 'processing') setOrb('idle');
     busy = false;
@@ -1440,7 +1441,7 @@ function openMemory(candidate='', composerDraft?:string, proposal?:Pick<OwnerMem
       }
       editor.replaceChildren();
       notice.remove();
-      if (composerDraft !== undefined) chatStatus('Memory saved.');
+      if (composerDraft !== undefined) memoryReceipt('Memory saved.');
       const saved = node('p','Memory saved.');
       saved.setAttribute('role','status');
       editor.append(saved);

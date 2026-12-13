@@ -367,8 +367,13 @@ class Memory:
             args.append(category)
         with self.tx(False) as db:
             if typed_recall:
+                # A run of recent notes must not evict the canonical profile
+                # before a private project summary reaches the packing budget.
+                order = "updated DESC,id"
+                if inventory and project and not shared:
+                    order = "(category='project' AND topic='project-context') DESC," + order
                 return [dict(row) for row in db.execute(
-                    "SELECT * FROM owner_memories WHERE " + scope + " ORDER BY updated DESC,id LIMIT ?",
+                    "SELECT * FROM owner_memories WHERE " + scope + " ORDER BY " + order + " LIMIT ?",
                     (*args, limit))]
             literal = [dict(row) for row in db.execute(
                 f"""SELECT m.*,count(*) AS relevance FROM memory_terms t JOIN owner_memories m ON m.id=t.memory

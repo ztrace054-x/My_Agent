@@ -224,6 +224,28 @@ Pattern filters cannot reliably identify every secret, quotation, temporary
 condition or meaning. Never submit secrets. Unrecognized wording can enter
 ordinary chat. Check Memory before relying on a save.
 
+### Local project recall
+
+Ask “What are the saved requirements for my Swift Lake project?” or
+“Tell me the programming language and budget of Swift Lake.” A project
+summary prioritizes the current profile over recent notes. A field request
+uses the requested fields as search terms. Matching records are shown
+verbatim, so a response may include other fields from the same profile.
+Unknown or ambiguous named profiles should be clarified with an exact slug.
+
+On #104 the long ATLAS question found the right scope but searched the
+surrounding instructions as keywords. Three other phrasings went through
+ordinary chat. The local UI now recognizes bounded English requests for
+saved project information. Only local recall normalizes their framing.
+Provider searches keep their existing relevance and sharing checks.
+
+Local memory responses appear in the current chat view. Switching chats
+or reloading clears them. Stored history remains historical, including
+earlier failures. Ask again to check the current eligible record.
+Reproduce with the [six prompts](../tests/fixtures/atlas-recall.txt) after
+saving the ATLAS fixture. Each fresh chat should show all four fields
+without a model call or persisted message.
+
 ### Multiline project requests
 
 With automatic capture on, try this in the signed-in loopback composer.

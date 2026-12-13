@@ -119,3 +119,50 @@ def test_qualified_refusal_prevents_automatic_and_explicit_writes(tmp_path, refu
     assert handle(memory, "memory/remember", {"text": "Remember that " + text}) == {
         "status": "rejected", "draft": None}
     assert not memory.list()
+
+
+RECALL = (Path(__file__).parent / "fixtures/atlas-recall.txt").read_text().splitlines()
+
+
+def test_project_recall_after_reopen_with_newer_notes(tmp_path):
+    path = tmp_path / "profiles.sqlite3"
+    memory = Memory(Store(path).tx)
+    memory.set_capture(True)
+    assert capture(memory, ATLAS, explicit=True) == "saved"
+    for i in range(7):
+        memory.save("project", "atlas-test-05", f"note-{i}", f"Archive shelf {i}", confirmed=True)
+    memory.save("project", "atlas-test-06", "project-context", "Language: Ruby.", confirmed=True)
+    memory.save("personal", "", "requirements", "Saved requirements for an unrelated project.", confirmed=True)
+    memory = Memory(Store(path).tx)
+    for text in RECALL + [
+        "my ATLAS-TEST-05 project? Retrieve its saved requirements from persistent memory. "
+        "Do not guess or invent missing information.",
+        "Please show me the Atlas Test 05 project details from memory.",
+        "What are my saved specifications for project Atlas Test 05?",
+        "Please tell me the objective for Atlas Test 05.",
+    ]:
+        query = text.removeprefix("/recall ").removeprefix("What do you remember about ")
+        records = handle(memory, "memory/recall", {"text": query})["records"]
+        assert records[0]["content"] == EXPECTED and records[0]["version"] == 1
+        assert all(row["project"] == "atlas-test-05" for row in records)
+        assert not memory.context(query, [], 3, 1200)
+    for query in ["What are the saved requirements for my Atlas Test 07 project?",
+                  "Retrieve Atlas-Test-05 and Atlas-Test-06 project details from memory.",
+                  "Tell me the budget of ATLAS-TEST-06.", "nonexistent @project:atlas-test-05"]:
+        assert not handle(memory, "memory/recall", {"text": query})["records"]
+
+
+def test_local_profile_correction_expiry_and_owner_isolation(tmp_path):
+    memory = Memory(Store(tmp_path / "profiles.sqlite3").tx)
+    memory.set_capture(True)
+    query = {"text": RECALL[0]}
+    assert capture(memory, ATLAS, explicit=True) == "saved"
+    assert not handle(Memory(memory.tx, owner="other"), "memory/recall", query)["records"]
+    revised = "Remember correction: " + ATLAS[ATLAS.index("Project name:"):].replace("$275", "$320")
+    assert handle(memory, "memory/remember", {"text": revised})["version"] == 2
+    row, = handle(memory, "memory/recall", query)["records"]
+    assert row["version"] == 2 and row["content"] == EXPECTED.replace("$275", "$320")
+    with memory.tx() as db:
+        db.execute("UPDATE owner_memories SET expires='2000-01-01T00:00:00+00:00'")
+    assert not handle(memory, "memory/recall", query)["records"]
+    assert handle(memory, "memory/remember", {"text": revised})["status"] == "review"

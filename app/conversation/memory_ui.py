@@ -1,6 +1,7 @@
 """Loopback owner UI adapter for durable memory."""
 
 import json
+import re
 
 from .memory_capture import candidate, capture, excluded, memory_request
 from .memory import IDENT, WORKSPACE_ID, KEEP_EXPIRY, stamp
@@ -12,6 +13,44 @@ FIELDS = ("id", "category", "project", "topic", "content", "share", "source", "u
 
 def scope(value):
     return type(value) is str and (not value or IDENT.fullmatch(value) and not WORKSPACE_ID.fullmatch(value))
+
+
+# Only the signed-in local recall endpoint interprets these wrappers.
+# Keep provider retrieval, free topic searches and explicit scopes unchanged.
+PROJECT_NAME = r"(?:my |our |the )?(?:project )?([a-z0-9][a-z0-9_ -]{0,63}?)(?: project)?"
+PROFILE = r"(?:requirements|details|information|profile|specifications)"
+PROJECT_REQUESTS = (
+    re.compile(r"what are (?:the |my )?saved " + PROFILE + " for " + PROJECT_NAME),
+    re.compile(r"(?:please )?(?:retrieve|show me) " + PROJECT_NAME + " (?:saved )?" + PROFILE
+               + " from (?:persistent )?memory"),
+    re.compile(r"(?:what do you remember about )?" + PROJECT_NAME
+               + r"[?.] (?:retrieve|show me) its (?:saved )?" + PROFILE
+               + r" from (?:persistent )?memory(?:[.] (?:please )?do not (?:guess|invent)(?: or invent)?(?: missing information)?)?"),
+    re.compile(r"(?:what do you remember about )?(?:my |our |the )?([a-z0-9][a-z0-9_ -]{0,63}) project"),
+)
+FIELD_REQUEST = re.compile(
+    r"(?:please )?tell me the ((?:programming language|language|budget|objective)"
+    r"(?: and (?:programming language|language|budget|objective))?) (?:of|for) " + PROJECT_NAME)
+
+
+def local_recall(memory, text):
+    cue = " ".join(text.casefold().split()).rstrip(".!?")
+    fields = ""
+    if match := FIELD_REQUEST.fullmatch(cue):
+        fields, name = match.groups()
+    else:
+        for pattern in PROJECT_REQUESTS:
+            if match := pattern.fullmatch(cue):
+                name = match[1]
+                break
+        else:
+            return memory.context(text, [], 3, 1200, shared=False)
+    slug = name.replace(" ", "-")
+    # Require an exact, unambiguous project. Never fall back from a named
+    # request to personal records or a project with a shorter name.
+    if not scope(slug) or memory.recall_scope("project " + name) != slug:
+        return ""
+    return memory.context(fields, [], 3, 1200, shared=False, scope=slug)
 
 
 def handle(memory, path, data):
@@ -45,7 +84,7 @@ def handle(memory, path, data):
                     raise Problem(409, "memory_revision_changed_reload")
                 return {"status": status, "draft": None, "project": project, "version": row["version"]}
             return {"status": status, "draft": dict(zip(("category", "project", "topic", "content"), draft)) if draft else None}
-        result = memory.context(text, [], 3, 1200, shared=False)
+        result = local_recall(memory, text)
         return {"records": json.loads(result or "[]")}
 
     if path == "memory/delete":
