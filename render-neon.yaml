@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: mission-agency-api
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: DATABASE_URL
+        sync: false
