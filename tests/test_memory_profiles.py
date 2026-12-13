@@ -5,7 +5,7 @@ import pytest
 
 import test_conversation_engine as fixture
 from app.conversation.memory import Memory
-from app.conversation.memory_capture import candidate, memory_request
+from app.conversation.memory_capture import candidate, capture, memory_request
 from app.conversation.memory_ui import handle
 from app.conversation.store import Store
 
@@ -104,3 +104,18 @@ def test_missing_commit_cannot_return_success(monkeypatch):
         assert not memory.list()
     finally:
         api.tearDown()
+
+
+@pytest.mark.parametrize("refusal", [
+    "please don't automatically save this", "do not permanently retain this", "no persistent memory",
+    "never persistently store this", "no long-term memory",
+])
+def test_qualified_refusal_prevents_automatic_and_explicit_writes(tmp_path, refusal):
+    memory = Memory(Store(tmp_path / "profiles.sqlite3").tx)
+    memory.set_capture(True)
+    text = "I prefer document summaries, " + refusal
+    assert memory_request(text) == ""
+    assert capture(memory, text) == "review"
+    assert handle(memory, "memory/remember", {"text": "Remember that " + text}) == {
+        "status": "rejected", "draft": None}
+    assert not memory.list()

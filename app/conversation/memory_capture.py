@@ -19,10 +19,10 @@ REMEMBER = re.compile(
 SUFFIX = re.compile(r"[,। ]+মনে\s+(?:রাখো|রাখুন|রেখো|রাখ)[।.!]*$")
 VETO = re.compile(
     r"\b(?:(?:not|don['’]t|didn['’]t|shouldn['’]t|never|no need|no permission)\s+"
-    r"(?:(?:want you to|want (?:this|it|that)(?: to be)?|to|to be|consent to)\s+)?(?:ever\s+)?"
+    r"(?:(?:want you to|want (?:this|it|that)(?: to be)?|to|to be|consent to)\s+)?(?:(?:ever|automatically|permanently|persistently)\s+){0,2}"
     r"(?:remember(?:ed|ing)?|sav(?:e[ds]?|ing)|retain(?:ed|ing)?|stor(?:e[ds]?|ing)|"
     r"persist(?:ed|ing)?|memorize|keep|record|log|(?:add|put|write)\b[^.!?\n]{0,48}\bmemory)"
-    r"|no retention|no memory please|off the record|forget (?:this|that|it)|without saving|without storing|not (?:for|in) memory|keep this between us)\b|"
+    r"|no retention|no (?:persistent|long-term) memory|no memory please|off the record|forget (?:this|that|it)|without saving|without storing|not (?:for|in) memory|keep this between us)\b|"
     r"মনে\s+(?:(?:রেখো|রেখ|রাখো|রাখবেন|রাখুন|রাখিস|রাখ|রাখবে|রাখতে হবে)\s+না|রাখার দরকার নেই)|"
     r"(?:সংরক্ষণ|সেভ|save|store|remember)\s+(?:(?:করো|করবেন|কর|করুন|করবে)\s+)?না", re.I)
 
