@@ -26,6 +26,19 @@ export function memoryCandidate(text:string) {
   return suffix ? value.slice(0,suffix.index).trim() : null;
 }
 
+export function recallQuery(text:string) {
+  if (/^(?:what are|list) my (?:saved )?preferences[.!?]*$/i.test(text.replace(/\s+/g,' '))) return text;
+  if (/^আমার (?:পছন্দগুলো|লক্ষ্যগুলো) (?:কী|দেখাও)[।!?]*$/.test(text)) return text;
+  const bengali = text.normalize('NFC').match(/^(.+?) (?:সম্পর্কে|নিয়ে) (?:তোমার )?(?:কী|কি) মনে আছে[?।]*$/);
+  if (bengali && !text.trimStart().startsWith('/')) return bengali[1].replace(/^(?:প্রকল্প|প্রজেক্ট) /,'project ');
+  const compact = text.replace(/\s+/g,' ');
+  if (/^what are (?:the |my )?saved (?:requirements|details|information|profile|specifications) for /i.test(compact)
+      || /^(?:please )?(?:retrieve|show me) .+ from (?:persistent )?memory[.!?]*$/i.test(compact)
+      || /^(?:please )?tell me the (?:programming language|language|budget|objective)(?: and (?:programming language|language|budget|objective))? (?:of|for) [a-z0-9_ -]{1,80}[.!?]*$/i.test(compact)) return compact;
+  const prefix = text.match(/^(?:\/recall(?=\s|$)|what do you remember about\s+)/i);
+  return prefix ? text.slice(prefix[0].length).trim() : null;
+}
+
 export class ApiError extends Error {
   readonly status:number;
   constructor(status:number, code:string) { super(code); this.status=status; }

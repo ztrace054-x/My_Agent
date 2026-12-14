@@ -1,0 +1,6 @@
+What do you remember about my ATLAS-TEST-05 project? Retrieve its saved requirements from persistent memory. Do not guess or invent missing information.
+/recall atlas-test-05
+What do you remember about ATLAS-TEST-05?
+What are the saved requirements for my ATLAS-TEST-05 project?
+Retrieve my ATLAS-TEST-05 project information from memory.
+Tell me the programming language and budget of ATLAS-TEST-05.

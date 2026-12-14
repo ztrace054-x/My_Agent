@@ -318,3 +318,8 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   accepts labeled English profiles with bounded verification requests.
   Check committed content before acknowledging a save, keep unsent drafts
   scoped to their chats and exercise disconnected Enter and Send in Chrome.
+
+- [Local project recall](PHASE4_MEMORY.md#local-project-recall) · Route
+  English project questions locally, prioritize the profile in summaries
+  and show verified memory outcomes in chat. Exercise the ATLAS prompts
+  in the release browser gate and run test_memory_profiles.py.

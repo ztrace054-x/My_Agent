@@ -74,3 +74,19 @@ test('persistent memory phrasing stays local without swallowing unrelated comman
   assert.equal(memoryCandidate('Save this file to disk'),null);
   assert.equal(memoryCandidate('/kb store this in memory'),null);
 });
+
+import {recallQuery} from './dist/live.js';
+import {readFileSync} from 'node:fs';
+
+test('project summaries and field requests use local recall without intercepting commands',()=>{
+  const queries = readFileSync(new URL('../tests/fixtures/atlas-recall.txt',import.meta.url),'utf8');
+  for (const text of [...queries.trim().split('\n'),'Please show me Juniper project details from memory.',
+                      'Tell me the objective for Aurora-8.']) {
+    assert.ok(recallQuery(text));
+    assert.equal(memoryCandidate(text),null);
+  }
+  for (const text of ['/kb retrieve my project information from memory.', '/research budget of Aurora',
+                      'Tell me the history of Aurora.', 'Retrieve a document from disk.']) {
+    assert.equal(recallQuery(text),null);
+  }
+});

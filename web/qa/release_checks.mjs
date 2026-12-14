@@ -96,7 +96,8 @@ export function releaseChecks(stage, driver) {
     const draft = "document.querySelector('#input')";
     const active = "document.querySelector('#list [aria-current=true]')?.textContent ?? null";
     const ready = "!document.querySelector('#new').disabled";
-    const outcome = message => until(ready+" && document.querySelector('#chat-status').textContent.includes("+JSON.stringify(message)+")");
+    const outcome = message => until(ready+" && document.querySelector('#chat-status').textContent.includes("+JSON.stringify(message)+")"
+      +" && document.querySelector('#stream .msg.ai:last-child')?.textContent.includes("+JSON.stringify(message)+")");
     const list = async () => (await api('memory/list',{project:'atlas-test-05'})).body.records;
     assert.deepEqual(await list(),[]);
     const before = counts();
@@ -136,17 +137,28 @@ export function releaseChecks(stage, driver) {
     await outcome('Already saved locally.');
     assert.equal(await js(draft+'.value'),'');
     assert.deepEqual(await list(),rows);
-    await enter('What do you remember about ATLAS-TEST-05?');
-    await until(ready+" && document.querySelector('#stream .msg.ai:last-child')?.textContent.includes("+JSON.stringify(profile)+")");
+    const queries = await readFile(new URL('../../tests/fixtures/atlas-recall.txt', import.meta.url),'utf8');
+    for (const query of queries.trim().split('\n')) {
+      await click('#new');
+      await until(ready+" && !document.querySelector('#stream .msg.ai')");
+      await enter(query);
+      await until(ready+" && document.querySelector('#stream .msg.ai:last-child')?.textContent.includes("+JSON.stringify(profile)+")");
+    }
+    await send('What are the saved requirements for my ATLAS-TEST-06 project?');
+    await until(ready+" && document.querySelector('#stream .msg.ai:last-child')?.textContent.includes('No matching current memory')");
+    await send('Remember my password is synthetic-only');
+    await outcome('Nothing was saved');
+    assert(!await js("document.querySelector('#stream').textContent.includes('synthetic-only')"));
     await send(atlas.replace('$275','$380'));
     await until("document.querySelector('dialog.memory-dialog').open && document.querySelector('dialog.memory-dialog').textContent.includes('Review required.')");
     await js("document.querySelector('dialog.memory-dialog').close()");
-    await until(ready);
+    await outcome('Review required.');
     await js('window.failMemory=true');
     await enter(atlas);
     await outcome('Could not verify local storage');
     assert.equal(await js(draft+'.value'),atlas);
     await js('window.restoreMemory()');
+    assert.equal(await js("document.querySelector('#list .item').disabled"),false);
     await click('#list .item');
     await until(ready);
     assert.equal(await js(active),title);

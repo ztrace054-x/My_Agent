@@ -180,6 +180,7 @@ async function run() {
   assert.equal(await js(`document.querySelector('${memoryEditor} [name=share]').checked`),false);
   if (release) assert.deepEqual((await release.api('memory/list', {project:'juniper'})).body.records, []);
   assert(await js("document.querySelector('dialog.memory-dialog').textContent.includes('Nothing was saved')"));
+  if (release) assert(await js("document.querySelector('#stream .msg.ai:last-child').textContent.includes('Automatic memory is off.')"));
   await submit(memoryEditor,{topic:'probe',approve:true});
   await until("document.querySelector('dialog.memory-dialog').textContent.includes('Revision 1')");
   assert(await js("!document.querySelector('dialog.memory-dialog').textContent.includes('Nothing was saved')"));
@@ -204,6 +205,7 @@ async function run() {
   if (release) {
     await send('/remember Correction:\n- Project: Cedar Ridge\n- Objective: verify the new checklist\n- Constraint: passive testing');
     await until("document.querySelector('#chat-status').textContent.includes('Private memory updated')");
+    assert(await js("document.querySelector('#stream .msg.ai:last-child').textContent.includes('Private memory updated.')"));
   }
   await send('What do you remember about Cedar Ridge?');
   const projectObjective = release ? 'verify the new checklist' : 'checklist review';

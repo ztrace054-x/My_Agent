@@ -143,6 +143,10 @@ live provider and MCP interoperability, and VPS acceptance remain owner checks.
 
 ## Pending
 
+- [Local project recall](PHASE4_MEMORY.md#local-project-recall) on #104.
+  Run the six fresh-chat prompts in the authenticated browser gate.
+  Owner-session retesting requires a separately approved update.
+
 - [Multiline memory follow-up](PHASE4_MEMORY.md#multiline-project-requests)
   on #103. Run the authenticated release gate with scripted providers.
   Owner-device acceptance remains pending a separately approved update.
