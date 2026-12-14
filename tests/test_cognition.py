@@ -162,3 +162,31 @@ def test_failed_replacement_and_changed_index_never_overwrite(tmp_path, monkeypa
     with pytest.raises(ValueError):
         kb.sync_packs(ids, approve=True, snapshot=snapshot)
     assert kb.list()[0]["lifecycle"] == "retired"
+
+
+def test_brief_diversity_preserves_case_sensitive_conflicts_and_missing_topics(tmp_path):
+    kb = Knowledge(Store(tmp_path / "index").tx, embedder=None)
+    kb.ingest_upload("notes.md", b"Set CacheMode to Strict for release", approve=True)
+    kb.ingest_upload("app.md", b"# First\nCacheMode strict\n# Second\nCacheMode strict", approve=True)
+    result = kb.brief(["CacheMode strict", "unlistedquasar"])
+    assert result["sections"][0]["citations"] == ["K1", "K2"]
+    assert result["sections"][1]["citations"] == []
+    assert {r["name"] for r in result["evidence"]} == {"notes.md", "app.md"}
+    kb.ingest_upload("flags.py", b"CacheMode = Strict", approve=True, share=True)
+    kb.ingest_upload("other.py", b"cachemode = strict", approve=True, share=True)
+    rows = json.loads(kb.context("CacheMode strict"))
+    assert {r["body"] for r in rows} == {"CacheMode = Strict", "cachemode = strict"}
+
+
+def test_local_source_replacement_does_not_reassign_a_live_citation(tmp_path):
+    kb = Knowledge(Store(tmp_path / "index").tx)
+    path = tmp_path / "readme.md"
+    path.write_text("Документ Bengali বাংলা পরীক্ষা oldmarker")
+    ident = kb.ingest(path, approve=True, share=True)
+    original, = kb.search("বাংলা পরীক্ষা")
+    path.write_text("Bengali বাংলা পরীক্ষা newmarker")
+    assert kb.ingest(path, approve=True, replace=True) == ident
+    updated, = kb.search("বাংলা পরীক্ষা")
+    assert updated["chunk_id"] != original["chunk_id"]
+    assert not kb.search("oldmarker")
+    assert kb.context("newmarker") == "[]"

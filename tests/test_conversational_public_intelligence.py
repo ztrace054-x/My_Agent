@@ -22,6 +22,9 @@ EXECUTE = "public-intelligence/execute"
     ("Latest npm version of @fixture/tool", ("npm", {"package": "@fixture/tool"})),
     ("What's the latest version of npm package fixture?", ("npm", {"package": "fixture"})),
     ("Please look up DOI 10.9999/fixture", ("crossref", {"doi": "10.9999/fixture"})),
+    ("Doing a quick code review", None),
+    ("Look up DOI https://doi.org/10.9999/example", ("crossref", {"doi": "10.9999/example"})),
+    ("Look up DOI https://other.invalid/10.9999/example", ("crossref", None)),
     ("npm package", ("npm", None)),
     ("Convert 10 miles to km", None),
     ("npm install fixture", None),
@@ -141,6 +144,7 @@ def test_github_readme_and_general_questions():
     ref = "b" * 40
     intent = public_lookup_intent(f"Read the README from GitHub for test/demo at {ref}")
     assert intent[:2] == ("github", dict(repository="test/demo", path="README.md", commit=ref))
+    assert public_lookup_intent(f"Read GitHub README for test/demo at {ref}") == intent
     assert public_lookup_intent("Explain how to read GitHub files") is None
 
 

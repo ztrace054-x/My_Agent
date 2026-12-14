@@ -31,11 +31,14 @@ def evaluate(split, baseline):
             for row in conn.execute("SELECT id,document,body FROM knowledge_chunks"):
                 chunks[row["id"]] = (row["document"], row["body"])
         hits = first = negatives = absent = positives = multi = combined = 0
-        cited = size = relevant = complete = 0
+        cited = size = relevant = candidate_hits = 0
         times = []
         for line in fixture.read_text().splitlines():
             label, question = line.split("\t")
             required = set(label.split(",")) if label != "-" else set()
+            candidates = kb.search(question, shared=True)
+            if required and required.issubset({ids[row["document"]] for row in candidates}):
+                candidate_hits += 1
             t = time.perf_counter()
             payload = kb.context(question)
             times.append((time.perf_counter() - t) * 1000)
@@ -67,7 +70,8 @@ def evaluate(split, baseline):
         print(split, len(ids), "indexed in ms", round(ingest*1000), "db bytes", db.stat().st_size,
               "peak RSS KiB", resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
               "median ms", round(statistics.median(times), 2), "bytes", size,
-              "top", first, "complete", hits, "/", positives, "multi", combined, "/", multi,
+              "top", first, "all candidates", candidate_hits, "complete", hits, "/", positives,
+              "multi", combined, "/", multi,
               "empty", absent, "/", negatives, "relevant", relevant, "/", cited)
 
 

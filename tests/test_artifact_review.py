@@ -228,3 +228,17 @@ def test_shutdown_cancels_active_visual_review(service, openai, monkeypatch):
         assert server.engine.shutdown()
         assert future.result(timeout=2) == (503, {"error": "server_shutdown"})
     assert not server.engine.active
+
+
+def test_offline_preview_groups_repeats_before_limit_without_losing_distinct_evidence(service):
+    server, provider, req = service()
+    project, cookie = workspace(server), login(req)
+    item = {"title": "Fixture retry", "description": "Synthetic log", "evidence": "QueueFull"}
+    rows = [item] * 10 + [dict(item, evidence="TimeoutExpired")]
+    body = upload(json.dumps({"version": 1, "findings": rows}).encode(), name="report.json", kind="evidence")
+    status, result = post(req, project, body, cookie)
+    assert status == 200 and result["observations"] == 11 and result["distinct"] == 2
+    assert result["extracted"][0]["rows"] == list(range(1, 11))
+    assert result["extracted"][1]["rows"] == [11] and not result["truncated"]
+    assert not Workspaces(server.engine.store).history(project)
+    assert not server.engine.knowledge.list() and not provider.calls

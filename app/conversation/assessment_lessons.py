@@ -31,6 +31,27 @@ def rank(query, focus, rows):
     return [row for *_, row in ranked]
 
 
+def workflow(text):
+    """Recognize only the reviewed draft format with an explicit passing check."""
+    parts = text.split(" · ")
+    labels = ("Cause — ", "Correction — ", "Passed — ", "Scope — ")
+    if len(parts) == 4 and all(part.startswith(label) and part[len(label):].strip()
+                               for part, label in zip(parts, labels)):
+        return parts[3], parts[1], parts[2]
+    return None
+
+
+def proposal(sources):
+    """Pair current lessons backed by disjoint evidence. Return advisory text only."""
+    for i, (first, steps, evidence) in enumerate(sources):
+        for second, other_steps, other in sources[i+1:]:
+            if (first["skill"] == second["skill"] and first["finding"] != second["finding"]
+                    and steps == other_steps and evidence.isdisjoint(other)):
+                return {"title": first["title"], "steps": list(steps),
+                        "lessons": [first["id"], second["id"]]}
+    return None
+
+
 def excerpt(row):
     data = row["data"]
     return {

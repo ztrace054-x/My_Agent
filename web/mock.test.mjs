@@ -143,3 +143,34 @@ test('GitHub status stays local and pinned reads reach the approval parser',()=>
   assert.equal(toolIntent('Read the README from GitHub for example/demo at '+'a'.repeat(40)),null);
   assert.equal(toolIntent('Read GitHub repository example/demo'),null);
 });
+
+import {briefText,engineCheck,outline} from './dist/live.js';
+
+test('comparisons, error guides and version checks stay narrowly scoped',()=>{
+  assert.deepEqual(toolIntent('/local-compare alpha | beta'),{id:'knowledge',topics:['alpha','beta']});
+  assert.deepEqual(toolIntent('Compare my documents for alpha vs beta'),{id:'knowledge',topics:['alpha','beta']});
+  assert.equal(toolIntent('/local-check QueueFull').guide,'QueueFull');
+  assert.equal(toolIntent('Explain /local-check QueueFull'),null);
+  assert.equal(toolIntent('Read GitHub README for example/demo at '+'a'.repeat(40)),null);
+  assert.equal(toolIntent('Compare Node.js vs Python'),null);
+  assert.match(engineCheck('22.1.0','>=20.0.0 <23.0.0'),/ matches /);
+  assert.match(engineCheck('20.10.0','20.1.0 || >=20.9.0'),/ matches /);
+  assert.match(engineCheck('20.9.0','>20.9.0'),/falls outside/);
+  for (const value of [null,'>=20','^20.1.0','>=20.0.0 || bad','<2.3.4-alpha','>=0.0.0 ||'])
+    assert.match(engineCheck('22.1.0',value),/cannot determine/);
+  assert.match(outline('demo.py','import asyncio\nclass Queue:\n    pass'),/L2  class Queue/);
+  assert.equal(outline('demo.txt','import asyncio'),'');
+});
+
+test('local comparisons reject wrong topics, malformed evidence and invented references',()=>{
+  const topics=['job','queue'];
+  const sections=[{topic:'job',citations:['K1']},{topic:'queue',citations:[]}];
+  const evidence=[{citation:'K1',body:'<img> job',name:'doc',chunk_id:7}];
+  const report={sections,evidence};
+  assert.match(briefText(report,topics),/No matching local evidence/);
+  assert.throws(()=>briefText(report,['other','queue']));
+  assert.throws(()=>briefText({...report,evidence:[]},topics));
+  assert.throws(()=>briefText({...report,evidence:[{}]},topics));
+  assert.throws(()=>briefText(report));
+  assert.throws(()=>briefText({sections:[{...sections[0],check:'unsupported'},sections[1]],evidence},topics));
+});

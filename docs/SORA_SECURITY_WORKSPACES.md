@@ -509,3 +509,25 @@ and evidence. Preview the local export. Confirm that no candidate in the
 first case leaks into JSON or Markdown and that an earlier snapshot
 cannot finalize after the cached version evidence changes. Keep all data
 and results local. Do not use any real target or the owner installation.
+
+### Inactive engineering proposals
+
+After verifying a finding from local evidence, open **Private assessment
+lessons** and draft the cause, correction, regression check and applicability.
+Mark the check as passed only after verifying the correction. Review the
+single-line guidance and approve retention with an expiry and reason.
+Editing the draft grants no authority.
+
+For a subsequent task on that target, include private lessons in assessment
+guidance. Two matching current lessons from separate findings can suggest a
+manual skill when they have disjoint evidence digests, the same skill and
+exactly matching correction, passing check and scope. This uses the approved
+draft wording. Edited or older prose can still be retrieved without forming
+a proposal. The normal ranking, window and byte limits apply. Identical
+guidance can appear once with both lesson IDs in the proposal. Different
+digests alone cannot prove independent successes. Review both evidence sets.
+
+Suggestions are computed on demand. They never register a skill, execute
+instructions or enter model context. Check again after changing a review,
+authorization or lesson. Withdrawal excludes the latest revision and prevents
+older guidance from resurfacing.

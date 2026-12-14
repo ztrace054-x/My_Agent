@@ -348,6 +348,7 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   literal output and no model context. Added browser cancellation for
   approved public lookups and checks for invalid or mismatched results.
 
-- Expanded the [technical pilot](knowledge-pilot/README.md) to 16 attributed notes. Added a 25-question offline comparison and a scoped lesson reuse regression. No installed indexing.
-
-- Added 44 technical references to the 16-note pilot, selective local sync, evidence comparisons, reviewed lesson drafts and withdrawal, and optional npm and Crossref metadata. See [offline evaluation](SORA_KNOWLEDGE_PACKS.md#reproducible-evaluation).
+- OMEGA candidate · Joined the 16-note pilot and 44 additional references with
+  selective synchronization, local comparisons, source and report previews,
+  package checks and owner-reviewed lesson reuse. Added regression coverage for
+  stale citations, routing and unchanged lesson drafts. See [NEXUS](NEXUS.md#engineering-workflows).

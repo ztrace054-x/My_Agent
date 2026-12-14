@@ -167,6 +167,8 @@ async function run() {
     assert.equal((await release.api('kb/upload',{...upload,approve:false})).status,400);
     assert.equal((await release.api('kb/upload',{...upload,approve:true})).status,201);
     const lastAnswer = value => until("document.querySelector('#stream .msg.ai:last-child')?.textContent.includes("+JSON.stringify(value)+") && !document.querySelector('#new').disabled");
+    await enter('Who are you?');
+    await lastAnswer("I'm SORA");
     await enter('What can you do?');
     await lastAnswer('Knowledge Base · ready');
     await enter('Is the provider configured?');
@@ -227,6 +229,14 @@ async function run() {
     }
     await enter('/local-search Larkspur');
     await lastAnswer('[K1] rotation.txt');
+    for (const width of [390,1366]) {
+      await size(width,844);
+      await enter('Compare my indexed reports for Larkspur vs MissingFixture');
+      await lastAnswer('No matching local evidence.');
+      assert(await js("document.querySelector('#stream .msg.ai:last-child').textContent.includes('[K1] rotation.txt') && document.activeElement.id==='input'"));
+      await enter('/local-check QueueFull');
+      await lastAnswer('Needs a current indexed pack · queue');
+    }
     assert.equal(messagePosts,0);
     assert.equal((await release.attempts()).length,attempts);
     assert.deepEqual((await release.api('conversations')).body,before);
@@ -526,6 +536,10 @@ async function run() {
   assert.equal(messagePosts,beforeKnowledge);
   console.log('Four approved packs, two cited sources, explicit missing evidence and zero chat dispatches');
   await navigate('chat');
+  await enter('/local-check QueueFull');
+  await until("document.querySelector('#stream .msg.ai:last-child')?.textContent.includes('Resume writes on drain')");
+  assert(await js("document.querySelector('#stream .msg.ai:last-child').textContent.includes('[K2] SORA-reference-drain.md')"));
+  assert.equal(messagePosts,beforeKnowledge);
   await click('#chat-help');
   await until("!!document.querySelector('#security-skills [name=skill]')");
   await submit('#security-skills form:has([name=skill])',{skill:'api-security-review'});
@@ -547,6 +561,7 @@ async function run() {
   await until("!document.querySelector('#security-skills')");
   await click('#send');
   await until("document.querySelector('#stream').textContent.includes('Assert statements: 1') && document.querySelector('#stop').hidden");
+  assert(await js("document.querySelector('#stream').textContent.includes('Optimized Python can omit them')"));
   await send(`/skill ${operation} review review assertions`);
   await until("document.querySelector('#stream').textContent.includes('Approved local inspection') && document.querySelector('#stop').hidden");
 
@@ -598,11 +613,12 @@ async function run() {
   await until("!!document.querySelector('#aBody [name=guidance]')");
   await expand('Draft a lesson from reviewed evidence','#aBody');
   await submit('#aBody form:has([name=cause])',{cause:'Missing page size bound',fix:'Apply the reviewed limit',
-    check:'Compare the boundary and one extra item',scope:'Recorded fixture only'});
+    check:'Compare recorded page size limits.',scope:'Recorded fixture only',passed:true});
   await until("document.querySelector('#aBody [name=guidance]').value.includes('Recorded fixture only')");
   assert(!await js("document.querySelector('#aBody form:has([name=guidance]) [name=approve]').checked"));
   assert(!await js("document.querySelector('#aBody').textContent.includes('Version 1 ·')"));
-  await submit(lesson,{skill:'api-security-review',title:'Page size review',guidance:'Compare recorded page size limits.',
+  assert(await js("document.querySelector('#aBody [name=guidance]').value.includes('Passed — Compare recorded page size limits.')"));
+  await submit(lesson,{skill:'api-security-review',title:'Page size review',
     reason:'Retain the documented review method',expires,approve:true});
   await until("document.querySelector('#aBody').textContent.includes('Version 1 · Page size review')");
   await until("!!document.querySelector('#aBody [name=guidance]')");

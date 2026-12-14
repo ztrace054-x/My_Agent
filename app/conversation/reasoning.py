@@ -25,7 +25,8 @@ TOOL_FAILED = "The approved skill did not finish. No tool result was used. Revie
 STEPS = {
     "research": ("Identify the source requirements", "Separate supplied evidence from unverified claims"),
     "coding": ("Identify the desired behavior and constraints", "Provide a bounded change and verification"),
-    "debugging": ("Identify the observed symptom and supplied evidence", "Propose a cause and a way to verify it"),
+    "debugging": ("Identify the observed symptom and supplied evidence",
+                  "Locate the failing step. Give a minimal correction and a regression check. Label untested causes"),
     "multi-step": ("Identify the deliverables and constraints", "Address the steps in dependency order", "Flag any missing inputs"),
 }
 
@@ -56,8 +57,8 @@ PUBLIC_LOOKUPS = (
     ("crossref", re.compile(r"(?:(?:what(?:'s| is) (?:the )?)?doi|(?:look up|find|show(?: me)?) (?:the )?"
                             r"(?:(?:publication|paper|research) (?:metadata (?:for|by) )?)?doi"
                             r"|(?:publication|paper|research) metadata (?:for|by)(?: doi)?)"
-                            r"(?:\s*:\s*|\s+)?(.*)", re.I),
-     ("doi",), re.compile(r"(10\.[^\s]+)", re.I),
+                            r"(?=\s|:|$)(?:\s*:\s*|\s+)?(.*)", re.I),
+     ("doi",), re.compile(r"(?:https://doi\.org/)?(10\.[^\s]+)", re.I),
      "Give the public DOI, for example “Look up DOI 10.9999/example”."),
     ("npm", re.compile(r"(?:npm(?: (?:package|metadata|version)(?: for)?)?"
                         r"|(?:(?:what(?:'s| is) (?:the )?|show (?:me )?(?:the )?)?"
@@ -77,7 +78,7 @@ def public_lookup_intent(query):
     """Match explicit English lookup forms without reading conversation context."""
     text = query.strip().rstrip("?").strip()
     text = re.sub(r"^(?:please |can you |could you )", "", text, count=1, flags=re.I)
-    readme = re.fullmatch(r"(?:read|fetch|get|open) (?:the )?readme from github for (\S+) at (\S+)", text, re.I)
+    readme = re.fullmatch(r"(?:read|fetch|get|open) (?:the )?(?:readme from github|github readme) for (\S+) at (\S+)", text, re.I)
     if readme:
         text = f"Read GitHub file {readme[1]} README.md at {readme[2]}"
     for source, pattern, fields, arguments, help_text in PUBLIC_LOOKUPS:
@@ -443,7 +444,11 @@ def classify(query, *, prior=()):
                            domain=domain or "defensive-security")
     hints = bengali_hints(query)
     category = plan_task(query, hints=hints).category
-    if "debugging" in hints or re.search(r"\b(debug|traceback|stack trace|why (?:does|is) .{1,80}(?:fail|crash))\b", text):
+    if "debugging" in hints or re.search(
+            r"\b(?:debug|traceback|stack trace|why (?:does|is) .{1,80}(?:fail|crash)|"
+            r"(?:build|tests?|pipeline) (?:failed|fails|hangs))\b|"
+            r"\b(?:typeerror|valueerror|attributeerror|modulenotfounderror|assertionerror|timeout(?:error|expired)):",
+            text):
         kind = "debugging"
     elif (category == "coding" or "coding action" in hints
           or re.search(r"\b(?:implement|write|refactor) .{0,45}\b(?:function|script|code|test|sql)\b"
@@ -647,6 +652,13 @@ def skill_answer(journal, conversation, query, control, *, model_review_availabl
                 return ArtifactReview(plan.skill, question, evidence)
             lines.extend((f"- Operation: `{operation}`", f"- SHA-256: `{output['sha256']}`",
                           *(f"- {line}" for line in summary.splitlines())))
+            if name == "inspect-source":
+                if output["bare_exception_handlers"]:
+                    lines.append("Review bare handlers for swallowed failures. Test the expected exception and an unrelated error.")
+                if output["assert_statements"]:
+                    lines.append("Check whether correctness depends on assertions. Optimized Python can omit them.")
+            if name == "inspect-manifest" and output["other_declarations"]:
+                lines.append("Compare non-exact declarations with the lockfile. Installed versions remain unverified.")
         else:
             unit = "line" if output["lines"] == 1 else "lines"
             lines.append(f"- Text size: {output['bytes']} bytes, {output['lines']} {unit}")

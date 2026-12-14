@@ -17,7 +17,7 @@ def catalog(engine, *, local):
     add("knowledge", "Knowledge Base", "Search locally indexed documents and reports.",
         "ready", "built in", ["query"], ["source", "chunk", "verbatim text"], "Signed-in owner",
         "Local chat search returns up to four excerpts. No model.", 8,
-        "Check the document and chunk against the original.", "Search my knowledge base for …")
+        "Check the document and chunk against the original.", "Search my knowledge base for …, /local-compare topic | topic, or /local-check")
     missing = [name for name in ("pdftotext", "prlimit") if not shutil.which(name)]
     add("pdf", "PDF import", "Extract local text for indexing.",
         "not installed" if missing else "available",

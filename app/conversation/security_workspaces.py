@@ -450,12 +450,13 @@ class Workspaces:
             ORDER BY l.seq DESC LIMIT ?""",
             (project, assessment_lessons.RECORD_KIND, target, authorization,
              datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), assessment_lessons.CANDIDATE_LIMIT + 1))]
-        matches, seen = [], set()
+        matches, seen, sources = [], set(), []
         for row in assessment_lessons.rank(query, focus, rows[:assessment_lessons.CANDIDATE_LIMIT]):
             entry = row["data"]
             skill = SKILLS.entries.get(entry["skill"])
             key = entry["skill"], entry["guidance"].casefold()
-            if not skill or skill["version"] != entry["skill_version"] or key in seen:
+            steps = assessment_lessons.workflow(entry["guidance"])
+            if not skill or skill["version"] != entry["skill_version"] or (key in seen and not steps):
                 continue
             evidence = self._evidence_window(db, project, row["parent"], authorization)
             if (not evidence.complete or evidence.invalid or not evidence.unique or not evidence.review
@@ -463,13 +464,22 @@ class Workspaces:
                     or evidence.snapshot != entry["snapshot"]):
                 continue
             item = assessment_lessons.excerpt(row)
+            if steps and key in seen:
+                sources.append((item, steps, set(evidence.unique)))
+                continue
             if json_bytes(matches + [item]) <= assessment_lessons.BYTE_BUDGET:
                 matches.append(item)
+                if steps:
+                    sources.append((item, steps, set(evidence.unique)))
                 seen.add(key)
             if len(matches) >= assessment_lessons.RESULT_LIMIT:
                 break
-        return {"source": "private_owner_lessons_not_findings", "items": matches,
-                "candidate_window_truncated": len(rows) > assessment_lessons.CANDIDATE_LIMIT}
+        result = {"source": "private_owner_lessons_not_findings", "items": matches,
+                  "candidate_window_truncated": len(rows) > assessment_lessons.CANDIDATE_LIMIT}
+        suggestion = assessment_lessons.proposal(sources)
+        if suggestion and json_bytes(result | {"proposal": suggestion}) <= assessment_lessons.BYTE_BUDGET:
+            result["proposal"] = suggestion
+        return result
 
     def assessment(self, project, ident, decision=None, *, triage=False):
         with self.store.tx(write=decision is not None) as db:

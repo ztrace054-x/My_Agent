@@ -257,10 +257,8 @@ class Knowledge:
                 return ident
             if db.execute("SELECT 1 FROM knowledge_documents WHERE digest=? AND id<>?", (digest, ident)).fetchone():
                 raise ValueError("Duplicate document bytes")
-            if old and not managed:
+            if old:
                 db.execute("PRAGMA secure_delete=ON")
-                db.execute("DELETE FROM knowledge_documents WHERE id=?", (ident,))
-            if old and managed:
                 # Allocate new chunk ids while old ones still exist, so a
                 # prior citation can't resolve to replacement text.
                 previous_max = db.execute("SELECT max(id) FROM knowledge_chunks WHERE document=?", (ident,)).fetchone()[0]
@@ -271,8 +269,7 @@ class Knowledge:
                            (ident, name, source, url, version, digest, int(share), stamp()))
             db.executemany("INSERT INTO knowledge_chunks(document,ordinal,heading,body) VALUES(?,?,?,?)",
                            [(ident, i, heading, body) for i, (heading, body) in enumerate(data, 1)])
-            if old and managed:
-                db.execute("PRAGMA secure_delete=ON")
+            if old:
                 db.execute("DELETE FROM knowledge_chunks WHERE document=? AND id<=?", (ident, previous_max))
                 if old["retired_at"]:
                     db.execute("DELETE FROM knowledge_pack_retirements WHERE document=?", (ident,))
@@ -427,7 +424,9 @@ class Knowledge:
             if covered and row["id"] not in scores and len(covered) == 2 and any(
                     covered < previous for previous in included):
                 continue
-            body = " ".join(row["body"].casefold().split())
+            # Case and indentation can change program behavior. Section headings
+            # also disambiguate identical prose about different versions.
+            body = (row["heading"], row["body"])
             if body in seen:
                 continue
             seen.add(body)
@@ -466,7 +465,22 @@ class Knowledge:
         sections, evidence = [], {}
         for topic in topics:
             citations = []
-            for row in self.search(topic, limit=2):
+            rows = self.search(topic, limit=8)
+            # Prefer an independent source over another chunk of the first
+            # document only when it covers the same literal terms or more.
+            if len(rows) > 2 and rows[0]["document"] == rows[1]["document"]:
+                terms = words(topic) - QUERY_FILLER
+
+                def coverage(row):
+                    return terms & words(row["body"] + " " + (row["heading"] or ""))
+
+                required = coverage(rows[1])
+                for other in rows[2:]:
+                    if (other["document"] != rows[0]["document"] and required
+                            and required <= coverage(other) and other["match"] == rows[1]["match"]):
+                        rows[1] = other
+                        break
+            for row in rows[:2]:
                 key = (row["document"], row["chunk_id"], row["version"], row["body"])
                 if key not in evidence:
                     evidence[key] = dict(row, citation=f"K{len(evidence)+1}")

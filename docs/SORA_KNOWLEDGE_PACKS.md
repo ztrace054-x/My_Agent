@@ -27,9 +27,16 @@ The same preview is available through `python -m app.conversation.knowledge_cli 
 
 **Compare local evidence** groups two to four searches with distinct citations and reports missing evidence per topic. **Guided checks** suggests steps only for current, explicitly indexed references. Custom comparisons can include private uploads. Both stay local. A suggested check does not establish execution or compatibility.
 
+The comparison looks at up to eight candidates per topic and cites at most
+two. A second document can replace a repeated source when it covers at least
+the same literal query terms with the same match type. Case, indentation and
+section headings distinguish excerpts. Replacing a file preserves its
+document ID and allocates new chunk IDs before removing the previous text.
+Citations are turn-local. A replacement does not archive earlier bytes.
+
 ### Reproducible evaluation
 
-Run `python -m scripts.evaluate_cognition dev` or `heldout` against disposable stores within the review window. Add `--baseline` to restrict coverage to the original 16. The 24 development and 50 held-out labels specify required documents. Citation validation checks literal chunk, source URL, version and order. This measures retrieval, not model answers. No model is called.
+Run `python -m scripts.evaluate_cognition dev` or `heldout` against disposable stores within the review window. Add `--baseline` to restrict coverage to the original 16. The 24 development and 50 held-out labels specify required documents. The evaluator counts candidate coverage separately from packed coverage. Citation validation checks literal chunk, source URL, version and order. This measures retrieval, not model answers. No model is called.
 
 | Held-out questions | Complete positive | Multi-source | Correct empty | Relevant citations | Serialized bytes |
 | --- | --- | --- | --- | --- | --- |

@@ -10,9 +10,20 @@ In a signed-in chat, ask a direct English lookup question.
 | Currency conversion | Convert 25 USD to EUR |
 | Reference rate | Reference exchange rate between EUR and USD |
 | npm version and declared license | Latest npm version of @scope/package |
+| Declared runtime check | Check npm @scope/package against Node 22.1.0 |
 | Publication metadata | Look up DOI 10.9999/example |
 | Public GitHub repository | Show GitHub repository ztrace054-x/My_Agent |
 | Pinned public file | Read GitHub file ztrace054-x/My_Agent docs/NEXUS.md at f9619ff3228220eb338c2b790c95489d4aa4bc0b |
+
+The browser compares a complete numeric Node.js version locally. Only the
+public package is sent to npm after approval. Exact versions, comparisons
+with `<`, `<=`, `>`, `>=` or `=`, space-separated constraints and `||` alternatives
+with three numeric components are supported. Missing declarations, shorthand,
+prereleases and unsupported ranges give an unknown result. A match says
+nothing about installation or runtime tests. DOI requests may include
+the exact `https://doi.org/` prefix. Only the extracted identifier goes to
+Crossref. A pinned README request also accepts “Read GitHub README for
+OWNER/REPO at FULL_COMMIT_SHA”.
 
 Send the request. SORA previews the source, its host, and the exact public
 parameters that would leave the service. Choose **Approve lookup** or
