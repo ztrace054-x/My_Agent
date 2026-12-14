@@ -23,6 +23,7 @@ app/conversation/assessment_lessons.py
 app/conversation/assessment_reporting.py
 app/conversation/auth.py
 app/conversation/backup.py
+app/conversation/capabilities.py
 app/conversation/context.py
 app/conversation/deep_research.py
 app/conversation/defensive_intelligence.py

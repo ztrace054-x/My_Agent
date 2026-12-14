@@ -320,11 +320,17 @@ class ChatCompletions:
             watchdog = PhaseDeadline(control)
             conn.timeout = min(CONNECT_SECONDS, control.remaining())
             watchdog.set(phase, CONNECT_SECONDS)
-            if isinstance(conn, http.client.HTTPConnection) and u.scheme == "https":
-                connect_tls(conn, control)
-            else:
-                conn.connect()
-                control.track(conn.sock)
+            try:
+                if isinstance(conn, http.client.HTTPConnection) and u.scheme == "https":
+                    connect_tls(conn, control)
+                else:
+                    conn.connect()
+                    control.track(conn.sock)
+            except TimeoutError:
+                raise
+            except OSError:
+                control.check()
+                raise ProviderFailure("provider_network") from None
             control.check()
 
             if conn.sock is not None:

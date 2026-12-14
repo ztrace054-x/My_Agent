@@ -42,6 +42,9 @@ CHAT_FAILURE_MESSAGES = {
                      "private configuration before trying again.",
     "provider_http_error": "The provider returned an HTTP error. Its cause is not known here; "
                            "check provider status and local diagnostics.",
+    "provider_network": "Could not establish the provider connection. Check network and TLS settings.",
+    "provider_not_configured": "The selected provider is not configured. Check Models.",
+    "invalid_provider_configuration": "The selected provider configuration is invalid.",
     "provider_error": "The request failed without a confirmed cause. Check local diagnostics.",
     "incomplete_stream": "The provider stream ended before completion. Treat any partial reply as incomplete.",
     "incomplete_response": "The provider did not finish the reply. Treat any partial reply as incomplete.",
@@ -56,6 +59,7 @@ class Engine:
         self.max_workers = max_workers
         self.local_memory_capture = local_memory_capture
         self.mcp_servers = load_servers()
+        self.mcp_enabled = os.getenv("SORA_MCP_ENABLED") == "yes"
         self.public_intelligence = PublicIntelligence.from_env()
         self.context_chars = context_budget()
         self.prompt_bytes = prompt_budget()
@@ -91,6 +95,9 @@ class Engine:
             if self.pending:
                 raise Problem(503, "storage_recovery")
             command = command_text(text)
+            parts = command.replace("\ufeff", " ").split(maxsplit=1)
+            if parts and parts[0].lower().split(":", 1)[0] in {"/local-search", "/tools"}:
+                raise Problem(409, "tool_requires_local_route")
             if not (is_skill_request(command) or local_reply(command) or command in {"/kb", "/research"}):
                 if reason := configuration_failure(p):
                     raise Problem(503, reason)
@@ -431,7 +438,7 @@ class Engine:
                 terminal_text = answer
             provider_outcome = True
         except Exception as exc:
-            allowed={"provider_budget_exceeded","provider_quota","provider_quota_budget","confirm_free_plan","groq_quota_stop","provider_timeout","provider_auth","provider_http_error","incomplete_response","invalid_stream","incomplete_stream","empty_response","output_limit","provider_dns_capacity","research_quota","research_input_limit","provider_not_configured","invalid_provider_configuration"}
+            allowed={"provider_network","provider_budget_exceeded","provider_quota","provider_quota_budget","confirm_free_plan","groq_quota_stop","provider_timeout","provider_auth","provider_http_error","incomplete_response","invalid_stream","incomplete_stream","empty_response","output_limit","provider_dns_capacity","research_quota","research_input_limit","provider_not_configured","invalid_provider_configuration"}
             if isinstance(exc, sqlite3.Error):
                 code = "storage_error"
             else:
