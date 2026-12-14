@@ -252,6 +252,9 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   responsive controls, and untrusted reply rendering. The welcome view and
   composer fit the browser viewport, with independent transcript scrolling.
 
+- Set initial workspace focus during entry so the next frame cannot
+  redirect Enter away from the composer. Check web/qa/conversation.mjs.
+
 - Open for review · Add [four public metadata lookups](SORA_PUBLIC_INTELLIGENCE.md)
   to the owner API. Crossref DOI, npm latest, Open-Meteo current weather and
   Frankfurter conversion use source-specific opt-in and approval. Offline

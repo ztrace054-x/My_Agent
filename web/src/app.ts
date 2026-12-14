@@ -1042,7 +1042,8 @@ for (const chip of document.querySelectorAll<HTMLButtonElement>('.chip[data-mode
   window.enterSora=()=>{
     document.body.classList.remove('sora-locked');app.inert=false;app.removeAttribute('aria-hidden');
     show('chat');void refreshHome();
-    requestAnimationFrame(()=>$('workspace-title').focus({preventScroll:true}));
+    // Set initial focus before a composer interaction can take precedence.
+    $('workspace-title').focus({preventScroll:true});
   };
   window.lockSora=()=>{
     app.inert=true;voice.cancel();app.setAttribute('aria-hidden','true');
