@@ -277,7 +277,7 @@ async function connectorCall(id:string,path:string,data:object) {
 }
 
 function capabilityText(row:Capability) {
-  return row.name+' · '+row.state+' · '+row.configuration+'. '+row.action;
+  return row.name+' · '+row.state+' · '+row.configuration+'. '+row.permission+'. '+row.action;
 }
 
 async function runLocalTool(text:string, intent:NonNullable<ReturnType<typeof toolIntent>>) {
@@ -288,7 +288,7 @@ async function runLocalTool(text:string, intent:NonNullable<ReturnType<typeof to
   busy=true;
   const search = intent.query !== undefined;
   const title = search ? 'Local document search' : 'Connector status';
-  if (search) recent.set('knowledge','Running');
+  if (intent.query) recent.set('knowledge','Running');
   chatStatus();
   setOrb('processing',title);
   syncChat();
@@ -297,7 +297,6 @@ async function runLocalTool(text:string, intent:NonNullable<ReturnType<typeof to
     if (search) {
       if (!intent.query) {
         answer='Enter a search phrase after /local-search.';
-        recent.delete('knowledge');
         return;
       }
       const rows:KnowledgeExcerpt[] = await api('kb/search',{query:intent.query,limit:4},signal);
@@ -1166,7 +1165,7 @@ for (const chip of document.querySelectorAll<HTMLButtonElement>('.chip[data-mode
     root.addEventListener("click", e=>{
       const button=e.target.closest("button");
       if(!button)return;
-      if(button.id==="connector-status"){close();void connectors();}
+      if(button.id==="connector-status"){close(true);void connectors();}
       else if(button.hasAttribute("data-sora-open"))open(button);
       else if(button.hasAttribute("data-sora-route")){
         const page=button.dataset.soraRoute;

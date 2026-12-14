@@ -117,12 +117,12 @@ export function follow(id:string, update:(text:string,state:string,error:string|
 // Deliberately narrow owner commands. Never derive grants or destinations from text.
 export function toolIntent(raw:string) {
   const text = raw.trim().replace(/\s+/g,' ');
-  const search = text.match(/^(?:\/local-search|(?:search|find in) (?:my |the )?(?:knowledge base|documents|local documents)(?: for)?)(?::|\s|$)\s*(.*)$/i);
+  const search = text.match(/^(?:\/local-search|(?:(?:can you|could you|please) )?(?:search|find in) (?:my |the )?(?:knowledge base|documents|local documents)(?: for)?)(?::|\s|$)\s*(.*)$/i);
   if (search) return {id:'knowledge', query:search[1].trim()};
-  if (/^(?:\/tools|what (?:tools|connectors|integrations) are (?:available|enabled|connected)|(?:show|list) (?:my |available )?(?:tools|connectors|integrations))[?.!]*$/i.test(text)) return {id:'all'};
+  if (/^(?:\/tools|what can you do|what (?:tools|connectors|integrations|capabilities) are (?:available|enabled|connected)|(?:show|list) (?:my |available )?(?:tools|connectors|integrations))[?.!]*$/i.test(text)) return {id:'all'};
   if (/^(?:read|fetch|get|open) (?:the )?(?:github (?:repo(?:sitory)?|readme)|readme from github)\b/i.test(text)) return {id:'github'};
   if (/^can you (?:read|inspect) (?:my |the )?project (?:files|directory)[?.!]*$/i.test(text)) return {id:'inspection'};
-  const status = text.match(/^(?:is |check )?(github|mcp|pdf|knowledge base|memory|npm|crossref|open-meteo|frankfurter|provider|gemini)(?: connector)? (?:connected|enabled|available|configured|ready|status)[?.!]*$/i);
+  const status = text.match(/^(?:is |check )?(github|mcp|pdf|knowledge base|memory|npm|crossref|open-meteo|frankfurter|provider|gemini)(?: connector)? (?:connected|enabled|available|configured|installed|ready|status)[?.!]*$/i);
   if (!status) return null;
   const key = status[1].toLowerCase();
   return {id:key==='knowledge base'?'knowledge':key};
