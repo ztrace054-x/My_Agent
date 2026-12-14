@@ -24,7 +24,7 @@ def catalog(engine, *, local):
         "Missing dependencies: " + ", ".join(missing) if missing else "Local dependencies present",
         ["PDF"], ["indexed document"], "Approve indexing and separately opt into sharing",
         "512 KB maximum. No OCR.", 8, "Verify the filename and search for a known passage.",
-        "Open Knowledge Base to upload.")
+        "Use a text export in Knowledge Base." if missing else "Open Knowledge Base to upload.")
     add("memory", "Private memory", "Recall eligible records.",
         "available" if local else "disabled", "Loopback only", ["project or topic"], ["current records"],
         "Local owner session", "Three records within the retrieval budget", None,
@@ -37,10 +37,12 @@ def catalog(engine, *, local):
         "Check operation status and file identity.", "Review the plan locally before using /skill.")
     add("mcp", "MCP resources", "Discover or read approved workspace resources.",
         "available" if engine.mcp_servers else "not configured" if engine.mcp_enabled else "disabled",
-        "Approved destinations configured, unprobed" if engine.mcp_servers else "No active destinations",
+        "Workspace destinations configured. Check the last operation for results" if engine.mcp_servers
+        else "No approved workspace destinations" if engine.mcp_enabled else "Disabled by server policy",
         ["workspace", "snapshot", "approved URI"], ["listing or resource text"],
-        "Workspace allowlist and explicit approval per request", "Read only. No tool invocation.",
-        mcp_readonly.TIMEOUT, "Check the returned URI and snapshot.", "Open Workspaces for scoped approvals.")
+        "Workspace allowlist and explicit approval per request", f"Stateless HTTPS, MCP {mcp_readonly.VERSION}. No tool invocation.",
+        mcp_readonly.TIMEOUT, "Check the returned URI and snapshot.", "Open Workspaces for scoped approvals."
+        if engine.mcp_servers else "Operator setup requires SORA_MCP_ENABLED=yes and approved SORA_MCP_SERVERS entries.")
     add("github", "GitHub", "Direct repository access.", "not installed", "No native GitHub connector",
         [], [], "No grant available", "No remote repository requests", None,
         "No execution possible.", "Import a README in Knowledge Base for local search.")

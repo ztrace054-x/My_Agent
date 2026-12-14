@@ -692,7 +692,7 @@ def route(handler, engine, path, query):
             workspaces.project(project)
             args = handler.body(mcp_readonly.MAX_REQUEST)
             return handler.reply(200, mcp_readonly.run(engine, project, resource.split("/")[-1], args,
-                                                       handler.authorize, handler.correlation))
+                                                       handler.authorize, handler.correlation, handler.connection))
         if resource == "artifacts/review" and method == "POST":
             workspaces.project(project)
             args = handler.body(artifact_review.MAX_BODY)

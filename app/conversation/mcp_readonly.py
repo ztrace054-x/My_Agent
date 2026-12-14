@@ -1,4 +1,5 @@
 """Owner-approved MCP 2025-11-25 resource operations; never an agent tool."""
+from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 from http import client
@@ -6,6 +7,8 @@ from ipaddress import IPv4Address
 import json
 import os
 import re
+import select
+import threading
 from typing import TypedDict
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -298,7 +301,33 @@ def request(approval, control):
     return content(session.exchange("resources/read", {"uri": approval.uri}), approval.uri)
 
 
-def run(engine, workspace, action, body, authorize, request_id):
+@contextmanager
+def cancel_on_disconnect(connection, control):
+    """Interrupt the tracked outbound socket when the local HTTP client leaves."""
+    if not hasattr(select, "POLLRDHUP"):
+        # The total deadline still applies on platforms without Linux poll flags.
+        yield
+        return
+    poll = select.poll()
+    poll.register(connection, select.POLLRDHUP | select.POLLHUP | select.POLLERR)
+    done = threading.Event()
+
+    def watch():
+        while not done.wait(.05):
+            if poll.poll(0):
+                control.stop("client_disconnected")
+                return
+
+    thread = threading.Thread(target=watch, daemon=True, name="sora-mcp-disconnect")
+    thread.start()
+    try:
+        yield
+    finally:
+        done.set()
+        thread.join()
+
+
+def run(engine, workspace, action, body, authorize, request_id, connection):
     reason = "mcp_internal_error"
     try:
         fields = DiscoverApproval.__required_keys__ if action == "discover" else ReadApproval.__required_keys__
@@ -316,11 +345,14 @@ def run(engine, workspace, action, body, authorize, request_id):
             raise Problem(403, "mcp_approval_mismatch")
         with engine.read_only_control(TIMEOUT, authorize) as control:
             try:
-                result = request(approval, control)
+                with cancel_on_disconnect(connection, control):
+                    result = request(approval, control)
                 control.check()
                 reason = "completed"
                 return result
             except (ProtocolError, ProviderFailure, OSError, client.HTTPException, UnicodeError) as error:
+                if control.reason == "client_disconnected":
+                    raise Problem(409, "mcp_cancelled") from None
                 if (control.reason == "provider_timeout" or control.remaining() <= 0
                         or isinstance(error, TimeoutError)):
                     raise Problem(504, "mcp_timeout") from None

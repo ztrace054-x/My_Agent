@@ -1,4 +1,4 @@
-import {toolIntent, providerExplanation, api, ApiError, endSession, follow, memoryCandidate, recallQuery, messageTooLong, requestId, sessionSignal} from './live.js';
+import {verifiedMcpRead, verifiedMcpList, toolIntent, providerExplanation, api, ApiError, endSession, follow, memoryCandidate, recallQuery, messageTooLong, requestId, sessionSignal} from './live.js';
 import type {Conversation, Message, ProviderStatus} from './live.js';
 import {ChatVoice} from './voice.js';
 
@@ -277,7 +277,10 @@ async function connectorCall(id:string,path:string,data:object) {
 }
 
 function capabilityText(row:Capability) {
-  return row.name+' · '+row.state+' · '+row.configuration+'. '+row.permission+'. '+row.action;
+  const last = recent.get(row.id);
+  const detail = row.id==='mcp' && row.state==='available'
+    ? (last?' Last MCP operation in this tab · '+last+'.':' No MCP result in this tab.') : '';
+  return row.name+' · '+row.state+' · '+row.configuration+'. '+row.permission+'. '+row.action+detail;
 }
 
 async function runLocalTool(text:string, intent:NonNullable<ReturnType<typeof toolIntent>>) {
@@ -1414,7 +1417,7 @@ type RecordEntry = {id:string,seq:number,kind:string,parent:string|null,created:
 type AuditEntry = Omit<RecordEntry,'data'>;
 type Field = {name:string,label:string,type?:'textarea'|'select'|'checkbox'|'file'|'search'|'suggest',options?:[string,string][],max?:number,required?:boolean,accept?:string};
 
-function makeForm(title:string, fields:Field[], label:string, complete:(data:FormData,form:HTMLFormElement)=>Promise<void>) {
+function makeForm(title:string, fields:Field[], label:string, complete:(data:FormData,form:HTMLFormElement)=>Promise<void|string>) {
   const form = node('form','','card');
   form.append(node('h3',title));
   for (const field of fields) {
@@ -1463,8 +1466,8 @@ function makeForm(title:string, fields:Field[], label:string, complete:(data:For
     submit.disabled = true;
     status.textContent = 'Working…';
     try {
-      await complete(new FormData(form),form);
-      status.textContent = 'Done.';
+      const outcome = await complete(new FormData(form),form);
+      status.textContent = typeof outcome==='string' ? outcome : 'Done.';
     } catch(error) {
       status.textContent = describe(error);
     } finally {
@@ -1768,6 +1771,7 @@ function projectChoices(select:HTMLSelectElement) {
 
 function chooseProject(id:string) {
   if (selectedProject === id) return;
+  document.querySelectorAll<HTMLDetailsElement>('#workspace-body details[data-mcp]').forEach(panel=>panel.open=false);
   selectedProject = id;
   ++workspaceVersion;
   ++analysisVersion;
@@ -2304,71 +2308,104 @@ type McpServer = {server:string; endpoint:string; ipv4:string; snapshot:string; 
 function mcpPanel(project:string) {
   const panel = detailsCard('Read-only MCP resources',true);
   const catalog = node('div');
+  panel.dataset.mcp = '';
   const path = projectPath(project)+'/mcp';
+  let active:{controller:AbortController;form:HTMLFormElement}|null = null;
+  const cancelPending = ()=>active?.controller.abort('reset');
   let revision = 0;
   const load = async ()=>{
     if (!workspacePanelOpen(panel) || selectedProject !== project) return;
+    cancelPending();
     const at = ++revision;
     const current = ()=>at === revision && workspacePanelOpen(panel) && selectedProject === project;
     catalog.replaceChildren(node('p','Loading approved destinations…','empty'));
     try {
-      const {servers}:{servers:McpServer[]} = await api(path);
+      const {servers}:{servers:McpServer[]} = await api(path,undefined,
+        AbortSignal.any([sessionSignal,AbortSignal.timeout(7000)]));
       if (!current()) return;
       catalog.replaceChildren();
-      if (!servers.length) catalog.append(node('p','No approved MCP servers are available for this workspace.','empty'));
+      if (!servers.length) catalog.append(node('p','No approved MCP servers are available for this workspace. Check Tools → Connectors for operator setup.','empty'));
       for (const server of servers) {
         const item = detailsCard(server.server);
         const discovery = node('div');
         const resource = node('div');
-        let visit = 0;
-        let selectionVersion = 0;
         const approval = {server:server.server,snapshot:server.snapshot};
-        item.append(card('Configured destination',[server.endpoint,'Pinned IPv4 '+server.ipv4,'Snapshot '+server.snapshot].join('\n')),
-          makeForm('Discover approved resources',[
-            check('approve','Contact this destination for discovery',true)
-          ],'Discover',async (data,form)=>{
-            if (!current() || !item.open || !data.has('approve')) return;
-            const at = visit;
-            form.reset();
-            discovery.replaceChildren();
-            const result = await connectorCall('mcp',path+'/discover',{...approval,approve:true});
-            if (!current() || !item.open || at !== visit) return;
-            discovery.append(card('Advertised approved resources',[
-              ...(result.resources.length ? result.resources : ['No approved resources were listed.']),
-              ...(result.has_more ? ['Only the first page was checked.'] : [])
-            ].join('\n')));
-          }),discovery);
-        if (server.resources.length) {
-          const read = makeForm('Read one approved resource',[
-            selection('uri','Exact resource URI',server.resources.map(uri=>[uri,uri])),
-            check('approve','Contact this destination to read the selected URI',true)
-          ],'Read resource',async (data,form)=>{
-            if (!current() || !item.open || !data.has('approve')) return;
-            resource.replaceChildren();
+        const resets:(()=>void)[] = [];
+        const operation = (reading:boolean, output:HTMLElement) => {
+          const form = makeForm(reading?'Read one approved resource':'Discover approved resources',[
+            ...(reading?[selection('uri','Exact resource URI',server.resources.map(uri=>[uri,uri]))]:[]),
+            check('approve',reading?'Contact this destination to read the selected URI':'Contact this destination for discovery',true)
+          ],reading?'Read resource':'Discover',async data=>{
+            clear(true);
+            if (!current() || !item.open || !data.has('approve')) return 'No request sent.';
+            if (active) return 'Another MCP request is running. Review and approve again when it finishes.';
             const uri = String(data.get('uri'));
-            const at = selectionVersion;
-            form.querySelector<HTMLInputElement>('[name=approve]')!.checked = false;
-            const result = await connectorCall('mcp',path+'/read',{...approval,uri,approve:true});
-            if (!current() || !item.open || at !== selectionVersion || new FormData(form).get('uri') !== uri) return;
-            const preview = card('Untrusted resource text',result.uri+' · '+result.mime_type);
-            preview.append(node('pre',result.text,'record-content'));
-            resource.append(preview);
-          });
-          read.onchange = event=>{
-            if ((event.target as HTMLElement).matches('select')) {
-              ++selectionVersion;
-              read.querySelector<HTMLInputElement>('[name=approve]')!.checked = false;
-              resource.replaceChildren();
+            if (reading && !server.resources.includes(uri)) return 'Select an approved URI.';
+            const controller = new AbortController();
+            active = {controller,form};
+            const signal = AbortSignal.any([controller.signal,sessionSignal,AbortSignal.timeout(7000)]);
+            cancel.hidden = false;
+            recent.set('mcp','Running');
+            try {
+              const raw = await api(path+(reading?'/read':'/discover'),
+                reading?{...approval,uri,approve:true}:{...approval,approve:true},signal);
+              signal.throwIfAborted();
+              if (!current() || !item.open || (reading && new FormData(form).get('uri')!==uri)) {
+                recent.set('mcp','Result discarded');
+                return '';
+              }
+              if (reading) {
+                const result = verifiedMcpRead(raw,uri);
+                const preview = card('Untrusted resource text',result.uri+' · '+result.mime_type);
+                preview.append(node('pre',result.text,'record-content'));
+                output.append(preview);
+                recent.set('mcp','Verified resource read');
+                return 'Read verified for the selected URI.';
+              }
+              const result = verifiedMcpList(raw,server.resources);
+              if (!result.capabilities.resources) {
+                recent.set('mcp','Resources unsupported');
+                return 'This server does not advertise resources. No read was sent.';
+              }
+              output.append(card('Advertised approved resources',[
+                ...(result.resources.length ? result.resources : ['No approved resources were listed.']),
+                ...(result.has_more ? ['Only the first page was checked.'] : [])
+              ].join('\n')));
+              recent.set('mcp','Discovery succeeded');
+              return 'Discovery verified. Each read needs separate approval.';
+            } catch (error) {
+              const cancelled = controller.signal.aborted;
+              const code = error instanceof ApiError ? error.message : '';
+              const timedOut = signal.aborted || code==='mcp_timeout';
+              recent.set('mcp',cancelled?'Cancelled locally':timedOut?'Timed out':'Failed');
+              if (cancelled) return controller.signal.reason==='reset'?'':'Cancelled locally. A request may have reached the server.';
+              if (timedOut) return 'MCP timed out. No result verified. No automatic retry.';
+              if (code==='mcp_approval_mismatch') return 'Approval no longer matches. Refresh and review the destination.';
+              if (code==='mcp_resources_unavailable') return 'This server does not advertise resources.';
+              if (code==='mcp_response_rejected') return 'MCP request failed. Check the TLS pin and stateless 2025-11-25 resource support.';
+              return 'MCP result could not be verified. Review the configuration before retrying.';
+            } finally {
+              cancel.hidden = true;
+              active = null;
             }
+          });
+          const cancel = button(reading?'Cancel read':'Cancel discovery',()=>{if (active?.form===form) active.controller.abort();},'btn ghost');
+          cancel.hidden = true;
+          form.append(cancel);
+          const clear = (starting=false)=>{
+            if (active?.form===form) active.controller.abort('reset');
+            form.querySelector<HTMLInputElement>('[name=approve]')!.checked = false;
+            if (!starting) form.querySelector('[role=status]')!.textContent = '';
+            output.replaceChildren();
           };
-          item.append(read,resource);
-        }
-        item.ontoggle = ()=>{if (!item.open) {
-          ++visit;
-          ++selectionVersion;
-          discovery.replaceChildren(); resource.replaceChildren();
-          item.querySelectorAll('form').forEach(form=>form.reset());
-        }};
+          form.onchange = event=>{if (event.target instanceof HTMLSelectElement) clear();};
+          resets.push(clear);
+          return form;
+        };
+        item.append(card('Configured destination',[server.endpoint,'Pinned IPv4 '+server.ipv4,'Snapshot '+server.snapshot].join('\n')),
+          operation(false,discovery),discovery);
+        if (server.resources.length) item.append(operation(true,resource),resource);
+        item.ontoggle = ()=>{if (!item.open) resets.forEach(reset=>reset());};
         catalog.append(item);
       }
     } catch(error) {
@@ -2377,9 +2414,9 @@ function mcpPanel(project:string) {
   };
   panel.ontoggle = ()=>{
     if (panel.open) void load();
-    else { ++revision; catalog.replaceChildren(); }
+    else { cancelPending(); ++revision; catalog.replaceChildren(); }
   };
-  panel.append(node('p','Discovery and reads require separate approvals. Resource text stays outside chat and evidence.'),
+  panel.append(node('p','Stateless HTTPS · MCP 2025-11-25 · 5 seconds. Discovery and reads require separate approvals. Resource text stays outside chat and evidence.'),
     button('Refresh approved servers',()=>void load(),'btn ghost'),catalog);
   return panel;
 }

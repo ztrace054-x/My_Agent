@@ -137,3 +137,24 @@ export function providerExplanation(state       ) {
     'DEMO / MOCK':'Scripted provider. No live connection.'
   }                         )[state] ?? 'Status unknown.';
 }
+
+// Validate the local response against the selection that was explicitly approved.
+export function verifiedMcpRead(row        , uri       ) {
+  const data = row                                                                ;
+  if (!data || typeof data!=='object' || 'blob' in data || data.trusted!==false || data.uri!==uri ||
+      !['text/plain','text/markdown','application/json'].includes(data.mime_type) ||
+      typeof data.text!=='string' || new TextEncoder().encode(data.text).length>8192)
+    throw new Error('Unverified resource');
+  return data;
+}
+
+export function verifiedMcpList(row        , allowed         ) {
+  const data = row                                                                                             ;
+  if (!data || data.trusted!==false || typeof data.has_more!=='boolean' ||
+      typeof data.capabilities?.resources!=='boolean' || !Array.isArray(data.resources) ||
+      data.resources.length>allowed.length || new Set(data.resources).size!==data.resources.length ||
+      data.resources.some(uri=>!allowed.includes(uri)) ||
+      (!data.capabilities.resources && (data.resources.length || data.has_more)))
+    throw new Error('Unverified listing');
+  return data;
+}
