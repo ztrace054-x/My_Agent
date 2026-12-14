@@ -1,6 +1,12 @@
 # SORA progress log
 
-Append one entry per merged PR; newest last. Status lives here and in [HANDOFF.md → Pending](HANDOFF.md#pending), not in `CLAUDE.md`. Dates are GitHub merge dates in UTC. A merge confirms code landed, not a production rollout.
+Append one entry per merged PR; newest last. Status lives here and in [HANDOFF.md → Pending](HANDOFF.md#pending), outside agent instructions. Dates are GitHub merge dates in UTC. A merge confirms code landed, not a production rollout.
+
+## Project instructions
+
+- Consolidate project policy in [AGENTS.md](../AGENTS.md) and keep client entry points short.
+
+## Release history
 
 1. 2026-11-30 · PRs #1–#13 · Phases 1–21 (grouped) — See [the phase list](HANDOFF.md#sora-phases) for the phase and acceptance history. · `app/`, `web/`, `deploy/`, `docs/` · start with the handoff · historical baseline; stacked work landed together via #14.
 2. 2026-12-01 · [PR #14](https://github.com/ztrace054-x/My_Agent/pull/14) · Feat/sora phase19 skills execution — Synced the stacked Phase 11–21 work into `main`, including backup/restore, deployment operations, retrieval, approved skills, reasoning and acceptance. · `app/conversation/`, `deploy/sora/`, `tests/` · run `python -m pytest -q tests/test_final_acceptance.py` · merged to `main`.

@@ -1,6 +1,6 @@
 # SORA handoff
 
-Start with the [current release candidate and owner handoff](SORA_RELEASE_ACCEPTANCE.md) for the pinned artifact, install path, and pending acceptance gates.
+For release tasks, consult the [release candidate and owner handoff](SORA_RELEASE_ACCEPTANCE.md) for the pinned artifact, install path, and pending acceptance gates.
 
 SORA (MY_AGENT) is a personal AI agent for a single owner.
 Its browser workspace streams model replies and stores conversations, owner memory, and knowledge in local SQLite.
@@ -125,10 +125,8 @@ recommendations, and Knowledge Base shows pack eligibility.
 
 ## Workflow
 
-- Fetch the remote that carries `main` and create a branch per task from its current head. Use a separate worktree when the owner's checkout has edits.
-- Keep PRs small. Stage only the files you changed. Never use `git add -A`.
-- Never print keys, tokens, or `.env` values. Leave credential and `.env` changes to the owner.
-- Push the task branch and open the PR against `main` with `gh pr create`. Only the owner merges PRs.
+Follow the [canonical engineering instructions](../AGENTS.md) for worktrees,
+verification, owner approval and publication.
 
 ## Local runtime acceptance
 
@@ -158,7 +156,7 @@ live provider and MCP interoperability, and VPS acceptance remain owner checks.
 - [Multiline memory follow-up](PHASE4_MEMORY.md#multiline-project-requests)
   on #103. Run the authenticated release gate with scripted providers.
   Owner-device acceptance remains pending a separately approved update.
-- Adaptive memory on #102. See [local examples and measurements](PHASE4_MEMORY.md#natural-requests-and-project-profiles).
+- Adaptive memory merged in #103. See [local examples and measurements](PHASE4_MEMORY.md#natural-requests-and-project-profiles).
   Recheck [independent cases](PHASE4_MEMORY.md#independent-review-on-the-102-branch)
   and the authenticated browser gate on each new candidate. Confirm CI
   and the approved archive before any separately authorized update.
