@@ -136,3 +136,10 @@ test('MCP lists distinguish missing capability, empty results and permitted reso
       {has_more:'yes'},{capabilities:{resources:false}}, {capabilities:{}}])
     assert.throws(()=>verifiedMcpList({...row,...bad},[uri,'urn:fixture:second']));
 });
+
+test('GitHub status stays local and pinned reads reach the approval parser',()=>{
+  assert.equal(toolIntent('Is GitHub repository enabled?').id,'github-repo');
+  assert.equal(toolIntent('Read the README from GitHub for example/demo').id,'github');
+  assert.equal(toolIntent('Read the README from GitHub for example/demo at '+'a'.repeat(40)),null);
+  assert.equal(toolIntent('Read GitHub repository example/demo'),null);
+});

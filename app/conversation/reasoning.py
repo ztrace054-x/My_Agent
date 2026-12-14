@@ -41,6 +41,13 @@ class RequestPlan:
 
 
 PUBLIC_LOOKUPS = (
+    ("github-repo", re.compile(r"(?:read|fetch|get|open|show|look up) (?:the )?(?:public )?github repo(?:sitory)?(?: (.+))?", re.I),
+     ("repository",), re.compile(r"(\S+)"),
+     "Use Show GitHub repository OWNER/REPO for public metadata."),
+    ("github", re.compile(r"(?:read|fetch|get|open) (?:the )?(?:public )?github file(?: (.+))?", re.I),
+     ("repository", "path", "commit"), re.compile(r"(\S+) (\S+) (?i:at) ([0-9a-f]{40})"),
+     "Use Read GitHub file OWNER/REPO PATH at FULL_COMMIT_SHA. Only public UTF-8 files up to 32 KiB."),
+
     ("open-meteo", re.compile(r"(?:(?:what(?:'s| is) (?:the )?|show (?:me )?(?:the )?)?"
                               r"(?:current )?weather)(?:\s+(?:at|for|in)\s+(.+))?", re.I),
      ("latitude", "longitude"),
@@ -70,6 +77,9 @@ def public_lookup_intent(query):
     """Match explicit English lookup forms without reading conversation context."""
     text = query.strip().rstrip("?").strip()
     text = re.sub(r"^(?:please |can you |could you )", "", text, count=1, flags=re.I)
+    readme = re.fullmatch(r"(?:read|fetch|get|open) (?:the )?readme from github for (\S+) at (\S+)", text, re.I)
+    if readme:
+        text = f"Read GitHub file {readme[1]} README.md at {readme[2]}"
     for source, pattern, fields, arguments, help_text in PUBLIC_LOOKUPS:
         if match := pattern.fullmatch(text):
             if source == "npm" and re.match(r"npm (?:install|run|test|ci|publish|audit|init|update|exec|uninstall)\b", text, re.I):

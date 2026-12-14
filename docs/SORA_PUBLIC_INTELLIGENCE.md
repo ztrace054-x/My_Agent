@@ -11,13 +11,15 @@ In a signed-in chat, ask a direct English lookup question.
 | Reference rate | Reference exchange rate between EUR and USD |
 | npm version and declared license | Latest npm version of @scope/package |
 | Publication metadata | Look up DOI 10.9999/example |
+| Public GitHub repository | Show GitHub repository ztrace054-x/My_Agent |
+| Pinned public file | Read GitHub file ztrace054-x/My_Agent docs/NEXUS.md at f9619ff3228220eb338c2b790c95489d4aa4bc0b |
 
 Send the request. SORA previews the source, its host, and the exact public
 parameters that would leave the service. Choose **Approve lookup** or
 **Cancel lookup**. In currency lookups, the amount stays local. When inputs
 are missing or unsupported, send the full request again with the requested
 values. SORA accepts public coordinates, three-letter currency codes, public
-package names, and bare DOIs. City geocoding, multi-source requests, and
+package names, bare DOIs and explicit GitHub values. City geocoding, multi-source requests, and
 follow-up parameter inference are outside this grammar. Explicit commands
 such as `/research` and Research mode retain their usual behavior. Reasoning
 mode does not change the routing of a supported standalone lookup.
@@ -32,9 +34,9 @@ separate browser action.
 
 ## Owner configuration and programmatic use
 
-All four sources start disabled. For a future owner-approved run, set
+All six source IDs start disabled. For a future owner-approved run, set
 `SORA_PUBLIC_API_SOURCES` in the SORA process environment to a comma-separated
-subset of `crossref,npm,open-meteo,frankfurter` with no spaces. Start the
+subset of `crossref,npm,open-meteo,frankfurter,github-repo,github` with no spaces. Start the
 ordinary server with that environment. Unset the variable or set it to empty
 to disable the batch. Unknown IDs fail startup. Enabling `open-meteo` requires
 noncommercial use and CC BY 4.0 attribution for displayed data.
@@ -57,6 +59,8 @@ that POST. For example, this synthetic request approves a single DOI lookup.
 
 | Source ID | Parameters (all strings) | Returned data |
 | --- | --- | --- |
+| `github-repo` | `repository` as OWNER/REPO | Public name, default branch, language and archived flag |
+| `github` | `repository`, `path`, `commit` | Literal UTF-8 text, size, Git blob ID, exact commit and path |
 | `crossref` | `doi`, a bare supported DOI of up to 240 characters | DOI, title and publication year when supplied |
 | `npm` | `package`, a public lowercase name or `@scope/name`, up to 214 characters | The version assigned to npm's `latest` tag and declared license |
 | `open-meteo` | `latitude` and `longitude`, decimal degrees in ±90 and ±180 with up to six decimal places | Current model time in UTC, temperature in °C, relative humidity in percent and wind speed in km/h |
@@ -85,6 +89,26 @@ return 422, transport/protocol errors return 502, upstream unavailability
 returns 503, and expiry returns 504.
 SORA makes no automatic retry or alternate-source request.
 
+## GitHub read permissions
+
+Enable each operation independently. Review the host, public repository
+name and any file path and commit before approving. Use a full lowercase
+40-digit Git commit ID. Use simple ASCII path segments without spaces,
+dot prefixes, query strings or URL escapes. Files are limited to 32 KiB.
+An explicit README request with a commit selects README.md.
+
+Both operations share a cooldown for api.github.com. Neither uses a GitHub
+account, an access token, a private checkout or a provider. If the public
+API rate-limits a request, wait for its backoff to expire. Do not infer
+that the repository is missing. Stop abandons a pending browser result.
+The server may already have sent the approved GET.
+
+The file reader checks GitHub's pinned link, path, size, Base64 content,
+UTF-8 and Git blob ID before display. These checks establish consistency
+with the returned record. They do not authenticate a commit signature or
+establish that code is safe. Text stays outside model history, indexing
+and execution. Import a separate approved snapshot for private KB search.
+
 ## Integration matrix
 
 Endpoint and plan information was checked against documentation. Runtime
@@ -104,7 +128,7 @@ served as an index.
 | Open-Meteo | Implemented, keyless | `api.open-meteo.com/v1/forecast` with current variables only. Noncommercial hosted access, CC BY 4.0, published ceilings of 600/min, 5,000/hour, 10,000/day and 300,000/month. [Endpoint](https://open-meteo.com/en/docs) · [Terms](https://open-meteo.com/en/terms) |
 | Frankfurter | Implemented, keyless | `api.frankfurter.dev/v2/rate/{base}/{quote}`. Public API is abuse-rate-limited without daily or monthly quotas. Code is MIT and underlying data terms vary by provider. [Endpoint and limits](https://frankfurter.dev/) · [Data terms](https://frankfurter.dev/license/) |
 | arXiv | Deferred, keyless | `export.arxiv.org/api/query` returns Atom. Legacy API requires a single connection and at least three seconds between requests. Descriptive metadata is CC0, with separate article rights. Defer the additional parser and preprint source policy. [Endpoint](https://info.arxiv.org/help/api/user-manual.html) · [Terms](https://info.arxiv.org/help/api/tou.html) |
-| GitHub repository metadata | Deferred, keyless for public repos | `api.github.com/repos/{owner}/{repo}` allows anonymous reads with a 60/hour originating-IP limit plus secondary limits. Repo terms and licenses govern content. npm fills the narrow development slot and avoids sharing GitHub's anonymous budget with existing advisory reads. [Endpoint](https://docs.github.com/en/rest/repos/repos#get-a-repository) · [Limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api) · [Terms](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service) |
+| GitHub repository metadata and [file contents](https://docs.github.com/en/rest/repos/contents) | Implemented, opt-in and public only | `api.github.com/repos/{owner}/{repo}` allows anonymous reads with a 60/hour originating-IP limit plus secondary limits. Repo terms and licenses govern content. These calls share GitHub’s anonymous budget with other requests from the same IP. [Endpoint](https://docs.github.com/en/rest/repos/repos#get-a-repository) · [Limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api) · [Terms](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service) |
 | REST Countries | Deferred, credential-dependent | Documented hosted Countries API v5 uses a bearer key. The free plan is for evaluation and personal use. Hosted data and reuse follow service terms. [Endpoint](https://restcountries.com/docs/countries) · [Terms](https://restcountries.com/docs#acceptable-use) · [Plans](https://restcountries.com/plans) |
 | Open Library | Deferred, keyless | `openlibrary.org/search.json`, 1 request/s anonymous and 3/s with identification. Catalog contributions use CC0. Book text and cover rights are separate. Book-specific discovery ranks below DOI and package metadata for this batch. [Endpoint](https://openlibrary.org/dev/docs/api/search) · [Limits](https://openlibrary.org/developers/api) · [Catalog rights](https://openlibrary.org/help/faq/using) |
 

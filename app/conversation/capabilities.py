@@ -43,11 +43,24 @@ def catalog(engine, *, local):
         "Workspace allowlist and explicit approval per request", f"Stateless HTTPS, MCP {mcp_readonly.VERSION}. No tool invocation.",
         mcp_readonly.TIMEOUT, "Check the returned URI and snapshot.", "Open Workspaces for scoped approvals."
         if engine.mcp_servers else "Operator setup requires SORA_MCP_ENABLED=yes and approved SORA_MCP_SERVERS entries.")
-    add("github", "GitHub", "Direct repository access.", "not installed", "No native GitHub connector",
-        [], [], "No grant available", "No remote repository requests", None,
-        "No execution possible.", "Import a README in Knowledge Base for local search.")
     for source in engine.public_intelligence.status()["sources"]:
         enabled = source["status"] == "enabled_unprobed"
+        if source["source"] == "github-repo":
+            add("github-repo", "GitHub repository", "Read public repository metadata.",
+                "available" if enabled else "disabled", "api.github.com enabled" if enabled else "Disabled by server policy",
+                source["parameters"], ["default branch", "language", "archive status"], "Approve the repository name",
+                "Public metadata only", public_intelligence.TIMEOUT, "Check the canonical repository link.",
+                "Show GitHub repository OWNER/REPO" if enabled else "Add github-repo to SORA_PUBLIC_API_SOURCES.")
+            continue
+        if source["source"] == "github":
+            add("github", "GitHub", "Read one public file at an exact commit.",
+                "available" if enabled else "disabled", "api.github.com enabled" if enabled else "Disabled by server policy",
+                source["parameters"], ["untrusted text", "blob ID", "citation"], "Approve the repository, path and commit",
+                "32 KiB UTF-8. No credentials or execution.", public_intelligence.TIMEOUT,
+                "Check the pinned source link and Git blob ID.",
+                "Read GitHub file OWNER/REPO PATH at FULL_COMMIT_SHA" if enabled else
+                "Add github to SORA_PUBLIC_API_SOURCES or import an approved file in Knowledge Base.")
+            continue
         add(source["source"], source["host"], "Look up one public record.",
             "available" if enabled else "disabled", "Enabled, unprobed" if enabled else "Disabled by server policy",
             source["parameters"], ["validated record"], "Approve the exact destination and values",

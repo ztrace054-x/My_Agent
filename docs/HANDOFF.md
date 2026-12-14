@@ -143,6 +143,11 @@ live provider and MCP interoperability, and VPS acceptance remain owner checks.
 
 ## Pending
 
+- [Public GitHub reads](SORA_PUBLIC_INTELLIGENCE.md#github-read-permissions)
+  on #107. File checks passed against published source and documentation.
+  The anonymous metadata request encountered an upstream rate limit.
+  Keep both source IDs disabled unless the owner configures them.
+
 - [NEXUS read-only interoperability](SORA_MCP.md#repeating-the-interoperability-check)
   on #106. The local SDK check is separate from external destination approval
   and live interoperability. Keep owner configuration unchanged.

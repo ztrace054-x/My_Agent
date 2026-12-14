@@ -26,8 +26,9 @@ def test_owner_catalog(api):
         status, result = api.req("GET", "capabilities")
     assert status == 200
     rows = {r["id"]: r for r in result["capabilities"]}
-    assert len(rows) == len(result["capabilities"]) == 10
-    assert rows["github"]["state"] == rows["pdf"]["state"] == "not installed"
+    assert len(rows) == len(result["capabilities"]) == 11
+    assert rows["github"]["state"] == rows["github-repo"]["state"] == "disabled"
+    assert rows["pdf"]["state"] == "not installed"
     assert rows["knowledge"]["state"] == "ready"
     assert rows["inspection"]["state"] == "not configured"
     assert rows["mcp"]["state"] == rows["npm"]["state"] == "disabled"

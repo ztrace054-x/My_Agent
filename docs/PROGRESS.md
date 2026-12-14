@@ -331,3 +331,8 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - [Read-only MCP interoperability](SORA_MCP.md) · Checked FastMCP JSON and
   SSE over local TLS. Bound previews to the approved URI, cleared stale
   outcomes and added cancellation, timeout and recovery coverage.
+
+- [GitHub metadata and pinned files](SORA_PUBLIC_INTELLIGENCE.md#github-read-permissions)
+  use the public lookup preview, explicit approval, shared host backoff,
+  literal output and no model context. Added browser cancellation for
+  approved public lookups and checks for invalid or mismatched results.

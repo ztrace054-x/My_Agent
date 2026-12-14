@@ -278,8 +278,8 @@ async function connectorCall(id       ,path       ,data       ) {
 
 function capabilityText(row           ) {
   const last = recent.get(row.id);
-  const detail = row.id==='mcp' && row.state==='available'
-    ? (last?' Last MCP operation in this tab · '+last+'.':' No MCP result in this tab.') : '';
+  const detail = ['mcp','github','github-repo'].includes(row.id) && row.state==='available'
+    ? (last?' Last operation in this tab · '+last+'.':' No verified result in this tab.') : '';
   return row.name+' · '+row.state+' · '+row.configuration+'. '+row.permission+'. '+row.action+detail;
 }
 
@@ -634,12 +634,20 @@ function bubble(message        ) {
 }
 
 const publicSources                       = {
-  crossref:'Crossref', npm:'npm Registry', 'open-meteo':'Open-Meteo (CC BY 4.0)', frankfurter:'Frankfurter'
+  'github-repo':'GitHub repository', github:'GitHub', crossref:'Crossref', npm:'npm Registry', 'open-meteo':'Open-Meteo (CC BY 4.0)', frankfurter:'Frankfurter'
 };
 
 function lookupText({source, record, retrieved_at}             ) {
   let text       ;
   switch (source) {
+    case 'github-repo':
+      text = record.repository+' · public · '+(record.archived?'archived':'not archived')+
+        '\nDefault branch: '+record.default_branch+' · Language: '+(record.language || 'unspecified');
+      break;
+    case 'github':
+      text = 'Untrusted public file · '+record.repository+'/'+record.path+' · '+record.bytes+
+        ' bytes\nCommit '+record.commit+'\nGit blob '+record.blob+'\n\n'+record.text;
+      break;
     case 'crossref':
       text = [record.title || 'Title unavailable', record.publication_year, 'DOI '+record.doi].filter(Boolean).join(' · ');
       break;
@@ -656,6 +664,7 @@ function lookupText({source, record, retrieved_at}             ) {
 }
 
 const lookupErrors                       = {
+  github_access_denied:'GitHub denied the public read. Check repository access and API limits.',
   public_approval_expired:'This approval has expired or was already used. Send the request again to review a new lookup.',
   public_source_cooldown:'This source is cooling down. Wait before submitting a new lookup.',
   public_source_rate_limited:'The source is limiting requests. Try again later.',
@@ -670,7 +679,10 @@ const lookupErrors                       = {
 
 async function executeLookup(turn          ) {
   if (busy || !turn.preview) return;
-  const {approval_id,source} = turn.preview;
+  const {approval_id,source,parameters} = turn.preview;
+  const controller = new AbortController();
+  const signal = AbortSignal.any([controller.signal,sessionSignal,AbortSignal.timeout(8000)]);
+  toolRequest = controller;
   recent.set(source,'Running');
   delete turn.preview;
   turn.answer = 'Looking up the approved values…';
@@ -678,16 +690,37 @@ async function executeLookup(turn          ) {
   setOrb('processing','Looking up');
   renderChat();
   try {
-    const result              = await api('public-intelligence/execute',{approval_id,approve:true});
+    const result              = await api('public-intelligence/execute',{approval_id,approve:true},signal);
+    signal.throwIfAborted();
+    if (result.source!==source || result.untrusted!==true) throw new Error('Unexpected source');
+    if (source==='github-repo') {
+      const {repository,archived,default_branch} = result.record;
+      if (typeof repository!=='string' || repository.toLowerCase()!==parameters.repository.toLowerCase() ||
+          result.source_url!=='https://github.com/'+repository || typeof archived!=='boolean' ||
+          typeof default_branch!=='string') throw new Error('Unexpected repository');
+    }
+    if (source==='github') {
+      const {repository,path,commit} = parameters;
+      const {record} = result;
+      if (record.repository!==repository || record.path!==path || record.commit!==commit ||
+          result.source_url!=='https://github.com/'+repository+'/blob/'+commit+'/'+path ||
+          typeof record.text!=='string' || new TextEncoder().encode(record.text).length!==record.bytes ||
+          typeof record.blob!=='string' || !/^[0-9a-f]{40}$/.test(record.blob))
+        throw new Error('Unexpected file');
+    }
     turn.result = result;
     turn.answer = lookupText(result);
     recent.set(source,'Lookup succeeded');
   } catch (error) {
-    recent.set(source,'Lookup failed');
-    turn.answer = error instanceof ApiError
+    const failure = error instanceof ApiError ? lookupErrors[error.message] : undefined;
+    recent.set(source,controller.signal.aborted?'Cancelled locally':failure ?? 'Lookup failed');
+    turn.answer = controller.signal.aborted?'Stopped waiting. The source may already have received the request.'
+      : signal.aborted?lookupErrors.public_source_timeout
+      : error instanceof ApiError
       ? lookupErrors[error.message] ?? 'Lookup unavailable. Send the request again when ready.'
-      : 'Lookup interrupted. Send the request again to review a new lookup.';
+      : 'Lookup interrupted or result not verified. Review a new lookup before retrying.';
   } finally {
+    toolRequest = null;
     busy = false;
     setOrb('idle');
     renderChat();
@@ -708,6 +741,8 @@ async function previewLookup(text       ) {
     turn.answer = 'Send to '+publicSources[preview.source]+' ('+preview.host+')?\n'+values;
     if (preview.source === 'frankfurter') turn.answer += '\nConvert '+preview.parameters.amount+' locally.';
   } else if (response.status === 'clarify') turn.answer = response.message;
+  else if (response.source==='github-repo') turn.answer = 'GitHub repository metadata is disabled. Add github-repo to SORA_PUBLIC_API_SOURCES.';
+  else if (response.source==='github') turn.answer = 'GitHub file lookup is disabled. Add github to SORA_PUBLIC_API_SOURCES or import an approved file in Knowledge Base.';
   else turn.answer = publicSources[response.source]+' is disabled. The owner can enable it in the server configuration.';
   localTurns.push(turn);
   input.value = '';
