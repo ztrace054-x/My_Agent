@@ -10,7 +10,8 @@ from urllib.parse import urlsplit
 from app.conversation.knowledge import Knowledge
 from app.conversation.store import Store
 
-ROOT = Path(__file__).resolve().parents[1] / "docs/knowledge-pilot"
+BASE = Path(__file__).resolve().parents[1]
+ROOT = BASE / "config/knowledge-packs"
 # Independent questions. Each positive must retain its manifest fact and source.
 QUESTIONS = {
     "When does closing call close during exception unwinding?": "cleanup",
@@ -103,7 +104,7 @@ def evaluate(notes):
 
 
 if __name__ == "__main__":
-    catalog = json.loads((ROOT / "manifest.json").read_text())
+    catalog = json.loads((BASE / "docs/knowledge-pilot/manifest.json").read_text())
     assert len({n["sha256"] for n in catalog}) == len(catalog) == 16
     assert evaluate(catalog[:5]) == (6, 6, 6, 4)
     assert evaluate(catalog) == (21, 21, 21, 4)

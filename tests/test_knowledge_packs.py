@@ -9,7 +9,7 @@ from app.conversation.evidence import INSUFFICIENT
 from app.conversation.knowledge_packs import load as read_pack
 from test_reasoning import service, turn
 
-REVIEW = date(2026, 12, 9)
+REVIEW = date(2026, 12, 14)
 DUE = date(2027, 6, 7)
 PACK = "api-resource-limits"
 QUERY = "API security review: page size and shared downstream costs"

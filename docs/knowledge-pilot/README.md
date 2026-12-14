@@ -1,5 +1,7 @@
 # English technical pilot
 
+Historical baseline. The 16 files now live under [knowledge packs](../../config/knowledge-packs/). See [current evaluation](../SORA_KNOWLEDGE_PACKS.md) for revisions and opt-in indexing.
+
 Run `python -m scripts.evaluate_technical_notes` from the checkout with the project Python. It indexes only the 16 Markdown files named in the [manifest](manifest.json) in disposable SQLite databases. It reopens the index and checks private defaults before measuring context packing with explicitly shared public fixtures. No network, inference, installed data or model training is involved.
 
 ## Reproduction and interpretation

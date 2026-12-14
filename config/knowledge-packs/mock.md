@@ -1,4 +1,4 @@
-# Isolating a dependency in tests
+# Isolating a dependency in tests with unittest.mock patch targets
 
 Patch the name where the consumer looks it up. A module that imports a function directly keeps its own binding. Changing the original module later can leave the caller untouched. Check the replacement received the expected call.
 

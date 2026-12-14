@@ -649,10 +649,11 @@ function lookupText({source, record, retrieved_at}:LookupResult) {
         ' bytes\nCommit '+record.commit+'\nGit blob '+record.blob+'\n\n'+record.text;
       break;
     case 'crossref':
-      text = [record.title || 'Title unavailable', record.publication_year, 'DOI '+record.doi].filter(Boolean).join(' · ');
+      text = [record.title || 'Title unavailable', record.publication_year, record.venue, 'DOI '+record.doi].filter(Boolean).join(' · ');
       break;
     case 'npm':
-      text = record.package+' · latest '+record.latest_version+(record.declared_license ? ' · '+record.declared_license : '');
+      text = record.package+' · latest '+record.latest_version+(record.declared_license ? ' · '+record.declared_license : '')+
+        (record.declared_node ? ' · Declared Node.js range '+record.declared_node : '');
       break;
     case 'open-meteo':
       text = `${record.temperature_c} °C · ${record.relative_humidity_percent}% humidity · wind ${record.wind_speed_kmh} km/h\nModel time ${record.model_time}`;
@@ -2501,7 +2502,7 @@ async function refreshKnowledge() {
       list.append(row);
     }
     if (!docs.length) list.append(node('p','No approved documents yet.','empty'));
-    host.replaceChildren(search,matches,upload,list,knowledgePacks());
+    host.replaceChildren(search,matches,localBrief(),upload,knowledgePacks(),list);
   } catch(error) {
     if (version === knowledgeVersion) host.replaceChildren(node('p',describe(error),'empty'));
   }
@@ -2630,9 +2631,84 @@ async function showSecuritySkills() {
 type Pack = {id:string; publisher:string; source_version:string; url:string; revision:string;
   reviewed_on:string; review_by:string; freshness:string; rights:string; sha256:string; preview?:string};
 
+function localBrief() {
+  const panel = node('details','','card');
+  const result = node('div');
+  panel.append(node('summary','Compare local evidence'));
+  const form = makeForm('Source comparison',[
+    long('questions','Two to four topics, one per line',1200)
+  ],'Compare sources',async data=>{
+    result.replaceChildren();
+    const topics = String(data.get('questions')).split('\n').map(s=>s.trim()).filter(Boolean);
+    if (topics.length<2 || topics.length>4 || topics.some(s=>s.length>300))
+      throw new Error('Enter two to four topics of up to 300 characters each.');
+    return render(await api('kb/brief',{topics}));
+  });
+  const render = (report:{sections:{topic:string;citations:string[];check?:string;missing?:string}[];
+    evidence:(KnowledgeExcerpt & {url?:string})[]})=>{
+    for (const section of report.sections)
+      result.append(card(section.topic,section.missing ? 'Needs a current indexed pack · '+section.missing :
+        [section.citations.join(' · ') || 'No matching local evidence.',section.check].filter(Boolean).join('\n')));
+    for (const row of report.evidence)
+      result.append(card([row.citation,row.name,row.heading,row.version,'chunk '+row.chunk_id].filter(Boolean).join(' · '),
+        [row.body,row.url].filter(Boolean).join('\n')));
+    return 'Local excerpts only. Check applicability and versions before using them.';
+  };
+  const guided = node('div');
+  panel.ontoggle = async ()=>{
+    if (!panel.open || guided.childElementCount) return;
+    try {
+      const guides:string[] = await api('kb/guides');
+      guided.replaceChildren(makeForm('Guided checks',[
+        selection('guide','Choose a task',guides.map(name=>[name,name]))
+      ],'Prepare checks',async data=>{
+        result.replaceChildren();
+        render(await api('kb/brief',{guide:data.get('guide')}));
+        return 'Suggested checks only. No actions executed.';
+      }));
+    } catch(error) { guided.textContent = describe(error); }
+  };
+  panel.append(form,guided,result);
+  return panel;
+}
+
+function packSync(packs:Pack[]) {
+  const panel = node('details','','card');
+  const preview = node('div');
+  panel.append(node('summary','Update selected packs'));
+  const choose = makeForm('Local indexing',[
+    long('packs','Pack IDs separated by commas',4000)
+  ],'Review changes',async data=>{
+    preview.replaceChildren();
+    const ids = Array.from(new Set(String(data.get('packs')).split(',').map(s=>s.trim())));
+    if (ids.some(id=>!packs.some(pack=>pack.id===id))) throw new Error('Choose valid pack IDs from the catalog.');
+    const {plan,snapshot} = await api('kb/sync',{ids});
+    for (const item of plan)
+      preview.append(card(item.id+' · '+item.state+' · '+item.action,
+        [item.version,item.url,'SHA-256 '+item.sha256].join('\n')));
+    if (!plan.some(item=>item.action==='index-local')) return 'No eligible changes.';
+    preview.append(makeForm('Apply this selection',[
+      check('approve','Index new and superseded packs locally. Updated copies become private.',true)
+    ],'Index selection',async selected=>{
+      const outcome = await api('kb/sync',{ids,snapshot,approve:selected.has('approve')});
+      const count = outcome.results.filter(item=>item.status==='indexed-local').length;
+      const errors = outcome.results.filter(item=>item.status.startsWith('failed-'));
+      await refreshKnowledge();
+      const message = count+' indexed locally. '+(ids.length-count-errors.length)+' unchanged or skipped.';
+      const host = $('knowledge-body');
+      if (host.isConnected) host.prepend(card('Indexing results',message+errors.map(item=>
+        '\n'+item.id+' · '+item.status+' · Review and retry.').join('')));
+    }));
+    return 'Review the source versions and changes below.';
+  });
+  choose.oninput = ()=>preview.replaceChildren();
+  panel.append(choose,preview);
+  return panel;
+}
+
 function knowledgePacks() {
   const panel = node('details','','card');
-  panel.append(node('summary','Cybersecurity knowledge packs'));
+  panel.append(node('summary','Technical and security knowledge packs'));
   const body = node('div');
   panel.append(body);
   panel.ontoggle = async ()=>{
@@ -2644,7 +2720,7 @@ function knowledgePacks() {
       if (!panel.isConnected) return;
       const preview = node('div');
       const browse = makeForm('Bundled references',[
-        selection('pack','Knowledge pack',packs.map(pack=>[pack.id,label(pack.id)+' · '+pack.freshness]))
+        selection('pack','Knowledge pack',packs.map(pack=>[pack.id,pack.id+' · '+pack.publisher+' · '+pack.freshness]))
       ],'Preview pack',async (data,form)=>{
         preview.replaceChildren();
         const id = String(data.get('pack'));
@@ -2675,7 +2751,7 @@ function knowledgePacks() {
         }));
       });
       browse.onchange = ()=>preview.replaceChildren();
-      body.replaceChildren(browse,preview);
+      body.replaceChildren(browse,preview,packSync(packs));
     } catch(error) {
       status.textContent = describe(error);
       body.append(button('Retry',()=>{body.replaceChildren();panel.open=false;requestAnimationFrame(()=>panel.open=true);},'btn ghost'));
@@ -2853,7 +2929,7 @@ function reportPanel(project:string,target:Field) {
 
 type LessonRecord = RecordEntry & {data:{
   title:string; guidance:string; skill:string; skill_version:string; version:number; expires:string;
-  reason:string; review:string; snapshot:string; authorization:string; restored_from:string|null;
+  reason:string; review:string; snapshot:string; authorization:string; restored_from:string|null; withdrawn?:boolean;
 }};
 
 function lessonPanel(endpoint:string, report:{status:string; snapshot:string; complete:boolean;
@@ -2870,7 +2946,7 @@ function lessonPanel(endpoint:string, report:{status:string; snapshot:string; co
     const page = node('div');
     history.replaceChildren(page);
     showPages<LessonRecord>(page,endpoint+'/lessons',row=>card('Version '+row.data.version+' · '+row.data.title,[
-      row.data.guidance,'Reason: '+row.data.reason,label(row.data.skill)+' · Skill v'+row.data.skill_version,
+      row.data.withdrawn ? 'Withdrawn from future guidance' : row.data.guidance,'Reason: '+row.data.reason,label(row.data.skill)+' · Skill v'+row.data.skill_version,
       'Approved '+row.created+' · Expires '+row.data.expires,
       'Owner decision '+row.data.review+' · Authorization '+row.data.authorization+' · Snapshot '+row.data.snapshot,
       ...(row.data.restored_from ? ['Restored revision '+row.data.restored_from] : [])
@@ -2911,9 +2987,32 @@ function lessonPanel(endpoint:string, report:{status:string; snapshot:string; co
           control.value = latest[key];
         }
       }
-      controls.replaceChildren(form);
+      const draft = node('details','','card');
+      draft.append(node('summary','Draft a lesson from reviewed evidence'));
+      const candidate = makeForm('Unsaved draft',[
+        field('cause','Verified cause',125),field('fix','Correction',125),
+        field('check','Evidence and regression check',150),field('scope','Applies only when',100)
+      ],'Prepare for owner review',async data=>{
+        const guidance = form.elements.namedItem('guidance') as HTMLTextAreaElement;
+        const text = ['Cause — '+data.get('cause'),'Correction — '+data.get('fix'),
+          'Evidence — '+data.get('check'),'Scope — '+data.get('scope')].join('\n');
+        if (guidance.value && !confirm('Replace the unsaved guidance in the editor?')) return 'Editor unchanged.';
+        guidance.value = text;
+        (form.elements.namedItem('approve') as HTMLInputElement).checked = false;
+        guidance.focus();
+        return 'Draft only. Review the evidence, set expiry and approve separately.';
+      });
+      draft.append(candidate);
+      controls.replaceChildren(form,draft);
+      if (latest && !latest.withdrawn) controls.append(makeForm('Withdraw from future guidance',[
+        long('withdraw_reason','Reason for withdrawal',240),check('approve','Withdraw this revision and retain its history',true)
+      ],'Withdraw lesson',async (data,control)=>{
+        await api(endpoint+'/lessons',{withdraw:true,approve:data.has('approve'),snapshot:report.snapshot,
+          reason:data.get('withdraw_reason'),base_version});
+        if (control.isConnected) refresh();
+      }));
       if (base_version > 1) controls.append(makeForm('Restore earlier lesson wording',[
-        selection('restore_version','Earlier revision',versions.slice(0,-1).map(row=>[
+        selection('restore_version','Earlier revision',versions.slice(0,-1).filter(row=>!row.data.withdrawn).map(row=>[
           String(row.data.version),row.data.version+' · '+row.data.title
         ])),...approvalFields
       ],'Approve restored wording',save));

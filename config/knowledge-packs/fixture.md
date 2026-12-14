@@ -1,4 +1,4 @@
-# Test fixture teardown
+# Test fixture cleanup and teardown
 
 Register each acquired resource with addCleanup immediately. unittest unwinds callbacks in reverse order even if setUp fails before the test body runs. Simulate failure after the second acquisition and check both callbacks ran once.
 

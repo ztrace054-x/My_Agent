@@ -143,7 +143,7 @@ live provider and MCP interoperability, and VPS acceptance remain owner checks.
 
 ## Pending
 
-- [Technical pilot](knowledge-pilot/README.md) remains isolated pending owner review for any pack promotion.
+- [Technical packs](SORA_KNOWLEDGE_PACKS.md) need owner review before release. Preview updates before private indexing.
 
 - [Public GitHub reads](SORA_PUBLIC_INTELLIGENCE.md#github-read-permissions)
   on #107. File checks passed against published source and documentation.

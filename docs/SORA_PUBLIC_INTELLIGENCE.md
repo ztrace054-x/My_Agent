@@ -61,8 +61,8 @@ that POST. For example, this synthetic request approves a single DOI lookup.
 | --- | --- | --- |
 | `github-repo` | `repository` as OWNER/REPO | Public name, default branch, language and archived flag |
 | `github` | `repository`, `path`, `commit` | Literal UTF-8 text, size, Git blob ID, exact commit and path |
-| `crossref` | `doi`, a bare supported DOI of up to 240 characters | DOI, title and publication year when supplied |
-| `npm` | `package`, a public lowercase name or `@scope/name`, up to 214 characters | The version assigned to npm's `latest` tag and declared license |
+| `crossref` | `doi`, a bare supported DOI of up to 240 characters | DOI, title, publication year and venue when supplied |
+| `npm` | `package`, a public lowercase name or `@scope/name`, up to 214 characters | The version assigned to npm's `latest` tag, declared license and optional Node.js engine range. A range alone cannot prove compatibility. |
 | `open-meteo` | `latitude` and `longitude`, decimal degrees in ±90 and ±180 with up to six decimal places | Current model time in UTC, temperature in °C, relative humidity in percent and wind speed in km/h |
 | `frankfurter` | `base` and `quote`, distinct uppercase three-letter currencies, and `amount`, a nonnegative decimal up to 999999999999 with up to six decimal places | Rate date, blended reference rate and unrounded local Decimal result as a string |
 

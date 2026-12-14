@@ -61,7 +61,7 @@
   },
   {
     "file": "fixture.md",
-    "sha256": "3785a52b95e4d9bdb163827c434f0627699962c51fa1332d605087c10a224a1a",
+    "sha256": "9683223cebc8800017c738371d062d1c189119f5a6e72965b691c33daf4b9525",
     "url": "https://docs.python.org/3.12/library/unittest.html",
     "version": "3.12",
     "attribution": "Python Software Foundation",
@@ -72,7 +72,7 @@
   },
   {
     "file": "mock.md",
-    "sha256": "500090342eba0ec595d86d7c517498d23baf936c2b639048615aa1aba908ca58",
+    "sha256": "7f8ce316643052a7dc964cf039e60aa62a3b54e9945f5066e8f9c68b31032dac",
     "url": "https://docs.python.org/3.12/library/unittest.mock.html",
     "version": "3.12",
     "attribution": "Python Software Foundation",

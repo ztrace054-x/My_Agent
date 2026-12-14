@@ -159,3 +159,21 @@ def test_shared_quota_lesson_requires_review_and_reuses_current_evidence(lesson_
     assert (item["id"], item["snapshot"], item["guidance"]) == (saved["id"], body["snapshot"], guidance)
     verify(ws, project, ident, "false_positive")
     assert not lookup(query, include_lessons=True)["lessons"]["items"]
+
+
+def test_withdrawal_does_not_change_the_verified_finding_or_revive_prior_lessons(lesson_workspace):
+    ws, project, _, finding, lookup = lesson_workspace
+    ident = finding()
+    body = draft(ws, project, ident)
+    ws.save_lesson(project, ident, body)
+    request = dict(approve=True, base_version=1, snapshot=body["snapshot"],
+                   withdraw=True, reason="Superseded procedure")
+    with pytest.raises(Problem):
+        ws.save_lesson(project, ident, request | {"approve": False})
+    assert lookup(include_lessons=True)["lessons"]["items"]
+    removed = ws.save_lesson(project, ident, request)
+    assert removed["data"]["withdrawn"] and removed["data"]["version"] == 2
+    assert not lookup(include_lessons=True)["lessons"]["items"]
+    assert ws.assessment(project, ident)["snapshot"] == body["snapshot"]
+    with pytest.raises(Problem):
+        ws.save_lesson(project, ident, request)

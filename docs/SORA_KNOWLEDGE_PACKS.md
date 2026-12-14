@@ -1,4 +1,4 @@
-# Cybersecurity knowledge packs
+# Technical and security knowledge packs
 
 These small, independently written notes give SORA background for defensive
 review. They are not standards text, proof about a deployment, or advisories
@@ -15,9 +15,39 @@ shared, refreshed, downloaded, or executed.
 | `dependency-alert-coverage` | [GitHub Docs dependency graph limits](https://docs.github.com/en/code-security/reference/supply-chain-security/troubleshoot-dependabot/dependency-graph-errors) |
 | `postgresql-hba` | [PostgreSQL 18 host authentication](https://www.postgresql.org/docs/18/auth-pg-hba-conf.html) |
 
+## Technical collection and incremental updates
+
+The [release catalog](../config/knowledge-packs/catalog.json) holds 60 English technical notes including the original 16 and the seven earlier defensive packs separately. Authors wrote short explanations and checks. No upstream code or repositories are bundled. Each record identifies the publisher, source URL, release line or review snapshot, rights, revision, review period and local file SHA-256. The local hash covers the note, not the changing publisher page.
+
+Source terms include the [PSF license](https://docs.python.org/3.12/license.html), [Node.js license](https://github.com/nodejs/node/blob/v22.x/LICENSE), [TypeScript handbook license](https://github.com/microsoft/TypeScript-Website/blob/v2/LICENSE), [MCP specification terms](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/LICENSE), [Agents SDK license](https://github.com/openai/openai-agents-python/blob/main/LICENSE) and [OpenAI Cookbook license](https://github.com/openai/openai-cookbook/blob/main/LICENSE). Retain attribution for adapted material. Recheck rolling sources before the catalog review deadline. Updates are reviewed locally and shipped with a release. No background crawler checks upstream sites.
+
+Under **Update selected packs**, enter comma-separated IDs such as `queue,drain`. Preview the selected versions and approve separately. A changed copy becomes local-only. Unchanged copies retain their sharing setting. Retired items stay retired. Missing or overdue packs are excluded from new retrieval. Preview again after a partial failure to resume from committed documents. Unchanged packs skip file reads and reindexing. Deletion remains a separate confirmed operation.
+
+The same preview is available through `python -m app.conversation.knowledge_cli sync-packs queue drain`. To apply, repeat with `--approve --snapshot DIGEST` from that preview. Authenticated `POST kb/sync` takes an array named `ids` and optional paired approval and snapshot. Read per-item results even on HTTP success.
+
+**Compare local evidence** groups two to four searches with distinct citations and reports missing evidence per topic. **Guided checks** suggests steps only for current, explicitly indexed references. Custom comparisons can include private uploads. Both stay local. A suggested check does not establish execution or compatibility.
+
+### Reproducible evaluation
+
+Run `python -m scripts.evaluate_cognition dev` or `heldout` against disposable stores within the review window. Add `--baseline` to restrict coverage to the original 16. The 24 development and 50 held-out labels specify required documents. Citation validation checks literal chunk, source URL, version and order. This measures retrieval, not model answers. No model is called.
+
+| Held-out questions | Complete positive | Multi-source | Correct empty | Relevant citations | Serialized bytes |
+| --- | --- | --- | --- | --- | --- |
+| Original ranker, expanded pre-correction catalog | 44/44 | 7/7 | 6/6 | 51/86 | 63,868 |
+| Candidate first run | 43/44 | 6/7 | 6/6 | 50/59 | 42,704 |
+| Original ranker, corrected catalog | 44/44 | 7/7 | 6/6 | 51/86 | 63,991 |
+| Candidate regression rerun | 44/44 | 7/7 | 6/6 | 51/58 | 42,175 |
+
+The first run exposed a missing second source because the mock module name occurred only in attribution. Pagination also ranked below generic MCP client matches. Named the module in the note and clarified the next-page operation. The rerun uses those known cases. Seven secondary citations remain outside the required set. The questions emphasize additions and the absent cases have little overlap with the corpus.
+
+### Inactive procedure proposals
+
+- Review a changed note by checking publisher rights and version, staging a local replacement, comparing the old and new citations, then confirming retirement and retry behavior in a disposable index.
+- Investigate a missed source by comparing query terms to body and heading independently of attribution. Verify a second source survives packing and an unrelated upload cannot supply a guided check. Add a regression before approval.
+
 ## Owner workflow
 
-In **Knowledge Base**, expand **Cybersecurity knowledge packs**. Select a
+In **Knowledge Base**, expand **Technical and security knowledge packs**. Select a
 pack and preview its complete note, source, revision, review dates, rights and
 checksum. Approve indexing for local search. Sharing quoted excerpts with the
 model and replacing an indexed copy are separate choices. To change sharing
@@ -94,7 +124,7 @@ summary: the excerpt is from the note, not a verbatim quote from its cited sourc
 - Catalog checks, file bounds, the existing secret filter, and the untrusted
   evidence and quote boundaries are complementary. They are not a detector
   for every form of prompt injection or semantically duplicate content.
-- Offline tests exercise seven retrieval queries, one per pack, with
+- Offline tests exercise seven original defensive retrieval queries, with
   all packs indexed. They also check local-only sharing, approval, duplicate
   rejection, provenance, freshness, tamper rejection, snapshot retirement,
   zero chunk writes for byte-identical reapproval, and coexistence with a
