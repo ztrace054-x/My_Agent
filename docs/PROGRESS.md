@@ -342,3 +342,8 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   outcomes and added cancellation, timeout and recovery coverage.
 
 - [Backup and restore](SORA_BACKUP_RESTORE.md) · Proposed fix: reject oversized manifests before validating or restoring a backup. The synthetic regression covers the 16 KiB boundary and checks that a rejected restore publishes nothing.
+
+- [GitHub metadata and pinned files](SORA_PUBLIC_INTELLIGENCE.md#github-read-permissions)
+  use the public lookup preview, explicit approval, shared host backoff,
+  literal output and no model context. Added browser cancellation for
+  approved public lookups and checks for invalid or mismatched results.

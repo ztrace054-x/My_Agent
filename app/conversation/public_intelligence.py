@@ -1,9 +1,10 @@
 """Owner-approved, single-record reads from the fixed public source catalog."""
+from base64 import b64decode
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Context, Decimal, localcontext
-from hashlib import sha256
+from hashlib import sha1, sha256
 import http.client
 import json
 import os
@@ -58,6 +59,67 @@ def crossref_target(params):
 def npm_target(params):
     package = identifier(params["package"], PACKAGE, 214)
     return "/" + quote(package, safe="@") + "/latest", package
+
+
+GITHUB_REPO = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}")
+GITHUB_PATH = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*")
+GITHUB_COMMIT = re.compile(r"[0-9a-f]{40}")
+GITHUB_LIMIT = 32 * 1024
+
+
+def github_repo_target(params):
+    repo = identifier(params["repository"], GITHUB_REPO, 140)
+    if repo.endswith(".git"):
+        raise ValueError
+    return f"/repos/{repo}", repo
+
+
+def github_repo_record(payload, repo):
+    if (type(payload) is not dict or payload["private"] is not False
+            or type(payload["archived"]) is not bool or type(payload["full_name"]) is not str
+            or payload["full_name"].lower() != repo.lower()
+            or payload["html_url"] != "https://github.com/" + payload["full_name"]):
+        raise ValueError
+    branch = identifier(payload["default_branch"], re.compile(r"[A-Za-z0-9_./-]+"), 255)
+    return {"repository": payload["full_name"], "default_branch": branch,
+            "archived": payload["archived"], "language": display_text(payload.get("language"), 80)}, payload["html_url"]
+
+
+def github_target(params):
+    base, repo = github_repo_target(params)
+    path = identifier(params["path"], GITHUB_PATH, 240)
+    commit = identifier(params["commit"], GITHUB_COMMIT, 40)
+    if any(part.lower().endswith((".pem", ".key", ".env", ".p12"))
+           for part in path.split("/")):
+        raise ValueError
+    return f"{base}/contents/{path}?ref={commit}", (repo, path, commit)
+
+
+def github_record(payload, inputs):
+    repo, path, commit = inputs
+    base = f"https://github.com/{repo}"
+    suffix = f"/blob/{commit}/{path}"
+    citation = base + suffix
+    if (type(payload) is not dict or payload["type"] != "file" or payload["path"] != path
+            or type(payload["html_url"]) is not str or not payload["html_url"].endswith(suffix)
+            or payload["html_url"].removesuffix(suffix).lower() != base.lower()
+            or payload["encoding"] != "base64"
+            or "submodule_git_url" in payload or "target" in payload
+            or type(payload["size"]) is not int or payload["size"] < 0
+            or type(payload["content"]) is not str):
+        raise ValueError
+    if payload["size"] > GITHUB_LIMIT:
+        raise Problem(502, "public_response_limit")
+    raw = b64decode(payload["content"].replace("\n", ""), validate=True)
+    # Git's blob identifier covers the header and exact bytes, including line endings.
+    blob = sha1(f"blob {len(raw)}\0".encode() + raw, usedforsecurity=False).hexdigest()
+    if len(raw) != payload["size"] or blob != payload["sha"]:
+        raise ValueError
+    text = raw.decode("utf-8")
+    if any(not c.isprintable() and c not in "\n\r\t" for c in text):
+        raise ValueError
+    return {"repository": repo, "path": path, "commit": commit, "blob": blob,
+            "bytes": len(raw), "text": text}, citation
 
 
 def weather_target(params):
@@ -162,6 +224,8 @@ class Source:
 
 
 SOURCES = {
+    "github-repo": Source("api.github.com", frozenset({"repository"}), github_repo_target, github_repo_record),
+    "github": Source("api.github.com", frozenset({"repository", "path", "commit"}), github_target, github_record),
     "crossref": Source("api.crossref.org", frozenset({"doi"}), crossref_target, crossref_record),
     "npm": Source("registry.npmjs.org", frozenset({"package"}), npm_target, npm_record),
     "open-meteo": Source("api.open-meteo.com", frozenset({"latitude", "longitude"}),
@@ -252,11 +316,13 @@ class PublicIntelligence:
             raise Problem(400, "invalid_public_lookup") from None
 
         with engine.read_only_control(TIMEOUT, authorize) as control:
+            # Both GitHub reads share the anonymous limit for the same host.
+            throttle = source.host
             with self.lock:
                 now = monotonic()
-                if now < self.next_request.get(name, 0):
+                if now < self.next_request.get(throttle, 0):
                     raise Problem(429, "public_source_cooldown")
-                self.next_request[name] = now + MIN_INTERVAL
+                self.next_request[throttle] = now + MIN_INTERVAL
             payload = self.fetch(name, source.host, path, control)
             try:
                 record, citation = source.project(payload, inputs)
@@ -281,15 +347,20 @@ class PublicIntelligence:
                 })
                 with conn.getresponse() as response:
                     retry = response.getheader("Retry-After")
-                    if response.status == 429 or (response.status == 503 and retry):
+                    limited = response.status == 429 or (
+                        host == "api.github.com" and response.status == 403
+                        and (response.getheader("X-RateLimit-Remaining") == "0" or bool(retry)))
+                    if limited or (response.status == 503 and retry):
                         now = time()
                         seconds = retry_deadline(response, now) - now
                         with self.lock:
-                            self.next_request[name] = monotonic() + seconds
+                            self.next_request[host] = monotonic() + seconds
                     if response.status == 503:
                         raise Problem(503, "public_source_unavailable")
-                    if response.status == 429:
+                    if limited:
                         raise Problem(429, "public_source_rate_limited")
+                    if host == "api.github.com" and response.status == 403:
+                        raise Problem(403, "github_access_denied")
                     if response.status == 404:
                         raise Problem(404, "public_record_not_found")
                     if response.status in (400, 422):

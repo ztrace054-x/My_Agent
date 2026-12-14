@@ -142,7 +142,7 @@ workspace and resource list are still needed for that acceptance.
   executing the file. The journal and exact grant remain prerequisites.
 - For project or GitHub documentation, import an approved README snapshot
   into Knowledge Base or read an allowlisted document from a compatible
-  resource server. There is no native GitHub repository API connector.
+  resource server. For a public repository, see [approved GitHub reads](SORA_PUBLIC_INTELLIGENCE.md#github-read-permissions).
 - Use the existing document importer and local search for private technical
   text. PDF extraction requires pdftotext and prlimit. For offline reports,
   use Workspaces with an approved sanitized export. No scan is started.
@@ -151,7 +151,8 @@ workspace and resource list are still needed for that acceptance.
 
 The reviewed repository was `0x4m4/hexstrike-ai`, revision
 `d689933ff579d839c676c82b231f8e98326c5f04`. Its README identifies HexStrike AI
-MCP Agents v6.0 and the repository carries the MIT license. The documented
+MCP Agents v6.0 and the repository carries the MIT license. Its requirements
+include Flask, Requests and FastMCP below 1.0. None are SORA runtime dependencies. The documented
 tool interface does not establish a compatible stateless, read-only resource
 endpoint. SORA does not invoke those tools. No code from this repository was
 run, bundled or enabled. For offline review, use an approved, sanitized report

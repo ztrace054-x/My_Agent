@@ -51,7 +51,7 @@ def test_disabled_mismatched_unapproved_and_unsafe_inputs_never_connect(service,
     assert status == 200
     assert {row["source"]: row["status"] for row in json.loads(raw)["sources"]} == {
         "crossref": "enabled_unprobed", "npm": "disabled", "open-meteo": "disabled",
-        "frankfurter": "disabled",
+        "frankfurter": "disabled", "github": "disabled", "github-repo": "disabled",
     }
     valid = approval("crossref", doi="10.9999/test")
     checks = [
@@ -200,3 +200,52 @@ def test_invalid_source_configuration_fails_closed(monkeypatch):
     monkeypatch.setenv("SORA_PUBLIC_API_SOURCES", "crossref,https://example.invalid")
     with pytest.raises(ValueError, match="Invalid SORA_PUBLIC_API_SOURCES"):
         PublicIntelligence.from_env()
+
+
+def test_github_limit_applies_to_both_reads(service, wire, monkeypatch):
+    transport, _, _, response = wire
+    monkeypatch.setenv("SORA_PUBLIC_API_SOURCES", "github,github-repo")
+    server, provider, req = service()
+    cookie = login(req)
+    response.status = 403
+    response.headers["X-RateLimit-Remaining"] = "0"
+    response.headers["Retry-After"] = "120"
+    repo = {"repository": "example/demo"}
+    status, _, body = req("POST", ROUTE, approval("github-repo", **repo), cookie)
+    assert status == 429 and json.loads(body)["error"] == "public_source_rate_limited"
+    later = monotonic() + 90
+    monkeypatch.setattr("app.conversation.public_intelligence.monotonic", lambda: later)
+    file = approval("github", **repo, path="README.md", commit="a"*40)
+    status, _, body = req("POST", ROUTE, file, cookie)
+    assert status == 429 and json.loads(body)["error"] == "public_source_cooldown"
+    transport.assert_called_once()
+    assert provider.calls == 0 and not server.engine.active
+
+
+@pytest.mark.parametrize("change", [
+    {"path": "other"}, {"html_url": "https://example.invalid/"}, {"type": "dir"},
+    {"sha": "f"*40}, {"size": True}, {"encoding": "none"}, {"target": "alternate"},
+    {"submodule_git_url": "fixture"}, {"content": "%%%"}, {"content": "AA=="},
+])
+def test_malformed_github_response(change):
+    from app.conversation.public_intelligence import github_record
+    ref = "b"*40
+    data = dict(path="README.md", type="file", encoding="base64", content="", size=0,
+                sha="e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+                html_url=f"https://github.com/example/demo/blob/{ref}/README.md")
+    inputs = ("example/demo", "README.md", ref)
+    assert github_record(data, inputs)[0]["bytes"] == 0
+    with pytest.raises(ValueError):
+        github_record(data | change, inputs)
+
+
+def test_github_metadata_and_wrong_repository():
+    from app.conversation.public_intelligence import github_repo_record
+    payload = dict(full_name="Example/Demo", html_url="https://github.com/Example/Demo", private=False,
+                   default_branch="main", archived=False, language="Python", owner={"login": "discard"})
+    row, url = github_repo_record(payload, "example/demo")
+    assert row == dict(repository="Example/Demo", default_branch="main", archived=False, language="Python")
+    assert url == payload["html_url"]
+    for bad in [{"private": True}, {"full_name": "example/other"}, {"html_url": "https://example.invalid"}]:
+        with pytest.raises(ValueError):
+            github_repo_record(payload | bad, "example/demo")

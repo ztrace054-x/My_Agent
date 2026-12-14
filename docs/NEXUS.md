@@ -1,15 +1,16 @@
 # Local connector status and search
 
 Open **Tools → Connectors** for configuration, limits and permission requirements.
-The signed-in `GET /api/v1/capabilities` catalog describes ten operations without
+The signed-in `GET /api/v1/capabilities` catalog describes the available operations without
 probing services or returning secrets, private records or configured destinations.
 Available means the prerequisite is present. Check the actual result separately.
 The tab tracks activity for local searches, uploads, MCP reads and discovery,
 and approved public lookups. Reloading discards activity. An HTTP success for
 an upload or MCP request only confirms the request completed.
 
-- Ask “What can you do?” or “Is GitHub connected?” in local chat. Direct GitHub
-  access is absent. Import an approved local README instead.
+- Ask “What can you do?” or “Is GitHub connected?” in local chat. For public
+  files and repository metadata, review the [separate GitHub permissions](SORA_PUBLIC_INTELLIGENCE.md#github-read-permissions).
+  Import an approved local README for private search.
 - Approve indexing in Knowledge Base. Sharing is separate. Try “Search my
   knowledge base for Quartz” or `/local-search Quartz`. Results show up to four
   literal excerpts with document names, chunk IDs and turn-local K labels.
@@ -32,7 +33,7 @@ request failure, and NOT CONFIGURED means setup is missing. Connection setup
 errors, timeouts, HTTP authorization, quota responses and incomplete streams
 have separate outcomes. There is no automatic fallback.
 
-## Offline comparison
+## Historical offline comparison before GitHub support
 
 Chrome 156, baseline c711dd362e06e08487d52c9e12b6ca3074a77c2b and candidate,
 fresh authenticated synthetic profile per build, new chat per prompt, no

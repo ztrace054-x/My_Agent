@@ -120,12 +120,13 @@ export function toolIntent(raw       ) {
   const search = text.match(/^(?:\/local-search|(?:(?:can you|could you|please) )?(?:search|find in) (?:my |the )?(?:knowledge base|documents|local documents)(?: for)?)(?::|\s|$)\s*(.*)$/i);
   if (search) return {id:'knowledge', query:search[1].trim()};
   if (/^(?:\/tools|what can you do|what (?:tools|connectors|integrations|capabilities) are (?:available|enabled|connected)|(?:show|list) (?:my |available )?(?:tools|connectors|integrations))[?.!]*$/i.test(text)) return {id:'all'};
-  if (/^(?:read|fetch|get|open) (?:the )?(?:github (?:repo(?:sitory)?|readme)|readme from github)\b/i.test(text)) return {id:'github'};
+  if (/^(?:read|fetch|get|open) (?:the )?readme from github for \S+ at \S+$/i.test(text)) return null;
+  if (/^(?:read|fetch|get|open) (?:the )?(?:github readme|readme from github)\b/i.test(text)) return {id:'github'};
   if (/^can you (?:read|inspect) (?:my |the )?project (?:files|directory)[?.!]*$/i.test(text)) return {id:'inspection'};
-  const status = text.match(/^(?:is |check )?(?:the )?(github|mcp|pdf|knowledge base|memory|npm|crossref|open-meteo|frankfurter|provider|gemini)(?: connector)? (?:connected|enabled|available|configured|installed|ready|status)[?.!]*$/i);
+  const status = text.match(/^(?:is |check )?(?:the )?(github repository|github|mcp|pdf|knowledge base|memory|npm|crossref|open-meteo|frankfurter|provider|gemini)(?: connector)? (?:connected|enabled|available|configured|installed|ready|status)[?.!]*$/i);
   if (!status) return null;
   const key = status[1].toLowerCase();
-  return {id:key==='knowledge base'?'knowledge':key};
+  return {id:key==='github repository'?'github-repo':key==='knowledge base'?'knowledge':key};
 }
 
 export function providerExplanation(state       ) {
