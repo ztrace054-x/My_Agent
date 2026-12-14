@@ -146,3 +146,13 @@ workspace and resource list are still needed for that acceptance.
 - Use the existing document importer and local search for private technical
   text. PDF extraction requires pdftotext and prlimit. For offline reports,
   use Workspaces with an approved sanitized export. No scan is started.
+
+## Compatibility note for HexStrike AI
+
+The reviewed repository was `0x4m4/hexstrike-ai`, revision
+`d689933ff579d839c676c82b231f8e98326c5f04`. Its README identifies HexStrike AI
+MCP Agents v6.0 and the repository carries the MIT license. The documented
+tool interface does not establish a compatible stateless, read-only resource
+endpoint. SORA does not invoke those tools. No code from this repository was
+run, bundled or enabled. For offline review, use an approved, sanitized report
+in a supported Workspaces format and retain its source and review status.
