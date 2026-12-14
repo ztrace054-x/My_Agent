@@ -2,6 +2,12 @@
 
 Append one entry per merged PR; newest last. Status lives here and in [HANDOFF.md → Pending](HANDOFF.md#pending), outside agent instructions. Dates are GitHub merge dates in UTC. A merge confirms code landed, not a production rollout.
 
+## Project instructions
+
+- Consolidate project policy in [AGENTS.md](../AGENTS.md) and keep client entry points short.
+
+## Release history
+
 1. 2026-11-30 · PRs #1–#13 · Phases 1–21 (grouped) — See [the phase list](HANDOFF.md#sora-phases) for the phase and acceptance history. · `app/`, `web/`, `deploy/`, `docs/` · start with the handoff · historical baseline; stacked work landed together via #14.
 2. 2026-12-01 · [PR #14](https://github.com/ztrace054-x/My_Agent/pull/14) · Feat/sora phase19 skills execution — Synced the stacked Phase 11–21 work into `main`, including backup/restore, deployment operations, retrieval, approved skills, reasoning and acceptance. · `app/conversation/`, `deploy/sora/`, `tests/` · run `python -m pytest -q tests/test_final_acceptance.py` · merged to `main`.
 3. 2026-12-01 · [PR #22](https://github.com/ztrace054-x/My_Agent/pull/22) · Document the SORA SQLite data model — Documented the SQLite tables, ownership boundaries, and backup/migration checks. · `docs/DATA_MODEL.md` · use the schema and restore checklist · merged to `main`.
@@ -332,4 +338,4 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   SSE over local TLS. Bound previews to the approved URI, cleared stale
   outcomes and added cancellation, timeout and recovery coverage.
 
-- Consolidate project policy in [AGENTS.md](../AGENTS.md) and keep client entry points short.
+- [Backup and restore](SORA_BACKUP_RESTORE.md) · Proposed fix: reject oversized manifests before validating or restoring a backup. The synthetic regression covers the 16 KiB boundary and checks that a rejected restore publishes nothing.
