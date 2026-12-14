@@ -331,3 +331,6 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - [Read-only MCP interoperability](SORA_MCP.md) · Checked FastMCP JSON and
   SSE over local TLS. Bound previews to the approved URI, cleared stale
   outcomes and added cancellation, timeout and recovery coverage.
+
+- Set initial workspace focus during entry so the next frame cannot
+  redirect Enter away from the composer. Check web/qa/conversation.mjs.

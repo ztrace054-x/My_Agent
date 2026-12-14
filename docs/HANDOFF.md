@@ -132,6 +132,8 @@ recommendations, and Knowledge Base shows pack eligibility.
 
 ## Local runtime acceptance
 
+- Verify immediate composer focus after sign-in with the authenticated browser gate.
+
 The PR #80 merge candidate passed the authenticated browser workflow in an
 isolated loopback environment after correcting a Models refresh that could
 overwrite a pending provider selection. The acceptance check exercises chat
