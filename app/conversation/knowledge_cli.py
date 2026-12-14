@@ -23,6 +23,10 @@ def main():
     add.add_argument("--version")
     commands.add_parser("list")
     commands.add_parser("packs", help="List the bundled packs and their review status")
+    sync = commands.add_parser("sync-packs", help="Preview selected additions and replacements as local only")
+    sync.add_argument("ids", nargs="+")
+    sync.add_argument("--approve", action="store_true")
+    sync.add_argument("--snapshot")
     pack = commands.add_parser("ingest-pack", help="Import one reviewed bundled pack")
     pack.add_argument("id")
     pack.add_argument("--approve", action="store_true", required=True)
@@ -45,7 +49,12 @@ def main():
             print(json.dumps(list(knowledge_packs.catalog().values()), ensure_ascii=False, indent=2))
             return
         kb = Knowledge(local_db(args.db, SCHEMA))
-        if args.command == "ingest":
+        if args.command == "sync-packs":
+            result = kb.sync_packs(args.ids, approve=args.approve, snapshot=args.snapshot)
+            if result.get("failed"):
+                print(json.dumps(result, indent=2))
+                raise SystemExit(1)
+        elif args.command == "ingest":
             result = kb.ingest(args.path, approve=args.approve, share=args.share_with_model,
                                replace=args.replace, url=args.url, version=args.version)
         elif args.command == "ingest-pack":

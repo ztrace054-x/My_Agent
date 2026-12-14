@@ -481,7 +481,7 @@ async function run() {
   await js("document.querySelector('#knowledge-body [name=approve]').checked=true;document.querySelector('#knowledge-body form:has([type=file])').requestSubmit()");
   await until("document.querySelector('#knowledge-body').textContent.includes('demo-note.txt')");
 
-  await expand('Cybersecurity knowledge packs','#knowledge-body');
+  await expand('Technical and security knowledge packs','#knowledge-body');
   await until("!!document.querySelector('#knowledge-body [name=pack]')");
   await submit('#knowledge-body form:has([name=pack])',{pack:'api-resource-limits'});
   await until("document.querySelector('#knowledge-body').textContent.includes('SHA-256')");
@@ -503,6 +503,28 @@ async function run() {
   assert(await js("[...document.querySelectorAll('#knowledge-body article')].some(el=>el.textContent.includes('SORA-reference-api-resource-limits.md') && el.textContent.includes('Indexed pack · current') && el.textContent.includes('Local search only'))"));
   assert(await js("[...document.querySelectorAll('#knowledge-body article')].some(el=>el.textContent.includes('SORA-reference-secure-code-review.md') && el.textContent.includes('Indexed pack · retired') && el.textContent.includes('Excluded from retrieval'))"));
 
+  const beforeKnowledge=messagePosts;
+  await expand('Technical and security knowledge packs','#knowledge-body');
+  await until("!!document.querySelector('#knowledge-body [name=packs]')");
+  await expand('Update selected packs','#knowledge-body');
+  await submit('#knowledge-body form:has([name=packs])',{packs:'queue,drain,fixture,hangs'});
+  await until("document.querySelector('#knowledge-body').textContent.includes('index-local')");
+  await submit('#knowledge-body details details form:has([name=approve])',{approve:true});
+  await until("document.querySelector('#knowledge-body').textContent.includes('4 indexed locally')");
+  await expand('Compare local evidence','#knowledge-body');
+  await submit('#knowledge-body form:has([name=questions])',{questions:'asyncio QueueFull\nNode stream drain\nUnlistedQuasar'});
+  await until("document.querySelector('#knowledge-body').textContent.includes('No matching local evidence.')");
+  for (const text of ['K1','K2','docs.python.org','nodejs.org','QueueFull','producer should pause']) {
+    assert(await js("document.querySelector('#knowledge-body details').textContent.includes("+JSON.stringify(text)+")"),text);
+  }
+  await until("!!document.querySelector('#knowledge-body [name=guide]')");
+  const guideForm='#knowledge-body form:has([name=guide])';
+  await submit(guideForm,{guide:'QueueFull and stream stalls'});
+  await until("document.querySelector('#knowledge-body').textContent.includes('Resume writes on drain')");
+  await submit(guideForm,{guide:'Cancellation across UI and MCP'});
+  await until("document.querySelector('#knowledge-body').textContent.includes('Needs a current indexed pack · abort')");
+  assert.equal(messagePosts,beforeKnowledge);
+  console.log('Four approved packs, two cited sources, explicit missing evidence and zero chat dispatches');
   await navigate('chat');
   await click('#chat-help');
   await until("!!document.querySelector('#security-skills [name=skill]')");
@@ -574,6 +596,12 @@ async function run() {
   const lesson = '#aBody form:has([name=guidance])';
   const expires = '2099-01-01T00:00:00Z';
   await until("!!document.querySelector('#aBody [name=guidance]')");
+  await expand('Draft a lesson from reviewed evidence','#aBody');
+  await submit('#aBody form:has([name=cause])',{cause:'Missing page size bound',fix:'Apply the reviewed limit',
+    check:'Compare the boundary and one extra item',scope:'Recorded fixture only'});
+  await until("document.querySelector('#aBody [name=guidance]').value.includes('Recorded fixture only')");
+  assert(!await js("document.querySelector('#aBody form:has([name=guidance]) [name=approve]').checked"));
+  assert(!await js("document.querySelector('#aBody').textContent.includes('Version 1 ·')"));
   await submit(lesson,{skill:'api-security-review',title:'Page size review',guidance:'Compare recorded page size limits.',
     reason:'Retain the documented review method',expires,approve:true});
   await until("document.querySelector('#aBody').textContent.includes('Version 1 · Page size review')");

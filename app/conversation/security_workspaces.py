@@ -370,11 +370,18 @@ class Workspaces:
 
     def save_lesson(self, project, finding_id, obj):
         rollback = type(obj) is dict and "restore_version" in obj
-        limits = {"snapshot": 64, "reason": 240, "expires": 20}
-        if not rollback:
+        withdraw = type(obj) is dict and obj.get("withdraw") is True
+        limits = {"snapshot": 64, "reason": 240}
+        if not withdraw:
+            limits["expires"] = 20
+        if not rollback and not withdraw:
             limits.update(skill=64, title=120, guidance=600)
-        options = fields(obj, limits, extra=("approve", "base_version", "restore_version")
-                         if rollback else ("approve", "base_version"))
+        extra = ("approve", "base_version")
+        if withdraw:
+            extra += ("withdraw",)
+        elif rollback:
+            extra += ("restore_version",)
+        options = fields(obj, limits, extra=extra)
         base = obj["base_version"]
         if (obj["approve"] is not True or type(base) is not int or not 0 <= base < 2**31
                 or not re.fullmatch(r"[0-9a-f]{64}", options["snapshot"])):
@@ -382,7 +389,7 @@ class Workspaces:
         if rollback and (type(obj["restore_version"]) is not int or not 1 <= obj["restore_version"] < base):
             raise Problem(400, "invalid_lesson_version")
         with self.store.tx() as db:
-            if expiry(options["expires"]) <= datetime.now(timezone.utc):
+            if not withdraw and expiry(options["expires"]) <= datetime.now(timezone.utc):
                 raise Problem(400, "invalid_workspace_expiry")
             finding = self._record(db, project, finding_id, "finding")
             authorization = self._lesson_scope(db, project, finding)
@@ -396,6 +403,14 @@ class Workspaces:
             if current != base:
                 raise Problem(409, "lesson_version_changed")
             restored_from = None
+            if withdraw:
+                if not latest or latest[0]["data"].get("withdrawn"):
+                    raise Problem(409, "lesson_version_changed")
+                prior = latest[0]["data"]
+                if prior["review"] != evidence.review_id or prior["authorization"] != authorization:
+                    raise Problem(409, "verified_lesson_source_required")
+                options.update({key: prior[key] for key in ("title", "guidance", "skill")})
+                options.update(withdrawn=True, expires=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
             if rollback:
                 row = db.execute("""SELECT * FROM security_records
                     WHERE project=? AND parent=? AND kind=? AND json_extract(data,'$.version')=? LIMIT 1""",
@@ -403,6 +418,8 @@ class Workspaces:
                 if row is None:
                     raise Problem(404, "not_found")
                 previous = record(row)
+                if previous["data"].get("withdrawn"):
+                    raise Problem(400, "invalid_lesson_version")
                 restored_from = previous["id"]
                 options.update({key: previous["data"][key] for key in ("title", "guidance", "skill")})
             skill = options["skill"]
@@ -427,6 +444,7 @@ class Workspaces:
             JOIN security_records f ON f.id=l.parent AND f.project=l.project
             WHERE l.project=? AND l.kind=? AND f.kind='finding' AND f.parent=?
             AND json_extract(l.data,'$.authorization')=? AND json_extract(l.data,'$.expires')>?
+            AND json_extract(l.data,'$.withdrawn') IS NULL
             AND NOT EXISTS (SELECT 1 FROM security_records newer WHERE newer.project=l.project
                 AND newer.kind=l.kind AND newer.parent=l.parent AND newer.seq>l.seq)
             ORDER BY l.seq DESC LIMIT ?""",

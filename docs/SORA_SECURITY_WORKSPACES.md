@@ -145,6 +145,12 @@ Analysis view. The lookup runs locally without a model or target connection.
 
 ## Owner-approved assessment lessons
 
+Drafting from reviewed evidence prepares editable private guidance in the browser.
+The owner supplies the cause, correction, check and scope. Preparing a draft
+clears approval. Withdrawal requires its own reason, current snapshot, version
+and approval. It appends an immediately expired revision without revising the
+finding. Earlier guidance stays in history and cannot resume automatically.
+
 In **Findings**, open **Analyze** and expand **Private assessment lessons**.
 Review the revision history, then explicitly approve a new lesson, correction,
 or restored wording against the current verified finding. Enter an expiry in

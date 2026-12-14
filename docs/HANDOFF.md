@@ -143,6 +143,8 @@ live provider and MCP interoperability, and VPS acceptance remain owner checks.
 
 ## Pending
 
+- [Technical packs](SORA_KNOWLEDGE_PACKS.md) need owner review before release. Preview updates before private indexing.
+
 - [Public GitHub reads](SORA_PUBLIC_INTELLIGENCE.md#github-read-permissions)
   on #107. File checks passed against published source and documentation.
   The anonymous metadata request encountered an upstream rate limit.
