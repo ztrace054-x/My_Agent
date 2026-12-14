@@ -24,6 +24,7 @@ from .store import Problem, Store
 CHAT = "conversations.sqlite3"
 AUTH = "owner.sqlite3"
 MANIFEST = "manifest.json"
+MANIFEST_MAX_BYTES = 16 * 1024
 STAGING = ".sora-staging-"
 CHAT_TABLES = (
     "chats", "messages", "events", "model_usage", "owner_memories",
@@ -182,7 +183,10 @@ def inspect_backup(path):
     manifest_file = path / MANIFEST
     private_file(manifest_file)
     with manifest_file.open("rb") as stream:
-        manifest = json.loads(stream.read(16385), object_pairs_hook=unique_object)
+        raw = stream.read(MANIFEST_MAX_BYTES + 1)
+    if len(raw) > MANIFEST_MAX_BYTES:
+        raise RecoveryError("Backup manifest exceeds the 16 KiB size limit")
+    manifest = json.loads(raw, object_pairs_hook=unique_object)
     if (not isinstance(manifest, dict) or set(manifest) != {"format", "created_utc", "databases"}
             or type(manifest["format"]) is not int or manifest["format"] != 1):
         raise RecoveryError("Unsupported backup manifest")
