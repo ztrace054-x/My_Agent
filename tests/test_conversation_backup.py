@@ -152,6 +152,27 @@ def test_verification_fails_closed(archive, damage):
         backup.verify(archive)
 
 
+@pytest.mark.parametrize("tail", [b"", b" ", b" invalid trailing data"])
+def test_manifest_size_limit_applies_to_verify_and_restore(archive, tmp_path, tail):
+    manifest = archive / backup.MANIFEST
+    original = manifest.read_bytes()
+    # The first 16 KiB is a complete JSON document with legal trailing whitespace.
+    boundary = original.ljust(16 * 1024, b" ")
+    manifest.write_bytes(boundary + tail)
+    destination = tmp_path / "restored"
+    if not tail:
+        assert backup.verify(archive) == json.loads(original)
+        assert backup.restore(archive, destination)["rows"]
+    else:
+        with pytest.raises(backup.RecoveryError, match="Backup manifest exceeds"):
+            backup.verify(archive)
+        with pytest.raises(backup.RecoveryError, match="Backup manifest exceeds"):
+            backup.restore(archive, destination)
+        assert not destination.exists()
+        assert not list(tmp_path.glob(backup.STAGING + "*"))
+        assert manifest.read_bytes() == boundary + tail
+
+
 def test_publication_refuses_overwrite_and_rejects_staging_or_symlinks(tmp_path, pair):
     first, second = (tmp_path / name for name in ("first", "second"))
     backup.create(pair[0], first)

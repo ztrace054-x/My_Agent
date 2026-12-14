@@ -331,3 +331,5 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - [Read-only MCP interoperability](SORA_MCP.md) · Checked FastMCP JSON and
   SSE over local TLS. Bound previews to the approved URI, cleared stale
   outcomes and added cancellation, timeout and recovery coverage.
+
+- [Backup and restore](SORA_BACKUP_RESTORE.md) · Proposed fix: reject oversized manifests before validating or restoring a backup. The synthetic regression covers the 16 KiB boundary and checks that a rejected restore publishes nothing.
