@@ -62,6 +62,44 @@ export async function checkWorkspaceCapabilities({js,until,expand,submit,click,f
   assert.equal(posts('/mcp/')[1].body.uri,'urn:fixture:release');
 
   await expand('Artifact review',work);
+  await until(`${workspaceText}.includes('Read verified for the selected URI')`);
+  await fill(read+' select','urn:fixture:notes');
+  assert(!await js(`${workspaceText}.includes('literal fixture resource')`));
+  const status = `document.querySelector('${read} [role=status]').textContent`;
+  assert.equal(await js(status),'');
+  for(const kind of ['wrong-uri','timeout','cancel']) {
+    await js(`(()=>{
+      const original=window.fetch;
+      window.fetch=(url,options)=>{
+        if(!url.endsWith('/mcp/read')) return original(url,options);
+        window.fetch=original;
+        if('${kind}'==='cancel') return new Promise((_,reject)=>
+          options.signal.addEventListener('abort',()=>reject(options.signal.reason)));
+        if('${kind}'==='timeout') return Promise.resolve(Response.json({error:'mcp_timeout'},{status:504}));
+        return Promise.resolve(Response.json({uri:'urn:fixture:release',mime_type:'text/plain',
+          text:'Mismatched body',trusted:false}));
+      };
+    })()`);
+    await submit(read,{approve:true});
+    if(kind==='cancel') {
+      assert.equal(await js(status),'Working…');
+      await click(read+' button[type=button]');
+    }
+    const expected={'wrong-uri':'could not be verified',timeout:'timed out',cancel:'Cancelled locally'}[kind];
+    await until(`${status}.includes('${expected}')`);
+    assert(!await js(`${workspaceText}.includes('Mismatched body')`));
+    assert(!await js(`document.querySelector('${read} [name=approve]').checked`));
+  }
+  assert.equal(posts('/mcp/').length,2);
+  await submit(read,{uri:'urn:fixture:release',approve:true});
+  await until(`${status}.includes('Read verified')`);
+  assert.equal(posts('/mcp/').length,3);
+  await click('[data-sora-open=tools]');
+  await click('#connector-status');
+  await until("document.querySelector('#connectors')?.textContent.includes('Last operation · Verified resource read')");
+  await click('#connectors button');
+  await until("!document.querySelector('#connectors')");
+
   await file('local.txt',Buffer.from('<img src=x> fixture document').toString('base64'));
   await submit(artifact);
   assert.equal(posts('/artifacts/review').length,0);

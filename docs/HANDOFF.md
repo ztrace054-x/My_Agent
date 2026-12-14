@@ -143,6 +143,10 @@ live provider and MCP interoperability, and VPS acceptance remain owner checks.
 
 ## Pending
 
+- [NEXUS read-only interoperability](SORA_MCP.md#repeating-the-interoperability-check)
+  on #106. The local SDK check is separate from external destination approval
+  and live interoperability. Keep owner configuration unchanged.
+
 - [Connector catalog and private search](NEXUS.md) on #105. Recheck the release browser gate before publication. Owner installation and live interoperability need separate approval.
 
 - [Local project recall](PHASE4_MEMORY.md#local-project-recall) on #104.

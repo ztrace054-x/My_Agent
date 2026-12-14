@@ -212,7 +212,8 @@ class ImageProvider(OpenAI):
 
 def fixture_mcp(approval, control):
     if approval.action == "discover":
-        return {"resources": ["urn:fixture:notes"], "has_more": True, "trusted": False}
+        return {"resources": ["urn:fixture:notes"], "has_more": True, "trusted": False,
+                "capabilities": {"resources": True, "prompts": False, "tools": False}}
     return {"uri": approval.uri, "mime_type": "text/plain", "text": "<img src=x> literal fixture resource", "trusted": False}
 
 

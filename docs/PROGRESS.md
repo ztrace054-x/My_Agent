@@ -327,3 +327,7 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - [NEXUS](NEXUS.md) · Added authenticated connector discovery, private cited
   search, tab-local outcomes and connection failure guidance. Compare the
   scripted routing cases and run the release and development browser gates.
+
+- [Read-only MCP interoperability](SORA_MCP.md) · Checked FastMCP JSON and
+  SSE over local TLS. Bound previews to the approved URI, cleared stale
+  outcomes and added cancellation, timeout and recovery coverage.

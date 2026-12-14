@@ -114,3 +114,25 @@ test('provider evidence distinguishes configuration from successful requests',()
   assert.match(providerExplanation('DEMO \/ MOCK'),/Scripted/);
   assert.equal(providerExplanation('other'),'Status unknown.');
 });
+
+import {verifiedMcpRead, verifiedMcpList} from './dist/live.js';
+
+test('MCP reads require exact approved URI and bounded untrusted text',()=>{
+  const uri='urn:fixture:notes';
+  const row={uri,mime_type:'text/plain',text:'<img src=x>',trusted:false};
+  assert.deepEqual(verifiedMcpRead(row,uri),row);
+  for(const bad of [{uri:'urn:fixture:other'},{blob:'unexpected'},{trusted:true},{mime_type:'text/html'},
+      {text:42},{text:'🌱'.repeat(2049)}])
+    assert.throws(()=>verifiedMcpRead({...row,...bad},uri));
+});
+
+test('MCP lists distinguish missing capability, empty results and permitted resources',()=>{
+  const uri='urn:fixture:notes';
+  const row={resources:[uri],has_more:false,trusted:false,capabilities:{resources:true}};
+  assert.deepEqual(verifiedMcpList(row,[uri]),row);
+  const unsupported={...row,resources:[],capabilities:{resources:false}};
+  assert.deepEqual(verifiedMcpList(unsupported,[]),unsupported);
+  for(const bad of [{resources:[uri,uri]},{resources:['urn:other']},{trusted:true},
+      {has_more:'yes'},{capabilities:{resources:false}}, {capabilities:{}}])
+    assert.throws(()=>verifiedMcpList({...row,...bad},[uri,'urn:fixture:second']));
+});

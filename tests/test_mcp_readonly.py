@@ -326,3 +326,29 @@ def test_tls_helper_verifies_approved_hostname_not_transport_ip(monkeypatch):
     control = SimpleNamespace(track=lambda sock: observed.append(sock))
     connect_tls(conn, control)
     assert observed == ["wrap", tls_socket, "handshake"]
+
+
+def test_disconnected_owner_interrupts_pending_exchange():
+    import socket
+    import select
+    if not hasattr(select, "POLLRDHUP"):
+        pytest.skip("requires Linux socket hangup notification")
+    client, server = socket.socketpair()
+    outgoing, peer = socket.socketpair()
+    control = Control(5)
+    with client, server, outgoing, peer:
+        control.track(outgoing)
+        peer.settimeout(1)
+        with mcp.cancel_on_disconnect(server, control):
+            client.close()
+            assert peer.recv(1) == b""
+            assert control.reason == "client_disconnected"
+
+
+def test_tools_only_discovery_does_not_infer_resource_support(scoped, wire):
+    _, provider, req, cookie = scoped
+    script(wire, None, init=init_payload(capabilities={"tools": {}}))
+    status, row = call(req, "/discover", cookie, approval(req, cookie))
+    assert status == 200 and row["capabilities"]["resources"] is False
+    assert row["resources"] == [] and row["trusted"] is False
+    assert len(wire.requests) == 2 and provider.calls == 0
