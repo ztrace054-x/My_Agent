@@ -122,7 +122,7 @@ export function toolIntent(raw       ) {
   if (/^(?:\/tools|what can you do|what (?:tools|connectors|integrations|capabilities) are (?:available|enabled|connected)|(?:show|list) (?:my |available )?(?:tools|connectors|integrations))[?.!]*$/i.test(text)) return {id:'all'};
   if (/^(?:read|fetch|get|open) (?:the )?(?:github (?:repo(?:sitory)?|readme)|readme from github)\b/i.test(text)) return {id:'github'};
   if (/^can you (?:read|inspect) (?:my |the )?project (?:files|directory)[?.!]*$/i.test(text)) return {id:'inspection'};
-  const status = text.match(/^(?:is |check )?(github|mcp|pdf|knowledge base|memory|npm|crossref|open-meteo|frankfurter|provider|gemini)(?: connector)? (?:connected|enabled|available|configured|installed|ready|status)[?.!]*$/i);
+  const status = text.match(/^(?:is |check )?(?:the )?(github|mcp|pdf|knowledge base|memory|npm|crossref|open-meteo|frankfurter|provider|gemini)(?: connector)? (?:connected|enabled|available|configured|installed|ready|status)[?.!]*$/i);
   if (!status) return null;
   const key = status[1].toLowerCase();
   return {id:key==='knowledge base'?'knowledge':key};

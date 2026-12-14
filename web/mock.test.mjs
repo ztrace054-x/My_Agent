@@ -101,7 +101,8 @@ test('owner tool selection keeps commands inert inside ordinary requests',()=>{
     assert.equal(toolIntent(phrase),null);
   for(const [phrase,id] of [['Is GitHub connected?','github'],['Read the README from GitHub for example/demo','github'],
     ['Is MCP enabled?','mcp'],['Can you inspect my project files?','inspection'],['What tools are available?','all'],
-    ['What can you do?','all'],['Is GitHub installed?','github'],['Is Gemini connected?','gemini']]) assert.equal(toolIntent(phrase).id,id);
+    ['What can you do?','all'],['Is GitHub installed?','github'],['Is Gemini connected?','gemini'],
+    ['Is the provider configured?','provider'],['Check the GitHub connector status','github']]) assert.equal(toolIntent(phrase).id,id);
   assert.equal(toolIntent('/local-search').query,'');
 });
 

@@ -161,6 +161,8 @@ async function run() {
     const lastAnswer = value => until("document.querySelector('#stream .msg.ai:last-child')?.textContent.includes("+JSON.stringify(value)+") && !document.querySelector('#new').disabled");
     await enter('What can you do?');
     await lastAnswer('Knowledge Base · ready');
+    await enter('Is the provider configured?');
+    await lastAnswer('Selected provider · ');
     await enter('Is MCP enabled?');
     await lastAnswer('MCP resources · disabled');
     await enter('Is GitHub connected?');

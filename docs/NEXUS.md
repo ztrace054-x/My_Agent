@@ -65,3 +65,10 @@ HTTP failure, cancellation, timeout, recovery, ATLAS, streaming and consent.
 The separate development browser fixture exercises approved local inspection
 and scripted MCP resources. Neither requires third-party software execution,
 owner records or provider quota.
+
+Independent review repeated both 16-case runs with the same counts. A separate
+12-case Chrome check covered provider selection, disabled sources, memory and
+knowledge status, connector listing, two private searches and two ordinary
+questions about GitHub. “Is the provider configured?” originally reached the
+scripted model. Accepting the optional article in status questions raised this
+set from 11/12 to 12/12. Only the two ordinary questions used the adapter.
