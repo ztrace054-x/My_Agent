@@ -323,3 +323,7 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   English project questions locally, prioritize the profile in summaries
   and show verified memory outcomes in chat. Exercise the ATLAS prompts
   in the release browser gate and run test_memory_profiles.py.
+
+- [NEXUS](NEXUS.md) · Added authenticated connector discovery, private cited
+  search, tab-local outcomes and connection failure guidance. Compare the
+  scripted routing cases and run the release and development browser gates.

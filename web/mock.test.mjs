@@ -90,3 +90,27 @@ test('project summaries and field requests use local recall without intercepting
     assert.equal(recallQuery(text),null);
   }
 });
+
+import {toolIntent, providerExplanation} from './dist/live.js';
+
+test('owner tool selection keeps commands inert inside ordinary requests',()=>{
+  for(const phrase of ['Please search my documents for Quartz','Search my knowledge base for Quartz','Find in my documents: Quartz','/local-search Quartz'])
+    assert.deepEqual(toolIntent(phrase),{id:'knowledge',query:'Quartz'});
+  for(const phrase of ['Explain "Is GitHub connected?"','Debug my off-by-one loop','Plan a queue architecture',
+    'Write a Python sorting function','/kb Quartz','Remember my project budget','How does GitHub work?'])
+    assert.equal(toolIntent(phrase),null);
+  for(const [phrase,id] of [['Is GitHub connected?','github'],['Read the README from GitHub for example/demo','github'],
+    ['Is MCP enabled?','mcp'],['Can you inspect my project files?','inspection'],['What tools are available?','all'],
+    ['What can you do?','all'],['Is GitHub installed?','github'],['Is Gemini connected?','gemini'],
+    ['Is the provider configured?','provider'],['Check the GitHub connector status','github']]) assert.equal(toolIntent(phrase).id,id);
+  assert.equal(toolIntent('/local-search').query,'');
+});
+
+test('provider evidence distinguishes configuration from successful requests',()=>{
+  assert.match(providerExplanation('DISCONNECTED'),/untested/);
+  assert.match(providerExplanation('CONNECTED'),/Last request/);
+  assert.match(providerExplanation('NOT CONFIGURED'),/Missing/);
+  assert.match(providerExplanation('ERROR'),/error/);
+  assert.match(providerExplanation('DEMO \/ MOCK'),/Scripted/);
+  assert.equal(providerExplanation('other'),'Status unknown.');
+});

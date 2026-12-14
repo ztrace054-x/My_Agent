@@ -143,6 +143,8 @@ live provider and MCP interoperability, and VPS acceptance remain owner checks.
 
 ## Pending
 
+- [Connector catalog and private search](NEXUS.md) on #105. Recheck the release browser gate before publication. Owner installation and live interoperability need separate approval.
+
 - [Local project recall](PHASE4_MEMORY.md#local-project-recall) on #104.
   Run the six fresh-chat prompts in the authenticated browser gate.
   Owner-session retesting requires a separately approved update.

@@ -24,7 +24,7 @@ from .store import Store, Problem
 from .engine import Engine
 from .instructions import SKILLS
 from .reasoning import DEFENSIVE_REVIEW_SKILLS, public_lookup_intent
-from . import knowledge_packs, memory_ui, productivity
+from . import capabilities, knowledge_packs, memory_ui, productivity
 from .documents import MAX_TEXT
 from .providers import configured_provider, configured_provider_options, ProviderRouter
 from .routing import CLOUD_PROVIDERS
@@ -263,6 +263,8 @@ class Handler(BaseHTTPRequestHandler):
         engine = self.server.engine
         store = engine.store
         if self.command=="GET":
+            if path == "capabilities":
+                return self.reply(200, capabilities.catalog(engine, local=not self.server.secure))
             if path == "public-intelligence":
                 return self.reply(200, engine.public_intelligence.status())
             if path == "skills":

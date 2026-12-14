@@ -1,4 +1,4 @@
-import {api, ApiError, endSession, follow, memoryCandidate, recallQuery, messageTooLong, requestId, sessionSignal} from './live.js';
+import {toolIntent, providerExplanation, api, ApiError, endSession, follow, memoryCandidate, recallQuery, messageTooLong, requestId, sessionSignal} from './live.js';
 import type {Conversation, Message, ProviderStatus} from './live.js';
 import {ChatVoice} from './voice.js';
 
@@ -257,9 +257,116 @@ async function localMemoryRequest(text:string, candidate:string|null, recall:str
   }
 }
 
+type Capability = {id:string;name:string;purpose:string;state:string;configuration:string;
+  inputs:string[];outputs:string[];permission:string;limits:string;timeout_seconds:number|null;
+  verification:string;action:string;failure:string};
+type Catalog = {capabilities:Capability[];provider:string;provider_state:string};
+let toolRequest:AbortController|null=null;
+const recent = new Map<string,string>(); // tab-only outcomes, never inputs, excerpts or endpoints
+
+async function connectorCall(id:string,path:string,data:object) {
+  recent.set(id,'Running');
+  try {
+    const result=await api(path,data);
+    recent.set(id,'Request succeeded');
+    return result;
+  } catch (error) {
+    recent.set(id,'Request failed');
+    throw error;
+  }
+}
+
+function capabilityText(row:Capability) {
+  return row.name+' · '+row.state+' · '+row.configuration+'. '+row.permission+'. '+row.action;
+}
+
+async function runLocalTool(text:string, intent:NonNullable<ReturnType<typeof toolIntent>>) {
+  const submitted = input.value;
+  const request = new AbortController();
+  const signal = AbortSignal.any([request.signal,sessionSignal,AbortSignal.timeout(8000)]);
+  toolRequest=request;
+  busy=true;
+  const search = intent.query !== undefined;
+  const title = search ? 'Local document search' : 'Connector status';
+  if (intent.query) recent.set('knowledge','Running');
+  chatStatus();
+  setOrb('processing',title);
+  syncChat();
+  let answer='';
+  try {
+    if (search) {
+      if (!intent.query) {
+        answer='Enter a search phrase after /local-search.';
+        return;
+      }
+      const rows:KnowledgeExcerpt[] = await api('kb/search',{query:intent.query,limit:4},signal);
+      signal.throwIfAborted();
+      if (!Array.isArray(rows) || rows.length>4 || rows.some((r,i)=>r.citation!=='K'+(i+1)
+        || typeof r.body!=='string' || !r.body.trim() || typeof r.name!=='string' || !Number.isInteger(r.chunk_id)))
+        throw new Error('Invalid local result');
+      answer=rows.length ? 'Local excerpts · untrusted document text\n'+rows.map(r=>
+        '['+r.citation+'] '+r.name+' · chunk '+r.chunk_id+'\n'+r.body).join('\n\n') : 'No matching local excerpts.';
+      recent.set('knowledge',rows.length?'Search succeeded':'Search completed without matches');
+    } else {
+      const result:Catalog=await api('capabilities',undefined,signal);
+      signal.throwIfAborted();
+      if (intent.id==='provider' || intent.id==='gemini') {
+        answer=intent.id==='gemini' && result.provider!=='Gemini' ? 'Gemini is not selected. Check Models.'
+          : 'Selected provider · '+result.provider_state+'. '+providerExplanation(result.provider_state);
+      } else {
+        const rows=result.capabilities.filter(row=>intent.id==='all'||row.id===intent.id);
+        answer=rows.map(capabilityText).join('\n') || 'No matching connector in the catalog.';
+      }
+    }
+    if(input.value===submitted) input.value='';
+  } catch {
+    const reason=request.signal.aborted?'Cancelled':signal.aborted?'Timed out':'Failed';
+    if (search) recent.set('knowledge',reason);
+    answer=reason+' · '+title+'. No result verified. Your draft is preserved.';
+  } finally {
+    // Render excerpts literally. They must never enter stored messages or model context.
+    localTurns.push({after:current?.messages.at(-1)?.id ?? null,question:text,answer});
+    busy=false;
+    toolRequest=null;
+    setOrb('idle');
+    renderChat();
+    if (!$('v-chat').hidden) input.focus();
+  }
+}
+
+async function connectors() {
+  if ($('connectors')) return;
+  const dialog=node('dialog','','card memory-dialog');
+  dialog.id='connectors';
+  dialog.setAttribute('aria-label','Connectors');
+  const content=node('div','Loading connector status…');
+  dialog.append(node('h3','Connectors'),button('Close',()=>dialog.close(),'btn ghost'),content);
+  dialog.onclose=()=>dialog.remove();
+  $('sora-app').append(dialog);
+  dialog.showModal();
+  try {
+    const {capabilities,provider_state}:Catalog=await api('capabilities',undefined,
+      AbortSignal.any([sessionSignal,AbortSignal.timeout(8000)]));
+    content.replaceChildren(node('p','Provider · '+providerExplanation(provider_state)),
+      node('p','Availability does not grant permission. Last results apply to this tab.'));
+    for (const row of capabilities) {
+      const panel=detailsCard(row.name+' · '+row.state);
+      panel.append(node('p',row.configuration+'. '+row.purpose),
+        node('p',row.permission+'. '+row.limits+(row.timeout_seconds?' · '+row.timeout_seconds+' s':'')),
+        node('p',row.verification+' '+row.action));
+      if (recent.has(row.id)) panel.append(node('p','Last operation · '+recent.get(row.id)));
+      const view=({knowledge:'knowledge',pdf:'knowledge',mcp:'manual'} as Record<string,string>)[row.id];
+      if (view) panel.append(button(view==='manual'?'Open Workspaces':'Open Knowledge Base',()=>{
+        dialog.close();window.soraShow(view);
+      },'btn ghost'));
+      content.append(panel);
+    }
+  } catch {content.textContent='Connector status unavailable. Close and reopen to retry.';}
+}
+
 function syncChat() {
   const text = input.value.trim();
-  const localRequest = localMemory && (memoryCandidate(text) !== null || recallQuery(text) !== null || projectReviewQuery(text));
+  const localRequest = localMemory && (memoryCandidate(text) !== null || recallQuery(text) !== null || projectReviewQuery(text) || toolIntent(text));
   $<HTMLButtonElement>('send').disabled = busy || switching || voice.capturing || !text || (!provider && !localRequest);
   document.querySelectorAll<HTMLButtonElement>('[data-new-chat]').forEach(control=>{control.disabled = busy;});
   for (const id of ['rename-chat','delete-chat']) {
@@ -267,7 +374,7 @@ function syncChat() {
     action.disabled = busy;
     action.hidden = !current;
   }
-  $<HTMLButtonElement>('stop').hidden = !messageId;
+  $<HTMLButtonElement>('stop').hidden = !messageId && !toolRequest;
   input.readOnly = sending;
   $<HTMLButtonElement>('mSave').disabled = busy || switching || !provider;
   voice.sync();
@@ -314,7 +421,7 @@ function renderProvider(selection?:string) {
   select.disabled = switching || !choices.length;
   $('modelName').textContent = provider?.model || 'Provider unavailable';
   if (provider?.state && provider.state !== 'LIVE') $('modelName').append(' · '+provider.state);
-  const hint = provider?.state === 'DISCONNECTED' ? ' · Configured. Connection untested.' : '';
+  const hint = provider ? ' · '+providerExplanation(provider.state) : '';
   $('model-control').title = 'Models: '+$('modelName').textContent+hint;
   $('model-control').setAttribute('aria-label','Models, '+$('modelName').textContent+hint);
   syncChat();
@@ -560,7 +667,8 @@ const lookupErrors:Record<string,string> = {
 
 async function executeLookup(turn:LocalTurn) {
   if (busy || !turn.preview) return;
-  const {approval_id} = turn.preview;
+  const {approval_id,source} = turn.preview;
+  recent.set(source,'Running');
   delete turn.preview;
   turn.answer = 'Looking up the approved values…';
   busy = true;
@@ -570,7 +678,9 @@ async function executeLookup(turn:LocalTurn) {
     const result:LookupResult = await api('public-intelligence/execute',{approval_id,approve:true});
     turn.result = result;
     turn.answer = lookupText(result);
+    recent.set(source,'Lookup succeeded');
   } catch (error) {
+    recent.set(source,'Lookup failed');
     turn.answer = error instanceof ApiError
       ? lookupErrors[error.message] ?? 'Lookup unavailable. Send the request again when ready.'
       : 'Lookup interrupted. Send the request again to review a new lookup.';
@@ -768,12 +878,18 @@ async function send() {
   const recall = localMemory && candidate === null ? recallQuery(raw) : null;
   const projectReview = projectReviewQuery(raw);
   const local = candidate !== null || recall !== null || projectReview;
-  const text = local ? input.value : chatText(input.value);
+  const tool = !local ? toolIntent(raw) : null;
+  if (tool && !localMemory) {
+    chatStatus('Open the local interface to use connector commands.',true);
+    return;
+  }
+  const text = local || tool ? input.value : chatText(input.value);
   if (messageTooLong(text)) {
     chatStatus('Shorten your message to 4,000 characters including any mode prefix. Your draft is unchanged.',true);
     input.focus();
     return;
   }
+  if (tool) return runLocalTool(raw,tool);
   if (local) {
     await localMemoryRequest(raw,candidate,recall,projectReview);
     return;
@@ -854,6 +970,7 @@ input.addEventListener('keydown',event=>{
 });
 $('send').onclick = ()=>void send();
 $('stop').onclick = async ()=>{
+  if (toolRequest) {toolRequest.abort(); return;}
   if (!messageId) return;
   try { await api('messages/'+messageId+'/cancel',{}); }
   catch(error) { notice(describe(error)); }
@@ -1048,7 +1165,8 @@ for (const chip of document.querySelectorAll<HTMLButtonElement>('.chip[data-mode
     root.addEventListener("click", e=>{
       const button=e.target.closest("button");
       if(!button)return;
-      if(button.hasAttribute("data-sora-open"))open(button);
+      if(button.id==="connector-status"){close(true);void connectors();}
+      else if(button.hasAttribute("data-sora-open"))open(button);
       else if(button.hasAttribute("data-sora-route")){
         const page=button.dataset.soraRoute;
         window.soraShow(page);
@@ -2213,7 +2331,7 @@ function mcpPanel(project:string) {
             const at = visit;
             form.reset();
             discovery.replaceChildren();
-            const result = await api(path+'/discover',{...approval,approve:true});
+            const result = await connectorCall('mcp',path+'/discover',{...approval,approve:true});
             if (!current() || !item.open || at !== visit) return;
             discovery.append(card('Advertised approved resources',[
               ...(result.resources.length ? result.resources : ['No approved resources were listed.']),
@@ -2230,7 +2348,7 @@ function mcpPanel(project:string) {
             const uri = String(data.get('uri'));
             const at = selectionVersion;
             form.querySelector<HTMLInputElement>('[name=approve]')!.checked = false;
-            const result = await api(path+'/read',{...approval,uri,approve:true});
+            const result = await connectorCall('mcp',path+'/read',{...approval,uri,approve:true});
             if (!current() || !item.open || at !== selectionVersion || new FormData(form).get('uri') !== uri) return;
             const preview = card('Untrusted resource text',result.uri+' · '+result.mime_type);
             preview.append(node('pre',result.text,'record-content'));
@@ -2288,7 +2406,7 @@ async function refreshKnowledge() {
     ],'Upload',async data=>{
       const file = data.get('file');
       if (!(file instanceof File) || !file.size || file.size > 512000) throw new Error('Choose a file up to 512 KB.');
-      await api('kb/upload',{name:file.name,content:await encodeFile(file),approve:true,share:data.has('share')});
+      await connectorCall(/\.pdf$/i.test(file.name)?'pdf':'knowledge','kb/upload',{name:file.name,content:await encodeFile(file),approve:true,share:data.has('share')});
       notice('Document uploaded.');
       await refreshKnowledge();
     });

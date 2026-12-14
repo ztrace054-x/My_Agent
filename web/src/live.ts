@@ -53,11 +53,11 @@ export function endSession() {
   location.reload();
 }
 
-export async function api(path:string, body?:object) {
+export async function api(path:string, body?:object, signal=workspace.signal) {
   const options:RequestInit = body === undefined ? {} : {
     method:'POST', headers:{'Content-Type':'application/json','X-MY-Agent':'1'}, body:JSON.stringify(body)
   };
-  const response = await fetch('/api/v1/'+path, {...options, signal:workspace.signal});
+  const response = await fetch('/api/v1/'+path, {...options, signal});
   if (!response.ok) {
     if (response.status===401 && !path.startsWith('auth/')) endSession();
     const data = await response.json().catch(()=>({}));
@@ -112,4 +112,28 @@ export function follow(id:string, update:(text:string,state:string,error:string|
       }
     };
   });
+}
+
+// Deliberately narrow owner commands. Never derive grants or destinations from text.
+export function toolIntent(raw:string) {
+  const text = raw.trim().replace(/\s+/g,' ');
+  const search = text.match(/^(?:\/local-search|(?:(?:can you|could you|please) )?(?:search|find in) (?:my |the )?(?:knowledge base|documents|local documents)(?: for)?)(?::|\s|$)\s*(.*)$/i);
+  if (search) return {id:'knowledge', query:search[1].trim()};
+  if (/^(?:\/tools|what can you do|what (?:tools|connectors|integrations|capabilities) are (?:available|enabled|connected)|(?:show|list) (?:my |available )?(?:tools|connectors|integrations))[?.!]*$/i.test(text)) return {id:'all'};
+  if (/^(?:read|fetch|get|open) (?:the )?(?:github (?:repo(?:sitory)?|readme)|readme from github)\b/i.test(text)) return {id:'github'};
+  if (/^can you (?:read|inspect) (?:my |the )?project (?:files|directory)[?.!]*$/i.test(text)) return {id:'inspection'};
+  const status = text.match(/^(?:is |check )?(?:the )?(github|mcp|pdf|knowledge base|memory|npm|crossref|open-meteo|frankfurter|provider|gemini)(?: connector)? (?:connected|enabled|available|configured|installed|ready|status)[?.!]*$/i);
+  if (!status) return null;
+  const key = status[1].toLowerCase();
+  return {id:key==='knowledge base'?'knowledge':key};
+}
+
+export function providerExplanation(state:string) {
+  return ({
+    DISCONNECTED:'Configured. Connection untested.',
+    CONNECTED:'Last request succeeded. Current reachability is untested.',
+    ERROR:'Configuration or request error. Check Models and the last turn.',
+    'NOT CONFIGURED':'Missing provider configuration.',
+    'DEMO / MOCK':'Scripted provider. No live connection.'
+  } as Record<string,string>)[state] ?? 'Status unknown.';
 }
