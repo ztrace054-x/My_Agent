@@ -336,3 +336,5 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   use the public lookup preview, explicit approval, shared host backoff,
   literal output and no model context. Added browser cancellation for
   approved public lookups and checks for invalid or mismatched results.
+
+- Expanded the [technical pilot](knowledge-pilot/README.md) to 16 attributed notes. Added a 25-question offline comparison and a scoped lesson reuse regression. No installed indexing.

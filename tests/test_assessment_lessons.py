@@ -135,3 +135,27 @@ def test_multiple_focus_requests_do_not_load_lessons(lesson_workspace, monkeypat
     assert "lessons" not in lookup()
     result = lookup("Review authentication and review access control", include_lessons=True)
     assert result["methodology"]["needs_focus"] and "lessons" not in result
+
+
+def test_shared_quota_lesson_requires_review_and_reuses_current_evidence(lesson_workspace):
+    ws, project, target, finding, lookup = lesson_workspace
+    ident = finding(review=False)
+    ws.add(project, "evidence", {
+        "finding": ident, "name": "Offline shared quota regression",
+        "text": "5b047df test_github_limit_applies_to_both_reads. Metadata exhausted the "
+                "shared quota for 120 seconds. At 90 seconds the file request stayed local.",
+    })
+    query = "API security review: GitHub shared quota for an additional read route"
+    assert not lookup(query, include_lessons=True)["lessons"]["items"]
+    verify(ws, project, ident)
+    guidance = ("Separate timers missed shared GitHub quota exhaustion. For routes on the "
+                "same anonymous budget, share the cooldown and verify the second route "
+                "makes no outbound request during the wait.")
+    body = draft(ws, project, ident, skill="api-security-review", title="GitHub shared quota",
+                 guidance=guidance, reason="Verified offline across two read routes")
+    saved = ws.save_lesson(project, ident, body)
+    assert "lessons" not in lookup(query)
+    item, = lookup(query, include_lessons=True)["lessons"]["items"]
+    assert (item["id"], item["snapshot"], item["guidance"]) == (saved["id"], body["snapshot"], guidance)
+    verify(ws, project, ident, "false_positive")
+    assert not lookup(query, include_lessons=True)["lessons"]["items"]

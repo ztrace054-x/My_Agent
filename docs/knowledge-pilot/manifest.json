@@ -1,0 +1,183 @@
+[
+  {
+    "file": "cleanup.md",
+    "sha256": "66c8cfc2b55fdb93983845f195bd2f349457872483b5415aa8e9a6ff1cd4c043",
+    "url": "https://docs.python.org/3.12/library/contextlib.html",
+    "version": "3.12",
+    "attribution": "Python Software Foundation",
+    "license": "PSF-2.0",
+    "license_url": "https://docs.python.org/3.12/license.html",
+    "query": "contextlib closing cleanup",
+    "alternate": "Python cleanup exception",
+    "fact": "calls close()"
+  },
+  {
+    "file": "binding.md",
+    "sha256": "61e377f50624070746d06aeb13e988ee53c123f66ea62183c7a21457e913acc4",
+    "url": "https://docs.python.org/3.12/library/sqlite3.html",
+    "version": "3.12",
+    "attribution": "Python Software Foundation",
+    "license": "PSF-2.0",
+    "license_url": "https://docs.python.org/3.12/license.html",
+    "query": "SQLite parameter binding",
+    "alternate": "sqlite3 placeholders",
+    "fact": "dictionary for named parameters"
+  },
+  {
+    "file": "hangs.md",
+    "sha256": "0de6bac6a8f7cabe7b984fc98fac0488c4362cd14d9276a231fa39520f6547d2",
+    "url": "https://docs.python.org/3.12/library/faulthandler.html",
+    "version": "3.12",
+    "attribution": "Python Software Foundation",
+    "license": "PSF-2.0",
+    "license_url": "https://docs.python.org/3.12/license.html",
+    "query": "faulthandler traceback",
+    "alternate": "stalled workers diagnostics",
+    "fact": "output file open"
+  },
+  {
+    "file": "resources.md",
+    "sha256": "cd28abd4937e1517ee945aa6f6aee94f27f770ab3a007ced5dc52263767b592d",
+    "url": "https://modelcontextprotocol.io/specification/2025-11-25/server/resources",
+    "version": "2025-11-25",
+    "attribution": "Model Context Protocol contributors",
+    "license": "CC BY 4.0",
+    "license_url": "https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/LICENSE",
+    "query": "MCP resource discovery",
+    "alternate": "MCP রিসোর্স URI",
+    "fact": "resources/read"
+  },
+  {
+    "file": "handoffs.md",
+    "sha256": "0c646db955cd3a77b7bd657d6d6c73f3a97063c9cf59682cfbb73663fa7a8f9e",
+    "url": "https://openai.github.io/openai-agents-python/handoffs/",
+    "version": "2026-12-14 snapshot",
+    "attribution": "OpenAI",
+    "license": "MIT",
+    "license_url": "https://github.com/openai/openai-agents-python/blob/main/LICENSE",
+    "query": "agent handoff history",
+    "alternate": "specialist forwarded context",
+    "fact": "input_filter"
+  },
+  {
+    "file": "fixture.md",
+    "sha256": "3785a52b95e4d9bdb163827c434f0627699962c51fa1332d605087c10a224a1a",
+    "url": "https://docs.python.org/3.12/library/unittest.html",
+    "version": "3.12",
+    "attribution": "Python Software Foundation",
+    "license": "PSF-2.0",
+    "license_url": "https://docs.python.org/3.12/license.html",
+    "query": "unittest setup failure",
+    "fact": "addCleanup"
+  },
+  {
+    "file": "mock.md",
+    "sha256": "500090342eba0ec595d86d7c517498d23baf936c2b639048615aa1aba908ca58",
+    "url": "https://docs.python.org/3.12/library/unittest.mock.html",
+    "version": "3.12",
+    "attribution": "Python Software Foundation",
+    "license": "PSF-2.0",
+    "license_url": "https://docs.python.org/3.12/license.html",
+    "query": "mock patch namespace",
+    "fact": "consumer looks it up"
+  },
+  {
+    "file": "logging.md",
+    "sha256": "b450446b46974b389d9b053e55407603e078dfafe1bda2509833033d50cc2241",
+    "url": "https://docs.python.org/3.12/library/logging.html",
+    "version": "3.12",
+    "attribution": "Python Software Foundation",
+    "license": "PSF-2.0",
+    "license_url": "https://docs.python.org/3.12/license.html",
+    "query": "duplicate logging handlers",
+    "fact": "ancestor handlers"
+  },
+  {
+    "file": "resolver.md",
+    "sha256": "56ee9623409970cdd30b839d856a43a13253633304b12f9cee27344e1447c84e",
+    "url": "https://docs.python.org/3.12/library/socket.html",
+    "version": "3.12",
+    "attribution": "Python Software Foundation",
+    "license": "PSF-2.0",
+    "license_url": "https://docs.python.org/3.12/license.html",
+    "query": "IPv6 address resolution",
+    "fact": "getaddrinfo"
+  },
+  {
+    "file": "rename.md",
+    "sha256": "bbbd4267370901db2c854238bb6222961315a61faa33f8e8d2c7daedf61c8389",
+    "url": "https://docs.python.org/3.12/library/os.html",
+    "version": "3.12",
+    "attribution": "Python Software Foundation",
+    "license": "PSF-2.0",
+    "license_url": "https://docs.python.org/3.12/license.html",
+    "query": "Linux atomic rename",
+    "fact": "os.replace"
+  },
+  {
+    "file": "cache.md",
+    "sha256": "f374e3446e1275da82f10188d16f98256396f1d9f561310acdb777fc550f4ceb",
+    "url": "https://docs.python.org/3.12/library/functools.html",
+    "version": "3.12",
+    "attribution": "Python Software Foundation",
+    "license": "PSF-2.0",
+    "license_url": "https://docs.python.org/3.12/license.html",
+    "query": "lru_cache invalidation",
+    "fact": "cache_clear()"
+  },
+  {
+    "file": "state.md",
+    "sha256": "6456f4b692c00c00b89dafca97ac9cc83ae637de20b1e48db0470c952d6e5871",
+    "url": "https://docs.python.org/3.12/library/dataclasses.html",
+    "version": "3.12",
+    "attribution": "Python Software Foundation",
+    "license": "PSF-2.0",
+    "license_url": "https://docs.python.org/3.12/license.html",
+    "query": "dataclass mutable defaults",
+    "fact": "default_factory=list"
+  },
+  {
+    "file": "limits.md",
+    "sha256": "05020cc38af518900c602db0c4787336d64ec32431be55818f60b0a847815656",
+    "url": "https://docs.python.org/3.12/library/json.html",
+    "version": "3.12",
+    "attribution": "Python Software Foundation",
+    "license": "PSF-2.0",
+    "license_url": "https://docs.python.org/3.12/license.html",
+    "query": "untrusted JSON decoding",
+    "fact": "before parsing"
+  },
+  {
+    "file": "tls.md",
+    "sha256": "d37b8514abee17ebb60bc8170a27e0aaf5a937740ef63565b810aedf8e2f8ced",
+    "url": "https://docs.python.org/3.12/library/ssl.html",
+    "version": "3.12",
+    "attribution": "Python Software Foundation",
+    "license": "PSF-2.0",
+    "license_url": "https://docs.python.org/3.12/license.html",
+    "query": "TLS certificate hostname",
+    "fact": "server_hostname"
+  },
+  {
+    "file": "events.md",
+    "sha256": "3187b6cfea9bdba2137b98bb07251d06af5a52343f8e2f62be9bd8c350b2e82a",
+    "url": "https://nodejs.org/docs/latest-v22.x/api/events.html",
+    "version": "22.x",
+    "attribution": "Node.js contributors",
+    "license": "MIT",
+    "license_url": "https://github.com/nodejs/node/blob/v22.x/LICENSE",
+    "query": "JavaScript listener order",
+    "fact": "synchronously"
+  },
+  {
+    "file": "union.md",
+    "sha256": "5524bf83b1bd9e012a8aa868d1983fc65d3994fe3954a4b00fd444a6114fb9e8",
+    "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html",
+    "version": "Handbook reviewed 2026-12-14",
+    "attribution": "Microsoft",
+    "license": "CC BY 4.0",
+    "license_url": "https://github.com/microsoft/TypeScript-Website/blob/v2/LICENSE",
+    "query": "TypeScript discriminated union",
+    "fact": "never assignment"
+  }
+]
