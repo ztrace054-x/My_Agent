@@ -16,6 +16,7 @@ await new Promise(r=>ws.onopen=r);
 let id=0,messagePosts=0,conversationCreates=0;const chatPostPaths=[];const pending=new Map(),urls=new Set(),errors=[],policyErrors=[],capabilityPosts=[];
 ws.onmessage=({data})=>{const msg=JSON.parse(data);if(msg.id){pending.get(msg.id)(msg);pending.delete(msg.id)}if(msg.method==='Network.requestWillBeSent'){const {url,method,postData}=msg.params.request;urls.add(url);if(method==='POST'&&/\/conversations\/[^/]+\/messages$/.test(url)){messagePosts++;chatPostPaths.push(url);}if(method==='POST'&&url.endsWith('/api/v1/conversations'))conversationCreates++;if(method==='POST'&&/\/workspaces\/[^/]+\/(?:artifacts\/review|mcp\/(?:read|discover))$/.test(url))capabilityPosts.push({url,body:JSON.parse(postData)});}if(msg.method==='Log.entryAdded' && msg.params.entry.source==='security')policyErrors.push(msg.params.entry.text);if(msg.method==='Runtime.exceptionThrown')errors.push(msg.params.exceptionDetails.text);};
 let loginPosts = 0, sseRequests = 0;
+const apiRequests = [];
 let lastPost;
 const scriptRequests = new Map(), loadedScripts = new Map();
 if (process.env.SORA_QA_RELEASE) {
@@ -30,6 +31,7 @@ if (process.env.SORA_QA_RELEASE) {
     }
     if (method !== 'Network.requestWillBeSent') return;
     const {url, method: verb, postData} = params.request;
+    if (url.startsWith(origin+'/api/v1/')) apiRequests.push(verb+' '+new URL(url).pathname);
     if (verb === 'POST' && url === origin + '/api/v1/auth/login') loginPosts++;
     if (verb === 'GET' && /\/messages\/[^/]+\/events$/.test(url)) sseRequests++;
     if (verb === 'POST' && /\/conversations\/[^/]+\/messages$/.test(url)) {
@@ -177,6 +179,20 @@ async function run() {
     await lastAnswer('MCP resources · disabled');
     await enter('Is GitHub connected?');
     await lastAnswer('GitHub · available');
+    for (const [width,prompt] of [[1366,'Is the GitHub connector currently configured?'],
+                                  [390,'Could you tell me whether GitHub is configured?'],
+                                  [390,'গিটহাব কি এখন সংযুক্ত?']]) {
+      await size(width,844);
+      const start = apiRequests.length;
+      const turns = await js("document.querySelectorAll('#stream .msg.ai').length");
+      await enter(prompt);
+      await until("document.querySelectorAll('#stream .msg.ai').length>"+turns);
+      await lastAnswer('GitHub · available');
+      assert.deepEqual(apiRequests.slice(start),['GET /api/v1/capabilities']);
+      assert(await js("document.activeElement.id==='input' && !document.querySelector('[data-lookup-approve]')"));
+    }
+    await size(1366,860);
+    console.log('GitHub status only · three catalog GETs, desktop and narrow, English and Bengali');
     await enter('Is GitHub repository enabled?');
     await lastAnswer('GitHub repository · disabled');
     await send('Search my knowledge base for Larkspur');

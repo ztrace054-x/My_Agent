@@ -128,7 +128,11 @@ export function toolIntent(raw:string) {
   if (/^(?:read|fetch|get|open) (?:the )?(?:readme from github|github readme) for \S+ at \S+$/i.test(text)) return null;
   if (/^(?:read|fetch|get|open) (?:the )?(?:github readme|readme from github)\b/i.test(text)) return {id:'github'};
   if (/^can you (?:read|inspect) (?:my |the )?project (?:files|directory)[?.!]*$/i.test(text)) return {id:'inspection'};
-  const status = text.match(/^(?:is |check )?(?:the )?(github repository|github|mcp|pdf|knowledge base|memory|npm|crossref|open-meteo|frankfurter|provider|gemini)(?: connector)? (?:connected|enabled|available|configured|installed|ready|status)[?.!]*$/i);
+  if (/^(?:গিটহাব|github)(?: কানেক্টর)? কি (?:এখন |বর্তমানে )?(?:সক্রিয়|সক্রিয়|সংযুক্ত|কনফিগার করা)(?: আছে)?[?।!]*$/i.test(text))
+    return {id:'github'};
+  // Strip only an anchored question wrapper. The entire remainder must be a catalog status.
+  const status = text.replace(/^(?:can|could|would) you (?:please )?tell me (?:if|whether) (.{1,48}) is /i,'is $1 ')
+    .match(/^(?:is |check )?(?:the )?(github repository|github|mcp|pdf|knowledge base|memory|npm|crossref|open-meteo|frankfurter|provider|gemini)(?: connector)? (?:currently )?(?:connected|enabled|available|configured|installed|ready|status)[?.!]*$/i);
   if (!status) return null;
   const key = status[1].toLowerCase();
   return {id:key==='github repository'?'github-repo':key==='knowledge base'?'knowledge':key};

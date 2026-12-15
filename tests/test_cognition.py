@@ -190,3 +190,69 @@ def test_local_source_replacement_does_not_reassign_a_live_citation(tmp_path):
     assert updated["chunk_id"] != original["chunk_id"]
     assert not kb.search("oldmarker")
     assert kb.context("newmarker") == "[]"
+
+
+def test_secondary_pack_needs_new_support_but_keeps_explicit_comparisons(tmp_path):
+    kb = Knowledge(Store(tmp_path / "index").tx, embedder=None)
+    for key in ["http", "sqlite", "mcp-cancel", "bytes", "random", "scratch", "paths", "digest", "drain", "compare"]:
+        kb.ingest_pack(key, approve=True, share=True)
+
+    def sources(query):
+        return [r["name"] for r in json.loads(kb.context(query))]
+
+    for query, required in [
+        ("When can another request reuse an HTTP connection?", "http"),
+        ("How do I count UTF8 bytes in a JavaScript string?", "bytes"),
+        ("How is a temporary directory cleaned up after a test?", "scratch"),
+        ("What mode should the file use with file_digest?", "digest"),
+    ]:
+        assert sources(query) == [f"SORA-reference-{required}.md"]
+    pair = sources("HTTP connection reuse and SQLite autocommit")
+    assert {"SORA-reference-http.md", "SORA-reference-sqlite.md"} <= set(pair)
+    kb.ingest_upload("policy.md", b"Another connection must remain open for the archival reader.",
+                     approve=True, share=True)
+    assert "policy.md" in sources("When can another request reuse an HTTP connection?")
+
+
+def test_explicit_edition_breaks_same_name_tie_without_sharing_or_prefix_matches(tmp_path):
+    kb = Knowledge(Store(tmp_path / "editions").tx, embedder=None)
+    for version, fact in [("v1.0", "four"), ("v1.01", "seven"), ("2.0", "nine"), ("v3.0", "private")]:
+        path = tmp_path / version / "manual.md"
+        path.parent.mkdir()
+        path.write_text("The station metric is " + fact + ".")
+        kb.ingest(path, approve=True, version=version, share=version!="v3.0")
+    for marker, fact in [("v1.0", "four"), ("version 1.01", "seven"), ("v2.0", "nine")]:
+        result = json.loads(kb.context("station metric " + marker))
+        assert fact in result[0]["body"] and result[0]["citation"] == "K1"
+    assert "private" not in kb.context("station metric v3.0")
+    assert kb.search("station metric v3.0")[0]["version"] == "v3.0"
+
+
+def test_review_notes_are_distinct_private_and_outside_release(tmp_path):
+    from hashlib import sha256
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    review = root / "docs/knowledge-review"
+    manifest = json.loads((review / "manifest.json").read_text())
+    inventory = (root / "deploy/sora/release-files.txt").read_text()
+    assert manifest["status"] == "pending-owner-approval"
+    assert "docs/knowledge-review/" not in inventory
+    notes = manifest["notes"]
+    assert len(notes) == 11
+    assert len({unit for item in notes for unit in item["units"]}) == 14
+    catalog = packs.catalog()
+    existing = {row["sha256"] for row in catalog.values()}
+    kb = Knowledge(Store(tmp_path / "staged").tx, embedder=None)
+    queries = {}
+    for item in notes:
+        path = review / (item["id"] + ".md")
+        assert path.parent == review and item["id"] not in catalog
+        assert sha256(path.read_bytes()).hexdigest() == item["sha256"] not in existing
+        text = path.read_text()
+        assert item["source"] in text and item["url"] in text and item["rights"]
+        queries[path.name] = text.splitlines()[0]
+        kb.ingest(path, approve=True, version=item["source"], url=item["url"])
+    for name, query in queries.items():
+        assert kb.search(query)[0]["name"] == name
+        assert kb.context(query) == "[]"

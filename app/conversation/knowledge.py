@@ -416,14 +416,38 @@ class Knowledge:
                 seen_docs.add(document)
                 return seen
             options.sort(key=repeated)
-        # A weak subset of an already cited pack adds no distinct query concept.
-        # Never discard ties, semantic matches, private documents or complementary hits.
+        # When several eligible editions share a filename, prioritize the
+        # requested numeric version within that group. Never promote a weak
+        # match above unrelated documents or infer a "latest" version.
+        editions = set(re.findall(r"(?<![\w.])(?:v|version\s+)(\d+(?:\.\d+)*)(?!\w|\.\d)", query, re.I))
+        if len(editions) == 1:
+            by_name = {}
+            for i, row in enumerate(options):
+                if not row["managed"] and row["version"]:
+                    by_name.setdefault(row["name"], []).append(i)
+            version = editions.pop()
+            for indices in by_name.values():
+                rows = [options[i] for i in indices]
+                rows.sort(key=lambda row: row["version"].lower().removeprefix("v") != version)
+                for i, row in zip(indices, rows):
+                    options[i] = row
+        # In a single-topic lookup a strong pack often attracts unrelated
+        # two-word matches in examples. Keep ties, additional heading concepts,
+        # explicit comparisons, semantic hits and all owner documents.
+        compare = bool(re.search(r"\b(?:and|or|versus|vs|compare|both)\b|[&+]", query, re.I))
         output, seen, included = [], set(), []
         for row in options:
             covered = matched.get(row["id"])
-            if covered and row["id"] not in scores and len(covered) == 2 and any(
-                    covered < previous for previous in included):
-                continue
+            if covered and included and row["id"] not in scores:
+                # Preserve the existing suppression of strict two-term subsets.
+                if len(covered) == 2 and any(covered < previous for previous in included):
+                    continue
+                strongest = max(included, key=len)
+                if not compare and len(strongest) >= 3 and len(covered) < len(strongest):
+                    extra = covered - strongest - {"should"}
+                    heading = words(row["heading"] or "")
+                    if not extra or (len(covered) == 2 and len(extra) == 1 and not heading & extra):
+                        continue
             # Case and indentation can change program behavior. Section headings
             # also disambiguate identical prose about different versions.
             body = (row["heading"], row["body"])

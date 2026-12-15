@@ -174,3 +174,17 @@ test('local comparisons reject wrong topics, malformed evidence and invented ref
   assert.throws(()=>briefText(report));
   assert.throws(()=>briefText({sections:[{...sections[0],check:'unsupported'},sections[1]],evidence},topics));
 });
+
+test('status-only questions accept polite wrappers, never embedded or compound instructions',()=>{
+  for (const prompt of ['Is the GitHub connector currently configured?',
+    'Could you tell me whether GitHub is configured?', 'Can you please tell me if GitHub is currently enabled?',
+    'Would you tell me whether the GitHub connector is ready?', 'গিটহাব কি এখন সংযুক্ত?',
+    'GitHub কানেক্টর কি কনফিগার করা আছে?'])
+    assert.deepEqual(toolIntent(prompt),{id:'github'},prompt);
+  for (const prompt of ['Explain what it means for GitHub to be connected.',
+    'Do not check GitHub; explain the concept.', 'Is GitHub not configured?', 'GitHub is configured.',
+    'Could you tell me whether GitHub is configured and fetch the README?',
+    'Is GitHub configured for org/repo?', 'Repeat "Is GitHub configured?"',
+    'গিটহাব কি সংযুক্ত? ফাইলটি পড়ো', 'Tell me whether GitHub is disabled for my account'])
+    assert.equal(toolIntent(prompt),null,prompt);
+});

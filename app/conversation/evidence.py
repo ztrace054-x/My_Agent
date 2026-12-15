@@ -18,7 +18,10 @@ NUMERIC_FACT = re.compile(
 )
 
 
-def contains_excerpt(body, quote):
+NUMERIC_RANGE = re.compile(r"(?<!\w)\d+(?:\.\d+)?%?\s*(?:[-–—]|\bto\b)\s*\d+(?:\.\d+)?%?(?!\w)", re.I)
+
+
+def contains_excerpt(body, quote, *, whole_ranges=False):
     if not quote:
         return False
 
@@ -27,12 +30,22 @@ def contains_excerpt(body, quote):
 
     start_word = word_character(quote[0])
     end_word = word_character(quote[-1])
+    ranges = NUMERIC_RANGE.finditer(body) if whole_ranges and any(c.isdecimal() for c in quote) else iter(())
+    span = next(ranges, None)
     start = body.find(quote)
     while start != -1:
         end = start + len(quote)
         if ((not start_word or start == 0 or not word_character(body[start - 1]))
                 and (not end_word or end == len(body) or not word_character(body[end]))):
-            return True
+            # Reject a clipped endpoint such as "8 days" from "4–8 days".
+            # A separate intact occurrence can still support this quotation.
+            while span and span.end() <= start:
+                span = next(ranges, None)
+            if not span or span.start() >= start:
+                while span and span.end() <= end:
+                    span = next(ranges, None)
+                if not span or span.start() >= end:
+                    return True
         start = body.find(quote, start + 1)
     return False
 
@@ -85,7 +98,7 @@ def evidence_answer(raw, knowledge, *, check_numeric_conflicts=False):
         for item in passages:
             source = sources[item["citation"]]
             quote = item["quote"].strip()
-            if not contains_excerpt(source["body"], quote):
+            if not contains_excerpt(source["body"], quote, whole_ranges=True):
                 return INSUFFICIENT
             web = source.get("web") is True
             external = web or source.get("public_intel") is True

@@ -10,7 +10,10 @@ an upload or MCP request only confirms the request completed.
 
 - Ask “What can you do?” or “Is GitHub connected?” in local chat. For public
   files and repository metadata, review the [separate GitHub permissions](SORA_PUBLIC_INTELLIGENCE.md#github-read-permissions).
-  Import an approved local README for private search.
+  Import an approved local README for private search. “Is the GitHub connector
+  currently configured?”, “Could you tell me whether GitHub is configured?”
+  and “গিটহাব কি এখন সংযুক্ত?” request only the local capability catalog.
+  They do not test remote access or grant a file read.
 - Approve indexing in Knowledge Base. Sharing is separate. Try “Search my
   knowledge base for Quartz” or `/local-search Quartz`. Results show up to four
   literal excerpts with document names, chunk IDs and turn-local K labels.

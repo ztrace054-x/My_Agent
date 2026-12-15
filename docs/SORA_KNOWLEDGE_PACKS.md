@@ -47,6 +47,31 @@ Run `python -m scripts.evaluate_cognition dev` or `heldout` against disposable s
 
 The first run exposed a missing second source because the mock module name occurred only in attribution. Pagination also ranked below generic MCP client matches. Named the module in the note and clarified the next-page operation. The rerun uses those known cases. Seven secondary citations remain outside the required set. The questions emphasize additions and the absent cases have little overlap with the corpus.
 
+### Secondary citation review
+
+On the same 67-pack lexical fixture, six extra references came from weak
+overlap in examples about directories, connections, requests, digests,
+stream writes and byte counts. A stronger single-topic result now suppresses
+weak secondary matches that add no distinct topic. Owner documents, semantic
+matches and equal coverage retain their separate handling. The unittest
+cleanup passage still ties on reverse-order resource cleanup and remains
+outside the ExitStack label. The labels were unchanged.
+
+The resulting run found and packed all required references for 44/44
+positive cases including 7/7 multi-source cases. All six negatives were
+empty. Required citations accounted for 51/52 versus 51/58, with 37,955
+serialized bytes versus 42,175. These are regression results on known cases.
+
+For same-name versioned documents, one explicit numeric edition such as
+`v1.0` or `version 2.0` prioritizes the matching edition among eligible
+results. This does not infer supersession or fetch missing revisions.
+Extractive answers reject clipped numeric ranges such as a lone upper bound
+taken from a span of days. This boundary check cannot establish entailment
+for arbitrary prose.
+
+[Staged engineering notes](knowledge-review/README.md) require owner review
+and are excluded from these results.
+
 ### Inactive procedure proposals
 
 - Review a changed note by checking publisher rights and version, staging a local replacement, comparing the old and new citations, then confirming retirement and retry behavior in a disposable index.

@@ -351,4 +351,7 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - OMEGA candidate · Joined the 16-note pilot and 44 additional references with
   selective synchronization, local comparisons, source and report previews,
   package checks and owner-reviewed lesson reuse. Added regression coverage for
-  stale citations, routing and unchanged lesson drafts. See [NEXUS](NEXUS.md#engineering-workflows).
+  stale citations, routing and unchanged lesson drafts. Follow-up checks
+  covered edition selection, quoted ranges and English/Bengali status routing.
+  Test-only fixes synchronize the research worker and assert oversized
+  requests at the headers. See [NEXUS](NEXUS.md#engineering-workflows).

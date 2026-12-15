@@ -99,3 +99,21 @@ def test_synonym_paraphrase_and_weak_exclusion(tmp_path):
     assert [r["name"] for r in kb.search("throttling")] == ["http.txt"]
     assert {r["name"] for r in kb.search("How does HTTP throttling relate to SQLite snapshots?")} == {"http.txt","storage.txt"}
     assert kb.search("SQLite weather") == []
+
+
+@pytest.mark.parametrize("full,clipped", [
+    ("4–8 days", "8 days"), ("4–8 days", "4"), ("4 to 8 days", "8 days"),
+    ("2.5% - 3.5%", "3.5%"), ("৪–৮ দিন", "৮ দিন"),
+])
+def test_extractive_citations_preserve_numeric_ranges(full, clipped):
+    from app.conversation.evidence import INSUFFICIENT, knowledge_answer
+
+    def render(body, quote):
+        source = dict(citation="K1", body=body, name="Manual", document="a", chunk_id=1,
+                      version="v1", url=None, heading=None)
+        answer = {"status": "supported", "passages": [{"citation": "K1", "quote": quote}]}
+        return knowledge_answer(json.dumps(answer), json.dumps([source]))
+
+    assert render(full, clipped) == INSUFFICIENT
+    assert full in render(full, full)
+    assert clipped in render(full + ". A separate measurement was " + clipped, clipped)
