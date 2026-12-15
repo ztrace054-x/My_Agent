@@ -17,7 +17,10 @@ LOCAL_REPLIES = {
 
 
 def local_reply(query):
-    return LOCAL_REPLIES.get(fold_intent(query).rstrip(".!।"))
+    normalized = fold_intent(query).rstrip(".!।")
+    if normalized.rstrip("?") in {"who are you", "what is your name", "who created you"}:
+        return "I'm SORA, Saad’s personal engineering assistant. Saad created me."
+    return LOCAL_REPLIES.get(normalized)
 
 
 @dataclass(frozen=True)

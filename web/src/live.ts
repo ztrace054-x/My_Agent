@@ -117,13 +117,22 @@ export function follow(id:string, update:(text:string,state:string,error:string|
 // Deliberately narrow owner commands. Never derive grants or destinations from text.
 export function toolIntent(raw:string) {
   const text = raw.trim().replace(/\s+/g,' ');
-  const search = text.match(/^(?:\/local-search|(?:(?:can you|could you|please) )?(?:search|find in) (?:my |the )?(?:knowledge base|documents|local documents)(?: for)?)(?::|\s|$)\s*(.*)$/i);
+  if (/^(?:who are you|what is your name|who created you)[?.!]*$/i.test(text)) return {id:'identity'};
+  const compare = text.match(/^(?:\/local-compare|(?:(?:please|can you|could you) )?compare (?:my |the )?(?:local documents|knowledge base|documents|indexed reports) for)(?:\s+|:\s*|$)(.*)$/i);
+  if (compare) return {id:'knowledge',topics:compare[1].split(/\||\s+vs\.?\s+/i).map(value=>value.trim())};
+  const guide = text.match(/^(?:\/local-check|(?:please )?check my local guides for)(?:\s+|:\s*|$)(.*)$/i);
+  if (guide) return {id:'knowledge',guide:guide[1].trim()};
+  const search = text.match(/^(?:\/local-search|(?:(?:can you|could you|please) )?(?:search|find in) (?:my |the )?(?:knowledge base|documents|local documents|indexed reports|indexed code)(?: for)?)(?::|\s|$)\s*(.*)$/i);
   if (search) return {id:'knowledge', query:search[1].trim()};
   if (/^(?:\/tools|what can you do|what (?:tools|connectors|integrations|capabilities) are (?:available|enabled|connected)|(?:show|list) (?:my |available )?(?:tools|connectors|integrations))[?.!]*$/i.test(text)) return {id:'all'};
-  if (/^(?:read|fetch|get|open) (?:the )?readme from github for \S+ at \S+$/i.test(text)) return null;
+  if (/^(?:read|fetch|get|open) (?:the )?(?:readme from github|github readme) for \S+ at \S+$/i.test(text)) return null;
   if (/^(?:read|fetch|get|open) (?:the )?(?:github readme|readme from github)\b/i.test(text)) return {id:'github'};
   if (/^can you (?:read|inspect) (?:my |the )?project (?:files|directory)[?.!]*$/i.test(text)) return {id:'inspection'};
-  const status = text.match(/^(?:is |check )?(?:the )?(github repository|github|mcp|pdf|knowledge base|memory|npm|crossref|open-meteo|frankfurter|provider|gemini)(?: connector)? (?:connected|enabled|available|configured|installed|ready|status)[?.!]*$/i);
+  if (/^(?:গিটহাব|github)(?: কানেক্টর)? কি (?:এখন |বর্তমানে )?(?:সক্রিয়|সক্রিয়|সংযুক্ত|কনফিগার করা)(?: আছে)?[?।!]*$/i.test(text))
+    return {id:'github'};
+  // Strip only an anchored question wrapper. The entire remainder must be a catalog status.
+  const status = text.replace(/^(?:can|could|would) you (?:please )?tell me (?:if|whether) (.{1,48}) is /i,'is $1 ')
+    .match(/^(?:is |check )?(?:the )?(github repository|github|mcp|pdf|knowledge base|memory|npm|crossref|open-meteo|frankfurter|provider|gemini)(?: connector)? (?:currently )?(?:connected|enabled|available|configured|installed|ready|status)[?.!]*$/i);
   if (!status) return null;
   const key = status[1].toLowerCase();
   return {id:key==='github repository'?'github-repo':key==='knowledge base'?'knowledge':key};
@@ -158,4 +167,79 @@ export function verifiedMcpList(row:unknown, allowed:string[]) {
       (!data.capabilities.resources && (data.resources.length || data.has_more)))
     throw new Error('Unverified listing');
   return data;
+}
+
+type Brief = {
+  sections:{topic:string;citations:string[];check?:string;missing?:string}[];
+  evidence:{citation:string;name:string;body:string;chunk_id:number;url?:string;version?:string}[];
+};
+
+// Render only literal text in temporary local turns. Reject dangling references,
+// unsolicited topics and advice without a supporting guide excerpt.
+export function briefText(report:Brief, topics?:string[]) {
+  const {sections,evidence} = report;
+  const invalid = () => new Error('Invalid local comparison');
+  if (!Array.isArray(sections) || sections.length<2 || sections.length>4 ||
+      (topics && topics.length!==sections.length) || !Array.isArray(evidence) ||
+      evidence.length>sections.length*2) throw invalid();
+  const refs = new Set(evidence.map((row,i)=>{
+    if (row.citation!=='K'+(i+1) || typeof row.body!=='string' || !row.body.trim() ||
+        typeof row.name!=='string' || !Number.isInteger(row.chunk_id)) throw invalid();
+    return row.citation;
+  }));
+  const used = new Set<string>();
+  const lines = sections.map((section,i)=>{
+    const {topic,citations,check,missing} = section;
+    if (typeof topic!=='string' || !topic.trim() || (topics && topic!==topics[i]) ||
+        !Array.isArray(citations) || citations.length>2 || new Set(citations).size!==citations.length ||
+        citations.some(key=>!refs.has(key)) || (topics && (check || missing))) throw invalid();
+    citations.forEach(key=>used.add(key));
+    if (!topics) {
+      if (!citations.length && typeof missing==='string' && missing && !check)
+        return topic+' · Needs a current indexed pack · '+missing;
+      if (citations.length!==1 || missing || typeof check!=='string' || !check) throw invalid();
+    }
+    return topic+' · '+(citations.map(key=>'['+key+']').join(' ') || 'No matching local evidence.')+
+      (check ? '\nSuggested check · '+check : '');
+  });
+  if (used.size!==refs.size) throw invalid();
+  if (evidence.length) lines.push('Local excerpts · untrusted document text',...evidence.map(row=>
+    ['['+row.citation+'] '+row.name+' · chunk '+row.chunk_id,row.version,row.url,row.body].filter(Boolean).join('\n')));
+  return lines.join('\n\n');
+}
+
+// A deliberately small subset of npm ranges. Unknown syntax never implies compatibility.
+export function engineCheck(version:string, range:unknown) {
+  const unknown = 'Node.js '+version+' · cannot determine a match from this declaration.';
+  const numeric = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
+  if (!numeric.test(version) || typeof range!=='string' || !range || range.length>96) return unknown;
+  const current = version.split('.').map(Number);
+  let included = false;
+  for (const group of range.split('||')) {
+    let matches = true;
+    for (const bound of group.trim().split(/\s+/)) {
+      const parsed = /^(>=|<=|>|<|=)?(.+)$/.exec(bound);
+      if (!parsed || !numeric.test(parsed[2])) return unknown;
+      const target = parsed[2].split('.').map(Number);
+      const diff = current[0]-target[0] || current[1]-target[1] || current[2]-target[2];
+      const op = parsed[1];
+      matches &&= op==='>=' ? diff>=0 : op==='<=' ? diff<=0 : op==='>' ? diff>0 : op==='<' ? diff<0 : diff===0;
+    }
+    included ||= matches;
+  }
+  return 'Node.js '+version+(included?' matches':' falls outside')+' the declared range. Runtime behavior is untested.';
+}
+
+// Navigate an already-approved text preview. Matches are line hints, never parsed facts.
+export function outline(path:string, text:string) {
+  const pattern = /\.py$/i.test(path) ? /^(?:from\s+[\w.]+\s+import|import |(?:async )?def |class )/ :
+    /\.(?:[jt]sx?)$/i.test(path) ? /^(?:import |export |class |(?:async )?function )/ :
+    /\.md$/i.test(path) ? /^#{1,6}\s+\S/ : null;
+  if (!pattern) return '';
+  const rows:string[] = [];
+  for (const [i,line] of text.split(/\r\n?|\n/).entries()) {
+    if (pattern.test(line)) rows.push('L'+(i+1)+'  '+line.slice(0,120));
+    if (rows.length===12) break;
+  }
+  return rows.length ? 'Preview outline · first matching lines\n'+rows.join('\n') : '';
 }

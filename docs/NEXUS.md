@@ -10,7 +10,10 @@ an upload or MCP request only confirms the request completed.
 
 - Ask “What can you do?” or “Is GitHub connected?” in local chat. For public
   files and repository metadata, review the [separate GitHub permissions](SORA_PUBLIC_INTELLIGENCE.md#github-read-permissions).
-  Import an approved local README for private search.
+  Import an approved local README for private search. “Is the GitHub connector
+  currently configured?”, “Could you tell me whether GitHub is configured?”
+  and “গিটহাব কি এখন সংযুক্ত?” request only the local capability catalog.
+  They do not test remote access or grant a file read.
 - Approve indexing in Knowledge Base. Sharing is separate. Try “Search my
   knowledge base for Quartz” or `/local-search Quartz`. Results show up to four
   literal excerpts with document names, chunk IDs and turn-local K labels.
@@ -32,6 +35,35 @@ CONNECTED reports a previous success, ERROR indicates configuration or
 request failure, and NOT CONFIGURED means setup is missing. Connection setup
 errors, timeouts, HTTP authorization, quota responses and incomplete streams
 have separate outcomes. There is no automatic fallback.
+
+## Engineering workflows
+
+- In loopback chat, ask “Who are you?” or search approved documents with
+  “Search my indexed code for retry limit”. Compare two to four topics with
+  `/local-compare retry limit | connection deadline` or “Compare my indexed
+  reports for retry limit vs connection deadline”. Each topic accepts 300
+  characters. Check the cited chunk and version. Empty sections stay visible.
+- Enter `/local-check` to list the guided checks. Try `/local-check QueueFull`
+  with the queue and drain packs indexed. A missing reference is named.
+  These local turns use the same Stop and timeout controls as local search.
+  The message endpoint rejects the local slash commands before creating a turn.
+- Preview one approved source or report in Workspaces. The outline shows
+  up to 12 matching lines of the visible Python, JavaScript, TypeScript or
+  Markdown preview. It can include comments and examples. Line numbers refer
+  to the preview. The same aid works on pinned GitHub text and Markdown MCP
+  reads. For verified counts use the approved inspection plan. Python
+  assertions and bare handlers or non-exact dependency declarations can
+  prompt further review. No project-wide grant is implied.
+- Report previews group identical normalized observations before the
+  eight-group limit. Record numbers are one-based positions after parsing.
+  Check the original digest and any truncation. If the visible text mentions
+  QueueFull or TimeoutExpired, choose the local comparison to fetch a named
+  guide. This sends only a built-in title to the local knowledge service.
+  The owner must still verify cause and correction. Previewing never adds a
+  finding, indexes text or approves a lesson.
+- For declared npm engine checks and public metadata, see
+  [public lookups](SORA_PUBLIC_INTELLIGENCE.md). For scoped lesson reuse
+  see [private proposals](SORA_SECURITY_WORKSPACES.md#inactive-engineering-proposals).
 
 ## Historical offline comparison before GitHub support
 

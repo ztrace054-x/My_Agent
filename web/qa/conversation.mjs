@@ -16,6 +16,7 @@ await new Promise(r=>ws.onopen=r);
 let id=0,messagePosts=0,conversationCreates=0;const chatPostPaths=[];const pending=new Map(),urls=new Set(),errors=[],policyErrors=[],capabilityPosts=[];
 ws.onmessage=({data})=>{const msg=JSON.parse(data);if(msg.id){pending.get(msg.id)(msg);pending.delete(msg.id)}if(msg.method==='Network.requestWillBeSent'){const {url,method,postData}=msg.params.request;urls.add(url);if(method==='POST'&&/\/conversations\/[^/]+\/messages$/.test(url)){messagePosts++;chatPostPaths.push(url);}if(method==='POST'&&url.endsWith('/api/v1/conversations'))conversationCreates++;if(method==='POST'&&/\/workspaces\/[^/]+\/(?:artifacts\/review|mcp\/(?:read|discover))$/.test(url))capabilityPosts.push({url,body:JSON.parse(postData)});}if(msg.method==='Log.entryAdded' && msg.params.entry.source==='security')policyErrors.push(msg.params.entry.text);if(msg.method==='Runtime.exceptionThrown')errors.push(msg.params.exceptionDetails.text);};
 let loginPosts = 0, sseRequests = 0;
+const apiRequests = [];
 let lastPost;
 const scriptRequests = new Map(), loadedScripts = new Map();
 if (process.env.SORA_QA_RELEASE) {
@@ -30,6 +31,7 @@ if (process.env.SORA_QA_RELEASE) {
     }
     if (method !== 'Network.requestWillBeSent') return;
     const {url, method: verb, postData} = params.request;
+    if (url.startsWith(origin+'/api/v1/')) apiRequests.push(verb+' '+new URL(url).pathname);
     if (verb === 'POST' && url === origin + '/api/v1/auth/login') loginPosts++;
     if (verb === 'GET' && /\/messages\/[^/]+\/events$/.test(url)) sseRequests++;
     if (verb === 'POST' && /\/conversations\/[^/]+\/messages$/.test(url)) {
@@ -167,6 +169,8 @@ async function run() {
     assert.equal((await release.api('kb/upload',{...upload,approve:false})).status,400);
     assert.equal((await release.api('kb/upload',{...upload,approve:true})).status,201);
     const lastAnswer = value => until("document.querySelector('#stream .msg.ai:last-child')?.textContent.includes("+JSON.stringify(value)+") && !document.querySelector('#new').disabled");
+    await enter('Who are you?');
+    await lastAnswer("I'm SORA");
     await enter('What can you do?');
     await lastAnswer('Knowledge Base · ready');
     await enter('Is the provider configured?');
@@ -175,6 +179,20 @@ async function run() {
     await lastAnswer('MCP resources · disabled');
     await enter('Is GitHub connected?');
     await lastAnswer('GitHub · available');
+    for (const [width,prompt] of [[1366,'Is the GitHub connector currently configured?'],
+                                  [390,'Could you tell me whether GitHub is configured?'],
+                                  [390,'গিটহাব কি এখন সংযুক্ত?']]) {
+      await size(width,844);
+      const start = apiRequests.length;
+      const turns = await js("document.querySelectorAll('#stream .msg.ai').length");
+      await enter(prompt);
+      await until("document.querySelectorAll('#stream .msg.ai').length>"+turns);
+      await lastAnswer('GitHub · available');
+      assert.deepEqual(apiRequests.slice(start),['GET /api/v1/capabilities']);
+      assert(await js("document.activeElement.id==='input' && !document.querySelector('[data-lookup-approve]')"));
+    }
+    await size(1366,860);
+    console.log('GitHub status only · three catalog GETs, desktop and narrow, English and Bengali');
     await enter('Is GitHub repository enabled?');
     await lastAnswer('GitHub repository · disabled');
     await send('Search my knowledge base for Larkspur');
@@ -227,6 +245,14 @@ async function run() {
     }
     await enter('/local-search Larkspur');
     await lastAnswer('[K1] rotation.txt');
+    for (const width of [390,1366]) {
+      await size(width,844);
+      await enter('Compare my indexed reports for Larkspur vs MissingFixture');
+      await lastAnswer('No matching local evidence.');
+      assert(await js("document.querySelector('#stream .msg.ai:last-child').textContent.includes('[K1] rotation.txt') && document.activeElement.id==='input'"));
+      await enter('/local-check QueueFull');
+      await lastAnswer('Needs a current indexed pack · queue');
+    }
     assert.equal(messagePosts,0);
     assert.equal((await release.attempts()).length,attempts);
     assert.deepEqual((await release.api('conversations')).body,before);
@@ -481,7 +507,7 @@ async function run() {
   await js("document.querySelector('#knowledge-body [name=approve]').checked=true;document.querySelector('#knowledge-body form:has([type=file])').requestSubmit()");
   await until("document.querySelector('#knowledge-body').textContent.includes('demo-note.txt')");
 
-  await expand('Cybersecurity knowledge packs','#knowledge-body');
+  await expand('Technical and security knowledge packs','#knowledge-body');
   await until("!!document.querySelector('#knowledge-body [name=pack]')");
   await submit('#knowledge-body form:has([name=pack])',{pack:'api-resource-limits'});
   await until("document.querySelector('#knowledge-body').textContent.includes('SHA-256')");
@@ -503,7 +529,33 @@ async function run() {
   assert(await js("[...document.querySelectorAll('#knowledge-body article')].some(el=>el.textContent.includes('SORA-reference-api-resource-limits.md') && el.textContent.includes('Indexed pack · current') && el.textContent.includes('Local search only'))"));
   assert(await js("[...document.querySelectorAll('#knowledge-body article')].some(el=>el.textContent.includes('SORA-reference-secure-code-review.md') && el.textContent.includes('Indexed pack · retired') && el.textContent.includes('Excluded from retrieval'))"));
 
+  const beforeKnowledge=messagePosts;
+  await expand('Technical and security knowledge packs','#knowledge-body');
+  await until("!!document.querySelector('#knowledge-body [name=packs]')");
+  await expand('Update selected packs','#knowledge-body');
+  await submit('#knowledge-body form:has([name=packs])',{packs:'queue,drain,fixture,hangs'});
+  await until("document.querySelector('#knowledge-body').textContent.includes('index-local')");
+  await submit('#knowledge-body details details form:has([name=approve])',{approve:true});
+  await until("document.querySelector('#knowledge-body').textContent.includes('4 indexed locally')");
+  await expand('Compare local evidence','#knowledge-body');
+  await submit('#knowledge-body form:has([name=questions])',{questions:'asyncio QueueFull\nNode stream drain\nUnlistedQuasar'});
+  await until("document.querySelector('#knowledge-body').textContent.includes('No matching local evidence.')");
+  for (const text of ['K1','K2','docs.python.org','nodejs.org','QueueFull','producer should pause']) {
+    assert(await js("document.querySelector('#knowledge-body details').textContent.includes("+JSON.stringify(text)+")"),text);
+  }
+  await until("!!document.querySelector('#knowledge-body [name=guide]')");
+  const guideForm='#knowledge-body form:has([name=guide])';
+  await submit(guideForm,{guide:'QueueFull and stream stalls'});
+  await until("document.querySelector('#knowledge-body').textContent.includes('Resume writes on drain')");
+  await submit(guideForm,{guide:'Cancellation across UI and MCP'});
+  await until("document.querySelector('#knowledge-body').textContent.includes('Needs a current indexed pack · abort')");
+  assert.equal(messagePosts,beforeKnowledge);
+  console.log('Four approved packs, two cited sources, explicit missing evidence and zero chat dispatches');
   await navigate('chat');
+  await enter('/local-check QueueFull');
+  await until("document.querySelector('#stream .msg.ai:last-child')?.textContent.includes('Resume writes on drain')");
+  assert(await js("document.querySelector('#stream .msg.ai:last-child').textContent.includes('[K2] SORA-reference-drain.md')"));
+  assert.equal(messagePosts,beforeKnowledge);
   await click('#chat-help');
   await until("!!document.querySelector('#security-skills [name=skill]')");
   await submit('#security-skills form:has([name=skill])',{skill:'api-security-review'});
@@ -525,6 +577,7 @@ async function run() {
   await until("!document.querySelector('#security-skills')");
   await click('#send');
   await until("document.querySelector('#stream').textContent.includes('Assert statements: 1') && document.querySelector('#stop').hidden");
+  assert(await js("document.querySelector('#stream').textContent.includes('Optimized Python can omit them')"));
   await send(`/skill ${operation} review review assertions`);
   await until("document.querySelector('#stream').textContent.includes('Approved local inspection') && document.querySelector('#stop').hidden");
 
@@ -574,7 +627,14 @@ async function run() {
   const lesson = '#aBody form:has([name=guidance])';
   const expires = '2099-01-01T00:00:00Z';
   await until("!!document.querySelector('#aBody [name=guidance]')");
-  await submit(lesson,{skill:'api-security-review',title:'Page size review',guidance:'Compare recorded page size limits.',
+  await expand('Draft a lesson from reviewed evidence','#aBody');
+  await submit('#aBody form:has([name=cause])',{cause:'Missing page size bound',fix:'Apply the reviewed limit',
+    check:'Compare recorded page size limits.',scope:'Recorded fixture only',passed:true});
+  await until("document.querySelector('#aBody [name=guidance]').value.includes('Recorded fixture only')");
+  assert(!await js("document.querySelector('#aBody form:has([name=guidance]) [name=approve]').checked"));
+  assert(!await js("document.querySelector('#aBody').textContent.includes('Version 1 ·')"));
+  assert(await js("document.querySelector('#aBody [name=guidance]').value.includes('Passed — Compare recorded page size limits.')"));
+  await submit(lesson,{skill:'api-security-review',title:'Page size review',
     reason:'Retain the documented review method',expires,approve:true});
   await until("document.querySelector('#aBody').textContent.includes('Version 1 · Page size review')");
   await until("!!document.querySelector('#aBody [name=guidance]')");

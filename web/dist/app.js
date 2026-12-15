@@ -1,4 +1,4 @@
-import {verifiedMcpRead, verifiedMcpList, toolIntent, providerExplanation, api, ApiError, endSession, follow, memoryCandidate, recallQuery, messageTooLong, requestId, sessionSignal} from './live.js';
+import {briefText, engineCheck, outline, verifiedMcpRead, verifiedMcpList, toolIntent, providerExplanation, api, ApiError, endSession, follow, memoryCandidate, recallQuery, messageTooLong, requestId, sessionSignal} from './live.js';
 
 import {ChatVoice} from './voice.js';
 
@@ -290,14 +290,42 @@ async function runLocalTool(text       , intent                                 
   toolRequest=request;
   busy=true;
   const search = intent.query !== undefined;
-  const title = search ? 'Local document search' : 'Connector status';
-  if (intent.query) recent.set('knowledge','Running');
+  const brief = intent.topics !== undefined || intent.guide !== undefined;
+  const title = brief ? 'Local evidence' : search ? 'Local document search' : 'Connector status';
+  if (intent.query || brief) recent.set('knowledge','Running');
   chatStatus();
   setOrb('processing',title);
   syncChat();
   let answer='';
   try {
-    if (search) {
+    if (intent.id==='identity') {
+      answer="I'm SORA, Saad’s personal engineering assistant. Saad created me.";
+    } else if (brief) {
+      if (intent.topics) {
+        const topics = intent.topics;
+        if (topics.length<2 || topics.length>4 || topics.some(q=>!q || [...q].length>300)) {
+          answer='Enter two to four topics of up to 300 characters each, separated by |.';
+          recent.set('knowledge','Needs comparison topics');
+          return;
+        }
+        answer=briefText(await api('kb/brief',{topics},signal),topics);
+      } else {
+        const guides          = await api('kb/guides',undefined,signal);
+        signal.throwIfAborted();
+        const query = intent.guide?.toLowerCase();
+        const choices = guides.filter(name=>query && (name.toLowerCase()===query ||
+          (query.length>=5 && name.toLowerCase().startsWith(query+' '))));
+        if (choices.length!==1) {
+          answer='Choose a local check with /local-check followed by a title.\n'+guides.join('\n');
+          recent.set('knowledge','Listed checks');
+          return;
+        }
+        const guide = choices[0];
+        answer=guide+'\n'+briefText(await api('kb/brief',{guide},signal));
+      }
+      signal.throwIfAborted();
+      recent.set('knowledge','Local evidence checked');
+    } else if (search) {
       if (!intent.query) {
         answer='Enter a search phrase after /local-search.';
         return;
@@ -324,7 +352,7 @@ async function runLocalTool(text       , intent                                 
     if(input.value===submitted) input.value='';
   } catch {
     const reason=request.signal.aborted?'Cancelled':signal.aborted?'Timed out':'Failed';
-    if (search) recent.set('knowledge',reason);
+    if (search || brief) recent.set('knowledge',reason);
     answer=reason+' · '+title+'. No result verified. Your draft is preserved.';
   } finally {
     // Render excerpts literally. They must never enter stored messages or model context.
@@ -646,13 +674,15 @@ function lookupText({source, record, retrieved_at}             ) {
       break;
     case 'github':
       text = 'Untrusted public file · '+record.repository+'/'+record.path+' · '+record.bytes+
-        ' bytes\nCommit '+record.commit+'\nGit blob '+record.blob+'\n\n'+record.text;
+        ' bytes\nCommit '+record.commit+'\nGit blob '+record.blob+'\n\n'+
+        [outline(String(record.path),String(record.text)),record.text].filter(Boolean).join('\n\n');
       break;
     case 'crossref':
-      text = [record.title || 'Title unavailable', record.publication_year, 'DOI '+record.doi].filter(Boolean).join(' · ');
+      text = [record.title || 'Title unavailable', record.publication_year, record.venue, 'DOI '+record.doi].filter(Boolean).join(' · ');
       break;
     case 'npm':
-      text = record.package+' · latest '+record.latest_version+(record.declared_license ? ' · '+record.declared_license : '');
+      text = record.package+' · latest '+record.latest_version+(record.declared_license ? ' · '+record.declared_license : '')+
+        (record.declared_node ? ' · Declared Node.js range '+record.declared_node : '');
       break;
     case 'open-meteo':
       text = `${record.temperature_c} °C · ${record.relative_humidity_percent}% humidity · wind ${record.wind_speed_kmh} km/h\nModel time ${record.model_time}`;
@@ -668,8 +698,8 @@ const lookupErrors                       = {
   public_approval_expired:'This approval has expired or was already used. Send the request again to review a new lookup.',
   public_source_cooldown:'This source is cooling down. Wait before submitting a new lookup.',
   public_source_rate_limited:'The source is limiting requests. Try again later.',
-  public_source_unavailable:'The source is temporarily unavailable. Try again later.',
-  public_source_timeout:'The source did not respond in time. Try again later.',
+  public_source_unavailable:'Lookup unavailable. No response could be verified.',
+  public_source_timeout:'The lookup did not respond in time. No result verified.',
   public_record_not_found:'The source has no matching record. Check the submitted values.',
   public_source_rejected_lookup:'The source rejected these values. Check the identifier, coordinates, or currency pair.',
   public_response_limit:'The source response exceeded the lookup size limit.',
@@ -708,14 +738,22 @@ async function executeLookup(turn          ) {
           typeof record.blob!=='string' || !/^[0-9a-f]{40}$/.test(record.blob))
         throw new Error('Unexpected file');
     }
-    turn.result = result;
+    if (source==='npm' && (result.record.package!==parameters.package ||
+        result.source_url!=='https://www.npmjs.com/package/'+parameters.package ||
+        typeof result.record.latest_version!=='string')) throw new Error('Unexpected package');
+    if (source==='crossref' && (result.record.doi!==parameters.doi ||
+        result.source_url!=='https://doi.org/'+encodeURIComponent(parameters.doi)
+          .replaceAll('%2F','/').replaceAll('(','%28').replaceAll(')','%29'))) throw new Error('Unexpected publication');
     turn.answer = lookupText(result);
+    if (source==='npm' && turn.nodeVersion)
+      turn.answer+='\n'+engineCheck(turn.nodeVersion,result.record.declared_node);
+    turn.result = result;
     recent.set(source,'Lookup succeeded');
   } catch (error) {
     const failure = error instanceof ApiError ? lookupErrors[error.message] : undefined;
     recent.set(source,controller.signal.aborted?'Cancelled locally':failure ?? 'Lookup failed');
     turn.answer = controller.signal.aborted?'Stopped waiting. The source may already have received the request.'
-      : signal.aborted?lookupErrors.public_source_timeout
+      : signal.aborted?'Local wait timed out. No result verified.'
       : error instanceof ApiError
       ? lookupErrors[error.message] ?? 'Lookup unavailable. Send the request again when ready.'
       : 'Lookup interrupted or result not verified. Review a new lookup before retrying.';
@@ -729,7 +767,17 @@ async function executeLookup(turn          ) {
 }
 
 async function previewLookup(text       ) {
-  const response = await api('public-intelligence/preview',{text});
+  // The runtime is a local comparison input. Only the package enters the approval.
+  const check = text.match(/^(?:(?:please|can you|could you) )?check npm (\S+) against node(?:\.js)? v?(\d{1,9}\.\d{1,9}\.\d{1,9})\??$/i);
+  if (!check && /^(?:(?:please|can you|could you) )?check npm \S+ against node\b/i.test(text)) {
+    chatStatus('Use a full Node.js version, for example Check npm typescript against Node 22.1.0.',true);
+    return true;
+  }
+  const response = await api('public-intelligence/preview',{text:check?'npm package '+check[1]:text},
+    AbortSignal.any([sessionSignal,AbortSignal.timeout(8000)]));
+  if (check && (response.source!=='npm' && response.status!=='clarify' ||
+      response.status==='approval_required' && response.parameters.package!==check[1]))
+    throw new Error('Unverified package preview');
   if (response.status === 'no_match') return false;
   const turn           = {after:current?.messages.at(-1)?.id ?? null, question:text, answer:''};
   if (response.status === 'approval_required') {
@@ -738,12 +786,14 @@ async function previewLookup(text       ) {
       .filter(([key])=>preview.source !== 'frankfurter' || key !== 'amount')
       .map(([key,value])=>key+' = '+value).join(' · ');
     turn.preview = preview;
+    if (check) turn.nodeVersion=check[2];
     turn.answer = 'Send to '+publicSources[preview.source]+' ('+preview.host+')?\n'+values;
+    if (check) turn.answer += '\nCompare Node.js '+check[2]+' locally.';
     if (preview.source === 'frankfurter') turn.answer += '\nConvert '+preview.parameters.amount+' locally.';
   } else if (response.status === 'clarify') turn.answer = response.message;
   else if (response.source==='github-repo') turn.answer = 'GitHub repository metadata is disabled. Add github-repo to SORA_PUBLIC_API_SOURCES.';
   else if (response.source==='github') turn.answer = 'GitHub file lookup is disabled. Add github to SORA_PUBLIC_API_SOURCES or import an approved file in Knowledge Base.';
-  else turn.answer = publicSources[response.source]+' is disabled. The owner can enable it in the server configuration.';
+  else turn.answer = publicSources[response.source]+' is disabled. Add '+response.source+' to SORA_PUBLIC_API_SOURCES.';
   localTurns.push(turn);
   input.value = '';
   return true;
@@ -986,7 +1036,7 @@ async function send() {
     sending = false;
     renderChat();
     if (!$('v-chat').hidden) {
-      const approval = localLookup && localTurns.at(-1)?.preview
+      const approval = localLookup && !input.value && localTurns.at(-1)?.preview
         ? stream.querySelector                   ('.msg.ai:last-child [data-lookup-approve]') : null;
       (approval ?? input).focus();
     }
@@ -2293,7 +2343,33 @@ function artifactReviewPanel(project       ) {
     if (result.status !== 'local_metadata') {
       const preview = card('Local extraction',[label(result.status),'Source SHA-256 '+result.source_sha256,
         ...(result.truncated ? ['Output limited by the preview bounds.'] : [])].join('\n'));
-      for (const row of result.extracted) preview.append(card(row.title || label(row.kind),row.text));
+      if (typeof result.distinct==='number') preview.append(node('p',
+        result.distinct+' distinct observations across '+result.observations+
+        ' normalized records. Verify each correction against separate follow-up evidence.'));
+      for (const row of result.extracted) {
+        const index = row.kind==='source_excerpt' ? outline(file.name,row.text) : '';
+        if (index) preview.append(node('pre',index,'record-content'));
+        const source = row.rows ? ' · Records '+row.rows.join(', ') : '';
+        preview.append(card((row.title || label(row.kind))+source,row.text));
+      }
+      // A report can suggest a local reference, never trigger a request.
+      for (const [marker,guide] of [['QueueFull','QueueFull and stream stalls'],
+                                   ['TimeoutExpired','TimeoutExpired investigation']]) {
+        if (!result.extracted.some((row              )=>new RegExp('\\b'+marker+'\\b').test(row.text))) continue;
+        const notes = node('div');
+        const load = button('Compare '+marker+' with local guidance',async ()=>{
+          if (!current() || load.disabled) return;
+          load.disabled=true;
+          notes.textContent='Checking current indexed references…';
+          try {
+            const report = await api('kb/brief',{guide},AbortSignal.any([sessionSignal,AbortSignal.timeout(8000)]));
+            if (current()) notes.replaceChildren(card('Suggested checks · cause unverified',briefText(report)));
+          } catch {
+            if (current()) notes.textContent='Local references unavailable. The original preview is unchanged.';
+          } finally { load.disabled=false; }
+        },'btn ghost');
+        preview.append(load,notes);
+      }
       output.append(preview);
       return;
     }
@@ -2393,7 +2469,9 @@ function mcpPanel(project       ) {
               if (reading) {
                 const result = verifiedMcpRead(raw,uri);
                 const preview = card('Untrusted resource text',result.uri+' · '+result.mime_type);
-                preview.append(node('pre',result.text,'record-content'));
+                const index = result.mime_type==='text/markdown' ? outline('resource.md',result.text) : '';
+                if (index) preview.append(node('pre',index,'record-content'));
+                preview.append(node('pre',result.text || 'Empty resource.','record-content'));
                 output.append(preview);
                 recent.set('mcp','Verified resource read');
                 return 'Read verified for the selected URI.';
@@ -2502,7 +2580,7 @@ async function refreshKnowledge() {
       list.append(row);
     }
     if (!docs.length) list.append(node('p','No approved documents yet.','empty'));
-    host.replaceChildren(search,matches,upload,list,knowledgePacks());
+    host.replaceChildren(search,matches,localBrief(),upload,knowledgePacks(),list);
   } catch(error) {
     if (version === knowledgeVersion) host.replaceChildren(node('p',describe(error),'empty'));
   }
@@ -2631,9 +2709,84 @@ async function showSecuritySkills() {
 
 
 
+function localBrief() {
+  const panel = node('details','','card');
+  const result = node('div');
+  panel.append(node('summary','Compare local evidence'));
+  const form = makeForm('Source comparison',[
+    long('questions','Two to four topics, one per line',1200)
+  ],'Compare sources',async data=>{
+    result.replaceChildren();
+    const topics = String(data.get('questions')).split('\n').map(s=>s.trim()).filter(Boolean);
+    if (topics.length<2 || topics.length>4 || topics.some(s=>s.length>300))
+      throw new Error('Enter two to four topics of up to 300 characters each.');
+    return render(await api('kb/brief',{topics}));
+  });
+  const render = (report
+                                                  )=>{
+    for (const section of report.sections)
+      result.append(card(section.topic,section.missing ? 'Needs a current indexed pack · '+section.missing :
+        [section.citations.join(' · ') || 'No matching local evidence.',section.check].filter(Boolean).join('\n')));
+    for (const row of report.evidence)
+      result.append(card([row.citation,row.name,row.heading,row.version,'chunk '+row.chunk_id].filter(Boolean).join(' · '),
+        [row.body,row.url].filter(Boolean).join('\n')));
+    return 'Local excerpts only. Check applicability and versions before using them.';
+  };
+  const guided = node('div');
+  panel.ontoggle = async ()=>{
+    if (!panel.open || guided.childElementCount) return;
+    try {
+      const guides          = await api('kb/guides');
+      guided.replaceChildren(makeForm('Guided checks',[
+        selection('guide','Choose a task',guides.map(name=>[name,name]))
+      ],'Prepare checks',async data=>{
+        result.replaceChildren();
+        render(await api('kb/brief',{guide:data.get('guide')}));
+        return 'Suggested checks only. No actions executed.';
+      }));
+    } catch(error) { guided.textContent = describe(error); }
+  };
+  panel.append(form,guided,result);
+  return panel;
+}
+
+function packSync(packs       ) {
+  const panel = node('details','','card');
+  const preview = node('div');
+  panel.append(node('summary','Update selected packs'));
+  const choose = makeForm('Local indexing',[
+    long('packs','Pack IDs separated by commas',4000)
+  ],'Review changes',async data=>{
+    preview.replaceChildren();
+    const ids = Array.from(new Set(String(data.get('packs')).split(',').map(s=>s.trim())));
+    if (ids.some(id=>!packs.some(pack=>pack.id===id))) throw new Error('Choose valid pack IDs from the catalog.');
+    const {plan,snapshot} = await api('kb/sync',{ids});
+    for (const item of plan)
+      preview.append(card(item.id+' · '+item.state+' · '+item.action,
+        [item.version,item.url,'SHA-256 '+item.sha256].join('\n')));
+    if (!plan.some(item=>item.action==='index-local')) return 'No eligible changes.';
+    preview.append(makeForm('Apply this selection',[
+      check('approve','Index new and superseded packs locally. Updated copies become private.',true)
+    ],'Index selection',async selected=>{
+      const outcome = await api('kb/sync',{ids,snapshot,approve:selected.has('approve')});
+      const count = outcome.results.filter(item=>item.status==='indexed-local').length;
+      const errors = outcome.results.filter(item=>item.status.startsWith('failed-'));
+      await refreshKnowledge();
+      const message = count+' indexed locally. '+(ids.length-count-errors.length)+' unchanged or skipped.';
+      const host = $('knowledge-body');
+      if (host.isConnected) host.prepend(card('Indexing results',message+errors.map(item=>
+        '\n'+item.id+' · '+item.status+' · Review and retry.').join('')));
+    }));
+    return 'Review the source versions and changes below.';
+  });
+  choose.oninput = ()=>preview.replaceChildren();
+  panel.append(choose,preview);
+  return panel;
+}
+
 function knowledgePacks() {
   const panel = node('details','','card');
-  panel.append(node('summary','Cybersecurity knowledge packs'));
+  panel.append(node('summary','Technical and security knowledge packs'));
   const body = node('div');
   panel.append(body);
   panel.ontoggle = async ()=>{
@@ -2645,7 +2798,7 @@ function knowledgePacks() {
       if (!panel.isConnected) return;
       const preview = node('div');
       const browse = makeForm('Bundled references',[
-        selection('pack','Knowledge pack',packs.map(pack=>[pack.id,label(pack.id)+' · '+pack.freshness]))
+        selection('pack','Knowledge pack',packs.map(pack=>[pack.id,pack.id+' · '+pack.publisher+' · '+pack.freshness]))
       ],'Preview pack',async (data,form)=>{
         preview.replaceChildren();
         const id = String(data.get('pack'));
@@ -2676,7 +2829,7 @@ function knowledgePacks() {
         }));
       });
       browse.onchange = ()=>preview.replaceChildren();
-      body.replaceChildren(browse,preview);
+      body.replaceChildren(browse,preview,packSync(packs));
     } catch(error) {
       status.textContent = describe(error);
       body.append(button('Retry',()=>{body.replaceChildren();panel.open=false;requestAnimationFrame(()=>panel.open=true);},'btn ghost'));
@@ -2745,6 +2898,10 @@ function assessmentTools(project       ,targets              ) {
       for (const lesson of result.lessons.items) privateNotes.append(card(lesson.title,
         lesson.guidance+'\n'+label(lesson.skill)+' · Version '+lesson.version+' · Expires '+lesson.expires+
         '\nFinding '+lesson.finding+' · Lesson '+lesson.id+' · Owner decision '+lesson.review));
+      const draft = result.lessons.proposal;
+      if (draft) privateNotes.append(card('Inactive skill proposal · '+draft.title,
+        [...draft.steps,'Based on lessons '+draft.lessons.join(' and '),
+          'Review applicability and evidence before reuse. No permissions granted.'].join('\n')));
       if (!result.lessons.items.length) privateNotes.append(node('p','No current matching lessons.'));
       if (result.lessons.candidate_window_truncated) privateNotes.append(node('p','Only recent lessons were considered.'));
       guidance.append(privateNotes);
@@ -2871,7 +3028,7 @@ function lessonPanel(endpoint       , report
     const page = node('div');
     history.replaceChildren(page);
     showPages              (page,endpoint+'/lessons',row=>card('Version '+row.data.version+' · '+row.data.title,[
-      row.data.guidance,'Reason: '+row.data.reason,label(row.data.skill)+' · Skill v'+row.data.skill_version,
+      row.data.withdrawn ? 'Withdrawn from future guidance' : row.data.guidance,'Reason: '+row.data.reason,label(row.data.skill)+' · Skill v'+row.data.skill_version,
       'Approved '+row.created+' · Expires '+row.data.expires,
       'Owner decision '+row.data.review+' · Authorization '+row.data.authorization+' · Snapshot '+row.data.snapshot,
       ...(row.data.restored_from ? ['Restored revision '+row.data.restored_from] : [])
@@ -2912,9 +3069,33 @@ function lessonPanel(endpoint       , report
           control.value = latest[key];
         }
       }
-      controls.replaceChildren(form);
+      const draft = node('details','','card');
+      draft.append(node('summary','Draft a lesson from reviewed evidence'));
+      const candidate = makeForm('Unsaved draft',[
+        field('cause','Verified cause',125),field('fix','Correction',125),
+        field('check','Evidence and regression check',150),field('scope','Applies only when',100),
+        check('passed','I verified this correction passed the recorded check. Consider it for an inactive skill proposal.')
+      ],'Prepare for owner review',async data=>{
+        const guidance = form.elements.namedItem('guidance')                       ;
+        const text = ['Cause — '+data.get('cause'),'Correction — '+data.get('fix'),
+          (data.has('passed')?'Passed':'Evidence')+' — '+data.get('check'),'Scope — '+data.get('scope')].join(' · ');
+        if (guidance.value && !confirm('Replace the unsaved guidance in the editor?')) return 'Editor unchanged.';
+        guidance.value = text;
+        (form.elements.namedItem('approve')                    ).checked = false;
+        guidance.focus();
+        return 'Draft only. Review the evidence, set expiry and approve separately.';
+      });
+      draft.append(candidate);
+      controls.replaceChildren(form,draft);
+      if (latest && !latest.withdrawn) controls.append(makeForm('Withdraw from future guidance',[
+        long('withdraw_reason','Reason for withdrawal',240),check('approve','Withdraw this revision and retain its history',true)
+      ],'Withdraw lesson',async (data,control)=>{
+        await api(endpoint+'/lessons',{withdraw:true,approve:data.has('approve'),snapshot:report.snapshot,
+          reason:data.get('withdraw_reason'),base_version});
+        if (control.isConnected) refresh();
+      }));
       if (base_version > 1) controls.append(makeForm('Restore earlier lesson wording',[
-        selection('restore_version','Earlier revision',versions.slice(0,-1).map(row=>[
+        selection('restore_version','Earlier revision',versions.slice(0,-1).filter(row=>!row.data.withdrawn).map(row=>[
           String(row.data.version),row.data.version+' · '+row.data.title
         ])),...approvalFields
       ],'Approve restored wording',save));

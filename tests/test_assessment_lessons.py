@@ -135,3 +135,80 @@ def test_multiple_focus_requests_do_not_load_lessons(lesson_workspace, monkeypat
     assert "lessons" not in lookup()
     result = lookup("Review authentication and review access control", include_lessons=True)
     assert result["methodology"]["needs_focus"] and "lessons" not in result
+
+
+def test_shared_quota_lesson_requires_review_and_reuses_current_evidence(lesson_workspace):
+    ws, project, target, finding, lookup = lesson_workspace
+    ident = finding(review=False)
+    ws.add(project, "evidence", {
+        "finding": ident, "name": "Offline shared quota regression",
+        "text": "5b047df test_github_limit_applies_to_both_reads. Metadata exhausted the "
+                "shared quota for 120 seconds. At 90 seconds the file request stayed local.",
+    })
+    query = "API security review: GitHub shared quota for an additional read route"
+    assert not lookup(query, include_lessons=True)["lessons"]["items"]
+    verify(ws, project, ident)
+    guidance = ("Separate timers missed shared GitHub quota exhaustion. For routes on the "
+                "same anonymous budget, share the cooldown and verify the second route "
+                "makes no outbound request during the wait.")
+    body = draft(ws, project, ident, skill="api-security-review", title="GitHub shared quota",
+                 guidance=guidance, reason="Verified offline across two read routes")
+    saved = ws.save_lesson(project, ident, body)
+    assert "lessons" not in lookup(query)
+    item, = lookup(query, include_lessons=True)["lessons"]["items"]
+    assert (item["id"], item["snapshot"], item["guidance"]) == (saved["id"], body["snapshot"], guidance)
+    verify(ws, project, ident, "false_positive")
+    assert not lookup(query, include_lessons=True)["lessons"]["items"]
+
+
+def test_withdrawal_does_not_change_the_verified_finding_or_revive_prior_lessons(lesson_workspace):
+    ws, project, _, finding, lookup = lesson_workspace
+    ident = finding()
+    body = draft(ws, project, ident)
+    ws.save_lesson(project, ident, body)
+    request = dict(approve=True, base_version=1, snapshot=body["snapshot"],
+                   withdraw=True, reason="Superseded procedure")
+    with pytest.raises(Problem):
+        ws.save_lesson(project, ident, request | {"approve": False})
+    assert lookup(include_lessons=True)["lessons"]["items"]
+    removed = ws.save_lesson(project, ident, request)
+    assert removed["data"]["withdrawn"] and removed["data"]["version"] == 2
+    assert not lookup(include_lessons=True)["lessons"]["items"]
+    assert ws.assessment(project, ident)["snapshot"] == body["snapshot"]
+    with pytest.raises(Problem):
+        ws.save_lesson(project, ident, request)
+
+
+def test_inactive_proposal_needs_two_current_independent_successes(lesson_workspace):
+    ws, project, target, _, lookup = lesson_workspace
+    query = "API security review: shared quota for a new documentation route"
+
+    def save(observation, passed=True):
+        ident = ws.add(project, "finding", {"target": target, "title": "Quota handling",
+                                           "description": "Offline integration regression"})["id"]
+        ws.add(project, "evidence", {"finding": ident, "name": "Offline regression", "text": observation})
+        verify(ws, project, ident)
+        guidance = ("Cause — Separate timers · Correction — Share the cooldown · "
+                    + ("Passed" if passed else "Evidence") +
+                    " — Second read stayed local · Scope — Same host and shared quota")
+        return ws.save_lesson(project, ident, draft(ws, project, ident, title="Shared quota",
+                              skill="api-security-review", guidance=guidance))
+
+    def reuse():
+        return lookup(query, include_lessons=True)["lessons"]
+
+    first = save("File request held for 90 seconds")
+    duplicate = save("File request held for 90 seconds")
+    save("Metadata request held for 45 seconds", passed=False)
+    assert "proposal" not in reuse()
+    second = save("Documentation request held for 120 seconds")
+    assert "lessons" not in lookup(query)
+    result = reuse()
+    assert json_bytes(result) <= assessment_lessons.BYTE_BUDGET
+    draft_skill = result["proposal"]
+    assert draft_skill["steps"][0] == "Scope — Same host and shared quota"
+    assert draft_skill["lessons"] == [second["id"], duplicate["id"]]
+    assert first["id"] not in draft_skill["lessons"]
+    ws.save_lesson(project, second["parent"], dict(approve=True, withdraw=True, base_version=1,
+                   snapshot=second["data"]["snapshot"], reason="Retire the second example"))
+    assert "proposal" not in reuse()

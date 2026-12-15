@@ -96,7 +96,8 @@ class Engine:
                 raise Problem(503, "storage_recovery")
             command = command_text(text)
             parts = command.replace("\ufeff", " ").split(maxsplit=1)
-            if parts and parts[0].lower().split(":", 1)[0] in {"/local-search", "/tools"}:
+            if parts and parts[0].lower().split(":", 1)[0] in {
+                    "/local-search", "/local-compare", "/local-check", "/tools"}:
                 raise Problem(409, "tool_requires_local_route")
             if not (is_skill_request(command) or local_reply(command) or command in {"/kb", "/research"}):
                 if reason := configuration_failure(p):

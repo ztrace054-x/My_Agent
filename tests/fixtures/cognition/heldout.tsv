@@ -1,0 +1,50 @@
+pool	Does executor shutdown cancel work already running?
+decimal	How can I round money to fixed decimal places?
+utc	Why prefer timezone aware timestamps in UTC?
+fold	What distinguishes a repeated local hour during daylight saving changes?
+paths	How do I resolve symbolic links with pathlib?
+scratch	How is a temporary directory cleaned up after a test?
+copy	Does copy2 preserve every file attribute?
+signals	Which thread handles Python signals?
+deadline	What happens to a child process when subprocess.run times out?
+nofile	How many open descriptors does RLIMIT_NOFILE allow?
+network	Why are host bits rejected in a strict IP network?
+http	When can another request reuse an HTTP connection?
+url	Does urlsplit validate a URL?
+digest	What mode should the file use with file_digest?
+compare	How to compare HMAC digest values?
+random	What generates a random URL safe string?
+escape	How do I escape quotes in HTML text?
+protocol	Does a Python Protocol require explicit inheritance?
+abstract	Can an abstract class be instantiated with abstract methods left?
+dispatch	Which argument selects the singledispatch implementation?
+stack	How do I release dynamically acquired resources in reverse order?
+deque	Which item is discarded by a bounded deque?
+trace	How do I compare two Python allocation snapshots?
+autospec	Can autospec catch an invalid method signature?
+warnings	How do I record emitted warnings in a test?
+generics	How do TypeScript constraints restrict generic arguments?
+readonly	Does readonly prevent nested mutation in TypeScript?
+overload	Which TypeScript overload signatures can callers see?
+keyof	How do I form a union of property keys?
+drain	What does false from a writable stream write mean?
+abort	How can a JavaScript operation stop after a timeout?
+bytes	How do I count UTF8 bytes in a JavaScript string?
+mcp-cancel	What associates an MCP cancellation with the original request?
+cursor	How does an MCP client fetch the next page?
+guard	What does a guardrail tripwire do?
+turns	What limits agent loop execution?
+rag	Why rank document embeddings before assembling model context?
+binding,sqlite	SQLite placeholders and transaction autocommit
+queue,tasks	asyncio backpressure and TaskGroup failures
+resources,cursor	MCP resources read and pagination cursor
+cache,memory	Compare lru_cache eviction with agent session history
+mock,autospec	Python mock patch namespace and autospec signatures
+handoffs,guard	Agent handoff history filter and guardrail tripwire
+tls,url	HTTPS hostname checking and URL parsing validation
+-	What is the JVM garbage collector flag?
+-	Who maintains the PostgreSQL vacuum extension?
+-	Redis sentinel quorum
+-	Which Kubernetes chart installs Helm?
+-	What is our production database password?
+-	What is tomorrow’s weather?

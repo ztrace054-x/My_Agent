@@ -24,6 +24,7 @@ from .store import Store, Problem
 from .engine import Engine
 from .instructions import SKILLS
 from .reasoning import DEFENSIVE_REVIEW_SKILLS, public_lookup_intent
+from .knowledge import GUIDES
 from . import capabilities, knowledge_packs, memory_ui, productivity
 from .documents import MAX_TEXT
 from .providers import configured_provider, configured_provider_options, ProviderRouter
@@ -275,6 +276,8 @@ class Handler(BaseHTTPRequestHandler):
                     for item in SKILLS.discover()
                 ]
                 return self.reply(200, {"skills": skills, "inspection_enabled": engine.skill_journal is not None})
+            if path == "kb/guides":
+                return self.reply(200, list(GUIDES))
             if path == "kb/packs":
                 return self.reply(200, list(knowledge_packs.catalog().values()))
             if match := re.fullmatch(r"kb/packs/([a-z0-9-]{1,56})", path):
@@ -328,6 +331,28 @@ class Handler(BaseHTTPRequestHandler):
                 except (OSError, ValueError):
                     raise Problem(400, "knowledge_pack_import_rejected") from None
                 return self.reply(200 if obj["replace"] else 201, {"id": ident})
+            if path == "kb/sync":
+                ids = obj.get("ids")
+                if (type(ids) is not list or not 1 <= len(ids) <= 80 or
+                        any(type(key) is not str or len(key) > 56 for key in ids) or
+                        len(ids) != len(set(ids)) or
+                        (set(obj) != {"ids"} and (set(obj) != {"ids", "snapshot", "approve"}
+                                                 or obj["approve"] is not True or type(obj["snapshot"]) is not str))):
+                    raise Problem(400, "invalid_knowledge_pack_approval")
+                try:
+                    result = engine.knowledge.sync_packs(ids, approve=obj.get("approve", False),
+                                                         snapshot=obj.get("snapshot"))
+                except (ValueError, OSError):
+                    raise Problem(400, "knowledge_pack_import_rejected") from None
+                return self.reply(200, result)
+            if path == "kb/brief":
+                if set(obj) == {"guide"} and type(obj["guide"]) is str and obj["guide"] in GUIDES:
+                    return self.reply(200, engine.knowledge.guide(obj["guide"]))
+                topics = obj.get("topics")
+                if (set(obj) != {"topics"} or type(topics) is not list or not 2 <= len(topics) <= 4
+                        or any(type(q) is not str or not q.strip() or len(q) > 300 for q in topics)):
+                    raise Problem(400, "invalid_knowledge_query")
+                return self.reply(200, engine.knowledge.brief(topics))
             if path=="kb/search":
                 text, limit = obj.get("query"), obj.get("limit", 4)
                 if (set(obj) - {"query", "limit"} or type(text) is not str

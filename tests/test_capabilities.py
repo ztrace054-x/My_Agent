@@ -54,7 +54,8 @@ def test_private_report(api):
     status, rows = api.req("POST", "kb/search", {"query": "Quartz", "limit": 4})
     assert status == 200 and len(rows) == 1
     assert rows[0]["citation"] == "K1" and rows[0]["body"] == body.decode()
-    for command in (" /LOCAL-search Quartz", "/local-search:Quartz", "/tools"):
+    for command in (" /LOCAL-search Quartz", "/local-search:Quartz", "/tools",
+                    "/local-compare Quartz | Bolt", "\ufeff/LOCAL-CHECK:QueueFull"):
         assert api.submit(command)[0] == 409
     assert api.req("GET", "conversations/" + api.cid)[1]["messages"] == []
     assert not hasattr(api.server.engine.router.provider, "history")

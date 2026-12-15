@@ -18,6 +18,8 @@ from test_reasoning import service, turn  # noqa: F401
     ("BOPLA আর UUIDv4 কী?", ("property-level", "122 random bits")),
     ("Does RAG require a vector database?", ("SQLite FTS5", "does not guarantee accuracy")),
     ("Debug this traceback.", ("Private checklist", "Do not display")),
+    ("TypeError: cannot unpack None", ("regression check", "Complete independent parts", "observed results")),
+    ("My pipeline hangs after the first job", ("regression check", "Label untested causes")),
 ])
 def test_focused_prompt_contract(service, query, required):  # noqa: F811
     engine, provider = service
@@ -155,3 +157,15 @@ def test_grounded_permission_focus_covers_effects_without_outside_claims(service
     assert "122 random bits" not in prompt.messages[0]["content"]
     assert "private marker" not in str(prompt.messages)
     assert doc in prompt.knowledge
+
+
+def test_identity_uses_no_provider_or_context(service):
+    engine, provider = service
+    provider.configured = False
+    cid = engine.store.create()["id"]
+    assert "SORA" in turn(engine, cid, "Who are you?")
+    assert "Saad" in turn(engine, cid, "Who created you?")
+    assert not provider.prompts
+    provider.configured = True
+    assert turn(engine, cid, "Who are you referring to in this code review?") == "Synthetic answer"
+    assert len(provider.prompts) == 1

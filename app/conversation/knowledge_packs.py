@@ -1,11 +1,12 @@
 """Read reviewed, ship-with-release notes; never fetch upstream content."""
 from datetime import date, datetime, timezone
+from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 import re
 from urllib.parse import urlsplit
 
-from app.core.config import read_json
+from app.core.config import MAX_JSON_BYTES, parse_json
 
 ROOT = Path(__file__).resolve().parents[2] / "config" / "knowledge-packs"
 MAX_PACK_BYTES = 4096
@@ -13,6 +14,11 @@ FIELDS = {"id", "publisher", "source_version", "url", "revision",
           "reviewed_on", "review_by", "rights", "sha256"}
 ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 PUBLISHER_HOSTS = {
+    "Python Software Foundation": {"docs.python.org"},
+    "Microsoft": {"www.typescriptlang.org"},
+    "Node.js contributors": {"nodejs.org"},
+    "Model Context Protocol contributors": {"modelcontextprotocol.io"},
+    "OpenAI": {"openai.github.io", "developers.openai.com"},
     "OWASP": {"asvs.owasp.org", "api-security.owasp.org"},
     "MITRE CWE": {"cwe.mitre.org"},
     "NIST": {"pages.nist.gov", "csrc.nist.gov"},
@@ -26,8 +32,18 @@ def catalog(*, root=ROOT, today=None):
     path = (root / "catalog.json").resolve()
     if path.parent != root.resolve():
         raise ValueError("Invalid knowledge pack catalog path")
-    entries = read_json(path)
-    if type(entries) is not list or not 1 <= len(entries) <= 48:
+    if not path.is_file():
+        raise ValueError("Expected a regular JSON file")
+    with path.open("rb") as source:
+        raw = source.read(MAX_JSON_BYTES + 1)
+    # Honor changes immediately, including same-size replacements and UTC rollover.
+    return {key: entry.copy() for key, entry in _validated(raw, today).items()}
+
+
+@lru_cache(maxsize=2)
+def _validated(raw, today):
+    entries = parse_json(raw)
+    if type(entries) is not list or not 1 <= len(entries) <= 80:
         raise ValueError("Invalid knowledge pack catalog")
     result, digests = {}, set()
     for entry in entries:
@@ -58,6 +74,12 @@ def load(ident, *, root=ROOT, today=None):
     entry = catalog(root=root, today=today).get(ident)
     if not entry:
         raise ValueError("Unknown knowledge pack")
+    return entry, read_reviewed(entry, root=root)
+
+
+def read_reviewed(entry, *, root=ROOT):
+    """Verify a single file against a previously validated local catalog entry."""
+    ident = entry["id"]
     if entry["freshness"] != "reviewed":
         raise ValueError("Knowledge pack is outside its review period")
     path = (root / (ident + ".md")).resolve()
@@ -67,7 +89,7 @@ def load(ident, *, root=ROOT, today=None):
         raw = stream.read(MAX_PACK_BYTES + 1)
     if len(raw) > MAX_PACK_BYTES or sha256(raw).hexdigest() != entry["sha256"]:
         raise ValueError("Knowledge pack does not match its reviewed checksum")
-    return entry, raw
+    return raw
 
 
 def indexed_version(entry):

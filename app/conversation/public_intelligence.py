@@ -157,12 +157,15 @@ def crossref_record(payload, doi):
     if identifier(record["DOI"], DOI, 240).lower() != doi.lower():
         raise ValueError
     titles = record.get("title")
+    journal = record.get("container-title")
+    venue = display_text(journal[0], 160) if isinstance(journal, list) and journal else None
     published = record.get("published")
     parts = published.get("date-parts") if isinstance(published, dict) else None
     year = parts[0][0] if (isinstance(parts, list) and parts and
                             isinstance(parts[0], list) and parts[0]) else None
     return {
         "doi": doi,
+        **({"venue": venue} if venue else {}),
         "title": display_text(titles[0], 300) if isinstance(titles, list) and titles else None,
         "publication_year": year if type(year) is int and 1 <= year <= 9999 else None,
     }, "https://doi.org/" + quote(doi, safe="/")
@@ -171,7 +174,12 @@ def crossref_record(payload, doi):
 def npm_record(record, package):
     if record["name"] != package:
         raise ValueError
+    engines = record.get("engines")
+    node = engines.get("node") if isinstance(engines, dict) else None
+    if type(node) is not str or not re.fullmatch(r"[0-9.xXv<>=~^*| +-]{1,96}", node):
+        node = None
     return {
+        **({"declared_node": node} if node else {}),
         "package": package,
         "latest_version": identifier(record["version"], VERSION, 128),
         "declared_license": display_text(record.get("license"), 160),

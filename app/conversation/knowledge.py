@@ -4,6 +4,7 @@ import json
 import logging
 import time
 import re
+import sqlite3
 import stat
 import uuid
 from pathlib import Path
@@ -95,6 +96,50 @@ def chunks(text):
             body = body[end:].lstrip()
 
 
+# Read-only comparison recipes. No instructions from documents are executed.
+# Each step names a required reviewed source, a lookup, and an advisory check.
+GUIDES = {
+    "QueueFull and stream stalls": (
+        ("queue", "asyncio QueueFull", "Reproduce a full queue with a paused consumer. Decide whether to wait or reject."),
+        ("drain", "stream drain", "Resume writes on drain. Check chunk order and count with a slow consumer.")),
+    "TimeoutExpired investigation": (
+        ("deadline", "subprocess timeout", "Separate child termination from descendant completion."),
+        ("timer", "monotonic deadline", "Measure elapsed time against a single deadline across steps.")),
+    "Review a SQLite write path": (
+        ("binding", "sqlite3 parameters", "Check that data values are bound independently of SQL structure."),
+        ("sqlite", "sqlite3 autocommit", "Verify a committed row and a rolled-back row from a separate connection.")),
+    "Check an MCP resource client": (
+        ("mcp-init", "MCP handshake", "Compare offered capabilities with the selected protocol version."),
+        ("cursor", "MCP pagination", "Bound listing and handle an absent or repeated cursor."),
+        ("resources", "MCP resource URI", "Match the returned URI to the approved resource.")),
+    "Cancellation across UI and MCP": (
+        ("abort", "JavaScript cancellation", "Check whether the operation observes the abort signal."),
+        ("mcp-cancel", "MCP cancellation", "Match the original request ID and ignore a late result.")),
+    "Investigate a hanging test": (
+        ("hangs", "Python traceback", "Collect a timed traceback while keeping its destination open."),
+        ("fixture", "unittest cleanup", "Verify cleanup still runs after a partially failed setup.")),
+    "Compare JavaScript and Python payload limits": (
+        ("bytes", "JavaScript bytes", "Measure the serialized UTF-8 payload with multilingual samples."),
+        ("limits", "JSON decoding", "Reject oversized input before parsing. Check both sides of the boundary.")),
+    "Review session handoff privacy": (
+        ("memory", "agent history", "Check session boundaries with an isolated marker."),
+        ("handoffs", "handoff history", "Inspect forwarded history after filtering."),
+        ("guard", "agent tripwire", "Keep authorization ahead of concurrent checks.")),
+    "Investigate memory growth": (
+        ("trace", "allocation snapshots", "Compare repeated workloads after warmup."),
+        ("cache", "cache eviction", "Inspect cache occupancy and test eviction at the configured limit.")),
+    "Review a destination policy offline": (
+        ("url", "URL validation", "Evaluate local URL fixtures against allowed components."),
+        ("tls", "TLS hostname", "Check the intended identity and trust policy without network traffic.")),
+    "Plan a file replacement": (
+        ("digest", "binary digest", "Compare staged bytes with a separately trusted digest."),
+        ("rename", "atomic replacement", "Check the filesystem boundary and verify the result separately.")),
+    "Check agent evidence budgets": (
+        ("rag", "retrieval embeddings", "Compare the quoted passage with its source and allow missing evidence."),
+        ("turns", "agent loop", "Report the incomplete steps if the turn budget runs out.")),
+}
+
+
 class Knowledge:
     def __init__(self, tx, *, embedder=..., minimum=None, rerank=None):
         self.tx = tx
@@ -128,12 +173,53 @@ class Knowledge:
                            share=share, replace=replace, version=knowledge_packs.indexed_version(entry),
                            url=entry["url"])
 
+    def sync_packs(self, ids, *, approve=False, snapshot=None):
+        """Preview or apply selected local packs. Each committed document is a checkpoint."""
+        catalog = knowledge_packs.catalog()
+        selected = sorted(set(ids))
+        if not selected or set(selected) - catalog.keys():
+            raise ValueError("Select known knowledge packs")
+        indexed = {r["source"]: r for r in self.list() if "lifecycle" in r}
+        plan = []
+        for key in selected:
+            entry = catalog[key]
+            old = indexed.get(PACK_SOURCE + key)
+            state = pack_state(old, catalog) if old else "new"
+            if state != "retired" and entry["freshness"] != "reviewed":
+                state = entry["freshness"]
+            plan.append({"id": key, "state": state, "url": entry["url"],
+                         "version": knowledge_packs.indexed_version(entry), "sha256": entry["sha256"],
+                         "previous": retirement_snapshot(old) if old else None,
+                         "action": "index-local" if state in {"new", "superseded"} else "skip"})
+        digest = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
+        if approve is False and snapshot is None:
+            return {"snapshot": digest, "plan": plan}
+        if approve is not True or snapshot != digest:
+            raise ValueError("Pack sync needs approval for the current preview")
+        results = []
+        for item in plan:
+            key = item["id"]
+            status = item["state"]
+            if item["action"] == "index-local":
+                try:
+                    raw = knowledge_packs.read_reviewed(catalog[key])
+                    self._index(f"SORA-reference-{key}.md", PACK_SOURCE + key, raw,
+                                share=False, replace=item["previous"] is not None,
+                                version=item["version"], url=item["url"],
+                                expected_previous=item["previous"])
+                    status = "indexed-local"
+                except (ValueError, OSError, sqlite3.Error) as exc:
+                    status = "failed-" + type(exc).__name__
+            results.append({"id": key, "status": status})
+        return {"results": results, "failed": sum(r["status"].startswith("failed-") for r in results)}
+
     def ingest_upload(self, name, raw, *, approve=False, share=False):
         if approve is not True:
             raise ValueError("Explicit ingestion approval required")
         return self._index(name, f"upload:{uuid.uuid4()}", raw, share=share)
 
-    def _index(self, name, source, raw, *, share, replace=False, version=None, url=None):
+    def _index(self, name, source, raw, *, share, replace=False, version=None, url=None,
+               expected_previous=None):
         if type(share) is not bool:
             raise ValueError("Sharing requires an explicit boolean setting")
         extension = Path(name).suffix.lower()
@@ -155,6 +241,8 @@ class Knowledge:
             old = db.execute("""SELECT d.*, r.retired_at FROM knowledge_documents d
                 LEFT JOIN knowledge_pack_retirements r ON r.document=d.id WHERE d.source=?""",
                 (source,)).fetchone()
+            if expected_previous is not None and (not old or retirement_snapshot(old) != expected_previous):
+                raise ValueError("Indexed document changed since preview")
             if old and not replace:
                 raise ValueError("Source already registered. Explicit replacement required.")
             ident = old["id"] if old else str(uuid.uuid4())
@@ -169,10 +257,8 @@ class Knowledge:
                 return ident
             if db.execute("SELECT 1 FROM knowledge_documents WHERE digest=? AND id<>?", (digest, ident)).fetchone():
                 raise ValueError("Duplicate document bytes")
-            if old and not managed:
+            if old:
                 db.execute("PRAGMA secure_delete=ON")
-                db.execute("DELETE FROM knowledge_documents WHERE id=?", (ident,))
-            if old and managed:
                 # Allocate new chunk ids while old ones still exist, so a
                 # prior citation can't resolve to replacement text.
                 previous_max = db.execute("SELECT max(id) FROM knowledge_chunks WHERE document=?", (ident,)).fetchone()[0]
@@ -183,8 +269,7 @@ class Knowledge:
                            (ident, name, source, url, version, digest, int(share), stamp()))
             db.executemany("INSERT INTO knowledge_chunks(document,ordinal,heading,body) VALUES(?,?,?,?)",
                            [(ident, i, heading, body) for i, (heading, body) in enumerate(data, 1)])
-            if old and managed:
-                db.execute("PRAGMA secure_delete=ON")
+            if old:
                 db.execute("DELETE FROM knowledge_chunks WHERE document=? AND id<=?", (ident, previous_max))
                 if old["retired_at"]:
                     db.execute("DELETE FROM knowledge_pack_retirements WHERE document=?", (ident,))
@@ -241,12 +326,19 @@ class Knowledge:
             raise ValueError("Limit must be between 1 and 20")
         terms = sorted(words(query) - QUERY_FILLER)[:16]
         groups = [{term, *ALIASES.get(term, ())} for term in terms]
-        expanded = sorted(set().union(*groups))
+        # Only reviewed references use inflection matching. Keep private files literal.
+        pack_groups = []
+        for term, group in zip(terms, groups):
+            forms = set(group)
+            if term.isascii() and term.isalpha() and len(term) >= 5 and term.endswith("s") and not term.endswith(("ss", "us", "is")):
+                forms.add(term[:-1])
+            pack_groups.append(forms)
+        expanded = sorted(set().union(*pack_groups))
         if not terms:
             return []
         # Quote every term so document queries cannot introduce FTS operators.
         expression = " OR ".join(f'"{term}"' for term in expanded)
-        projection = """SELECT d.id AS document,d.name,d.url,d.version,d.updated,c.id,c.ordinal,c.heading,c.body"""
+        projection = """SELECT d.source GLOB 'sora-pack:*' AS managed,d.id AS document,d.name,d.url,d.version,d.updated,c.id,c.ordinal,c.heading,c.body"""
         scope = " AND (?=0 OR d.share=1) AND (? IS NULL OR d.id=?)"
         if bundled_only:
             scope += " AND d.source GLOB 'sora-pack:*'"
@@ -273,9 +365,20 @@ class Knowledge:
                 JOIN knowledge_documents d ON d.id=c.document WHERE knowledge_index MATCH ?""" + scope
                 + " ORDER BY bm25(knowledge_index),d.updated DESC,c.id LIMIT 120", (expression, *args)))
             ranked = {}
+            matched = {}
             for row in lexical:
-                tokens = words(row["body"] + " " + (row["heading"] or ""))
-                coverage = sum(bool(group & tokens) for group in groups)
+                body = row["body"]
+                if row["managed"]:
+                    body = body.partition("\n\nOriginal study note")[0]
+                tokens = words(body + " " + (row["heading"] or ""))
+                variants = pack_groups if row["managed"] else groups
+                covered = {t for t, g in zip(terms, variants) if g & tokens}
+                coverage = len(covered)
+                if row["managed"]:
+                    if len(groups) >= 3:
+                        covered -= {"after", "before", "during", "between", "about"}
+                        coverage = len(covered)
+                    matched[row["id"]] = covered
                 if coverage >= min(2, len(groups)):
                     ranked[row["id"]] = (coverage, len(tokens.intersection(terms)), row)
             candidates = list(lexical)
@@ -313,13 +416,48 @@ class Knowledge:
                 seen_docs.add(document)
                 return seen
             options.sort(key=repeated)
-        output, seen = [], set()
+        # When several eligible editions share a filename, prioritize the
+        # requested numeric version within that group. Never promote a weak
+        # match above unrelated documents or infer a "latest" version.
+        editions = set(re.findall(r"(?<![\w.])(?:v|version\s+)(\d+(?:\.\d+)*)(?!\w|\.\d)", query, re.I))
+        if len(editions) == 1:
+            by_name = {}
+            for i, row in enumerate(options):
+                if not row["managed"] and row["version"]:
+                    by_name.setdefault(row["name"], []).append(i)
+            version = editions.pop()
+            for indices in by_name.values():
+                rows = [options[i] for i in indices]
+                rows.sort(key=lambda row: row["version"].lower().removeprefix("v") != version)
+                for i, row in zip(indices, rows):
+                    options[i] = row
+        # In a single-topic lookup a strong pack often attracts unrelated
+        # two-word matches in examples. Keep ties, additional heading concepts,
+        # explicit comparisons, semantic hits and all owner documents.
+        compare = bool(re.search(r"\b(?:and|or|versus|vs|compare|both)\b|[&+]", query, re.I))
+        output, seen, included = [], set(), []
         for row in options:
-            body = " ".join(row["body"].casefold().split())
+            covered = matched.get(row["id"])
+            if covered and included and row["id"] not in scores:
+                # Preserve the existing suppression of strict two-term subsets.
+                if len(covered) == 2 and any(covered < previous for previous in included):
+                    continue
+                strongest = max(included, key=len)
+                if not compare and len(strongest) >= 3 and len(covered) < len(strongest):
+                    extra = covered - strongest - {"should"}
+                    heading = words(row["heading"] or "")
+                    if not extra or (len(covered) == 2 and len(extra) == 1 and not heading & extra):
+                        continue
+            # Case and indentation can change program behavior. Section headings
+            # also disambiguate identical prose about different versions.
+            body = (row["heading"], row["body"])
             if body in seen:
                 continue
             seen.add(body)
+            if covered:
+                included.append(covered)
             item = dict(row)
+            item.pop("managed")
             item["chunk_id"] = item.pop("id")
             item["format"] = Path(item["name"]).suffix.lower().lstrip(".")
             item["match"] = ("hybrid" if row["id"] in ranked and row["id"] in scores
@@ -330,6 +468,49 @@ class Knowledge:
             if len(output) == limit:
                 break
         return output
+
+    def guide(self, name):
+        """Only current approved packs can support a guided check, never lookalike uploads."""
+        indexed = {r["source"]: r["id"] for r in self.list() if r.get("lifecycle") == "current"}
+        sections, evidence = [], []
+        for key, topic, check in GUIDES[name]:
+            document = indexed.get(PACK_SOURCE + key)
+            rows = self.search(topic, 1, document=document, bundled_only=True) if document else []
+            if rows:
+                citation = f"K{len(evidence)+1}"
+                evidence.append(dict(rows[0], citation=citation))
+                sections.append({"topic": topic, "citations": [citation], "check": check})
+            else:
+                sections.append({"topic": topic, "citations": [], "missing": key})
+        return {"sections": sections, "evidence": evidence}
+
+    def brief(self, topics):
+        """Local only. Preserve empty sections and cite each distinct chunk once."""
+        sections, evidence = [], {}
+        for topic in topics:
+            citations = []
+            rows = self.search(topic, limit=8)
+            # Prefer an independent source over another chunk of the first
+            # document only when it covers the same literal terms or more.
+            if len(rows) > 2 and rows[0]["document"] == rows[1]["document"]:
+                terms = words(topic) - QUERY_FILLER
+
+                def coverage(row):
+                    return terms & words(row["body"] + " " + (row["heading"] or ""))
+
+                required = coverage(rows[1])
+                for other in rows[2:]:
+                    if (other["document"] != rows[0]["document"] and required
+                            and required <= coverage(other) and other["match"] == rows[1]["match"]):
+                        rows[1] = other
+                        break
+            for row in rows[:2]:
+                key = (row["document"], row["chunk_id"], row["version"], row["body"])
+                if key not in evidence:
+                    evidence[key] = dict(row, citation=f"K{len(evidence)+1}")
+                citations.append(evidence[key]["citation"])
+            sections.append({"topic": topic, "citations": citations})
+        return {"sections": sections, "evidence": list(evidence.values())}
 
     def context(self, query, limit=4, budget=3200, *, compact=False, bundled_only=False):
         started = time.monotonic()

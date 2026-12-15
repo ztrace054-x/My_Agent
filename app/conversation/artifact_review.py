@@ -99,6 +99,21 @@ def extract_preview(raw, extension):
             "truncated": len(excerpt) < len(text.strip()), "status": "local_extraction"}
 
 
+def report_preview(observations):
+    """Group exact normalized repeats without inferring impact or remediation."""
+    groups = {}
+    for index, row in enumerate(observations, 1):
+        key = (row.host, row.title, row.description, row.evidence, json.dumps(row.component, sort_keys=True))
+        if key not in groups:
+            groups[key] = {"kind": "reported_observation", "title": row.title[:120],
+                           "text": row.evidence[:750], "rows": []}
+        groups[key]["rows"].append(index)
+    return {"observations": len(observations), "distinct": len(groups),
+            "truncated": len(groups) > 8 or any(len(row.title) > 120 or len(row.evidence) > 750
+                                               for row in observations),
+            "extracted": list(groups.values())[:8]}
+
+
 def visual_result(raw):
     try:
         obj = json.loads(raw, object_pairs_hook=unique_object, parse_constant=reject_constant)
@@ -133,10 +148,8 @@ def review(engine, project, obj, authorize):
             return extract_preview(raw, extension) | {"source_sha256": sha256(raw).hexdigest()}
         if kind in LABELS:
             observations = parse_artifact(kind, raw)
-            return {"status": "local_extraction", "source_sha256": sha256(raw).hexdigest(),
-                    "truncated": len(observations) > 8,
-                    "extracted": [{"kind": "reported_observation", "title": row.title[:120],
-                                   "text": row.evidence[:750]} for row in observations[:8]]}
+            return report_preview(observations) | {
+                "status": "local_extraction", "source_sha256": sha256(raw).hexdigest()}
         if kind != "image" or extension != ".png":
             raise ValueError
         canonical, width, height = canonical_png(raw)

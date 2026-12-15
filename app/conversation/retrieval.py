@@ -178,7 +178,7 @@ def pack_evidence(candidates, limit, budget):
     if limit <= 0:
         return rows
     for row in candidates:
-        identity = (row["document"], " ".join(row["body"].casefold().split()))
+        identity = (row["document"], row.get("heading"), row["body"])
         if identity in seen:
             continue
         candidate = rows + [row | {"citation": f"K{len(rows) + 1}"}]

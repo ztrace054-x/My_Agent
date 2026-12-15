@@ -58,6 +58,7 @@ export async function checkWorkspaceCapabilities({js,until,expand,submit,click,f
   assert.match(discoverRequest.body.snapshot,/^[0-9a-f]{64}$/);
   await submit(read,{uri:'urn:fixture:release',approve:true});
   await until(`${workspaceText}.includes('<img src=x> literal fixture resource')`);
+  assert(await js(`${workspaceText}.includes('L1  # Manual')`));
   assert.equal(await js(`!!document.querySelector('${forms} img')`),false);
   assert.equal(posts('/mcp/')[1].body.uri,'urn:fixture:release');
 
@@ -106,6 +107,16 @@ export async function checkWorkspaceCapabilities({js,until,expand,submit,click,f
   await submit(artifact,{approve:true});
   await until(`${workspaceText}.includes('<img src=x> fixture document')`);
   assert.equal(await js(`!!document.querySelector('${work} img')`),false);
+  await file('consumer.py',Buffer.from('import asyncio\nasync def consume():\n    pass').toString('base64'));
+  await submit(artifact,{approve:true});
+  await until(`${workspaceText}.includes('L2  async def consume')`);
+  const observation = {title:'Backpressure',description:'Synthetic failed job',evidence:'asyncio.QueueFull'};
+  await fill(`${artifact} [name=artifact_kind]`,'evidence');
+  await file('review.json',Buffer.from(JSON.stringify({version:1,findings:[observation,observation]})).toString('base64'));
+  await submit(artifact,{approve:true});
+  await until(`${workspaceText}.includes('Records 1, 2')`);
+  await js(`[...document.querySelectorAll('${work} button')].find(el=>el.textContent.includes('Compare QueueFull')).click()`);
+  await until(`${workspaceText}.includes('Suggested checks · cause unverified') && ${workspaceText}.includes('Resume writes on drain')`);
   await fill(`${artifact} [name=artifact_kind]`,'image');
   await file('fixture.png',png);
   await submit(artifact,{approve:true});

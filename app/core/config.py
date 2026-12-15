@@ -23,6 +23,10 @@ def read_json(path: Path) -> object:
         raise ValueError("Expected a regular JSON file")
     with path.open("rb") as source:
         content = source.read(MAX_JSON_BYTES + 1)
+    return parse_json(content)
+
+
+def parse_json(content: bytes) -> object:
     if len(content) > MAX_JSON_BYTES:
         raise ValueError("JSON input exceeds 64 KiB")
     try:

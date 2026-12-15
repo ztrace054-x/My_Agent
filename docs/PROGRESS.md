@@ -347,3 +347,11 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   use the public lookup preview, explicit approval, shared host backoff,
   literal output and no model context. Added browser cancellation for
   approved public lookups and checks for invalid or mismatched results.
+
+- OMEGA candidate · Joined the 16-note pilot and 44 additional references with
+  selective synchronization, local comparisons, source and report previews,
+  package checks and owner-reviewed lesson reuse. Added regression coverage for
+  stale citations, routing and unchanged lesson drafts. Follow-up checks
+  covered edition selection, quoted ranges and English/Bengali status routing.
+  Test-only fixes synchronize the research worker and assert oversized
+  requests at the headers. See [NEXUS](NEXUS.md#engineering-workflows).

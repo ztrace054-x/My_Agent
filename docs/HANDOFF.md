@@ -143,6 +143,16 @@ live provider and MCP interoperability, and VPS acceptance remain owner checks.
 
 ## Pending
 
+- OMEGA combines the intelligence and cognition candidates with main through
+  #108. Check [local workflows](NEXUS.md#engineering-workflows) and the
+  [retrieval evaluation](SORA_KNOWLEDGE_PACKS.md#reproducible-evaluation).
+  Run the offline backend and web suites and both Chrome fixtures for independent
+  review. The candidate remains local. Publication, CI, merged release checks
+  and installation are pending. Preview pack updates before private indexing.
+  [Eleven staged notes](knowledge-review/README.md) remain outside the
+  release and require separate owner approval. Verify the released scripts
+  and connector status cases at the exact candidate revision.
+
 - [Public GitHub reads](SORA_PUBLIC_INTELLIGENCE.md#github-read-permissions)
   on #107. File checks passed against published source and documentation.
   The anonymous metadata request encountered an upstream rate limit.
