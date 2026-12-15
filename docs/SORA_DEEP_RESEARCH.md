@@ -220,3 +220,9 @@ filename retain their source identities even if their text matches. Edition
 ranking does not prove applicability. This does not resolve unlabelled
 conditions, notices in other chunks, or semantic disagreements, and does not
 guarantee that a model quotes all supplied conditions.
+
+A local answer must also cite the full recognized applicability paragraph
+from the same packed citation. A separate literal excerpt can satisfy this
+requirement; a different edition cannot. If the output omits the notice,
+the answer withholds the selected value and asks which condition applies.
+Signed ranges and signed standalone values still require exact quotation.

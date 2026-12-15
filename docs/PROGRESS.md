@@ -371,3 +371,8 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - APEX evidence precision candidate · Keep signs in cited numeric excerpts and
   flag unrepresented signed local conflicts. Exclude malformed stored evidence
   from exports without losing intact observations or accepting stale approval.
+
+- APEX applicability follow-up · Retain separate versioned source identity,
+  keep explicit applicability in bounded local evidence, and require exact
+  same-citation conditions in local answers. Linked to merged #116's signed
+  quotation and report-integrity guards. No new execution authority.
