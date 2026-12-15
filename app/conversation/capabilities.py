@@ -4,6 +4,12 @@ import shutil
 from . import mcp_readonly, public_intelligence, workspace_tools
 
 
+PUBLIC_EXAMPLES = {
+    "npm": "Latest npm version of PACKAGE", "crossref": "Look up DOI 10.1038/nature14539",
+    "open-meteo": "Weather at LATITUDE, LONGITUDE", "frankfurter": "Convert 10 EUR to USD",
+}
+
+
 def catalog(engine, *, local):
     rows = []
 
@@ -34,7 +40,9 @@ def catalog(engine, *, local):
         "Approval journal configured" if engine.skill_journal is not None else "No approval journal",
         ["exact plan", "file"], ["bounded inspection result"], "Exact operation grant bound to the conversation",
         "Read only. No directory-wide permission.", workspace_tools.TOOL_SECONDS,
-        "Check operation status and file identity.", "Review the plan locally before using /skill.")
+        "Check operation status and file identity.",
+        "Use /skill with the granted operation ID in its approved conversation." if engine.skill_journal is not None
+        else "Set SORA_SKILL_STATE_DIR to the private approval journal used by the granting CLI and restart SORA.")
     add("mcp", "MCP resources", "Discover or read approved workspace resources.",
         "available" if engine.mcp_servers else "not configured" if engine.mcp_enabled else "disabled",
         "Workspace destinations configured. Check the last operation for results" if engine.mcp_servers
@@ -61,10 +69,12 @@ def catalog(engine, *, local):
                 "Read GitHub file OWNER/REPO PATH at FULL_COMMIT_SHA" if enabled else
                 "Add github to SORA_PUBLIC_API_SOURCES or import an approved file in Knowledge Base.")
             continue
-        add(source["source"], source["host"], "Look up one public record.",
+        key = source["source"]
+        add(key, source["host"], "Look up one public record.",
             "available" if enabled else "disabled", "Enabled, unprobed" if enabled else "Disabled by server policy",
             source["parameters"], ["validated record"], "Approve the exact destination and values",
             "Fixed host and bounded response", public_intelligence.TIMEOUT,
-            "Check the returned source and values.", "Request a lookup in chat." if enabled else "Owner configuration required.")
+            "Check the returned source and values.", PUBLIC_EXAMPLES[key] if enabled else
+            f"Add {key} to SORA_PUBLIC_API_SOURCES and restart SORA.")
     profile = engine.router.status()
     return {"capabilities": rows, "provider_state": profile["state"], "provider": profile["provider"]}

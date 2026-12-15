@@ -18,7 +18,10 @@ NUMERIC_FACT = re.compile(
 )
 
 
-NUMERIC_RANGE = re.compile(r"(?<!\w)\d+(?:\.\d+)?%?\s*(?:[-–—]|\bto\b)\s*\d+(?:\.\d+)?%?(?!\w)", re.I)
+SIGNED_NUMBER = r"[+−-]?\d+(?:\.\d+)?%?"
+NUMERIC_RANGE = re.compile(
+    rf"(?<!\w){SIGNED_NUMBER}\s*(?:[-–—]|\bto\b)\s*{SIGNED_NUMBER}(?!\w)", re.I
+)
 
 
 def contains_excerpt(body, quote, *, whole_ranges=False):

@@ -49,6 +49,29 @@ PACK_SOURCE = "sora-pack:"
 PACK_MATCH = ("source", "digest", "version", "url")
 
 
+# Collapse only explicit attributions repeating a complete matching statement.
+# A different document ID alone says nothing about independent verification.
+ATTRIBUTED = re.compile(
+    r"(?:(?:the )?(manual|guide|report|specification) (?:notes|states|says) that "
+    r"|(?:our )?summary of (?:the )?(manual|guide|report|specification):\s+"
+    r"|according to (?:the )?(manual|guide|report|specification),\s+)(?:the )?(.+)", re.I
+)
+
+
+def distinct_statements(rows):
+    def restatement(row):
+        match = ATTRIBUTED.fullmatch(row["body"].strip())
+        if not match:
+            return False
+        kind = next(value for value in match.groups()[:3] if value).lower()
+        statement = match[4].strip()
+        return any(other["document"] != row["document"]
+                   and kind in word_tokens(Path(other["name"]).stem.lower().replace("_", " "))
+                   and other["body"].strip() == statement for other in rows)
+
+    return [row for row in rows if not restatement(row)]
+
+
 def pack_catalog():
     """Resolve the current local release without failing unrelated document reads."""
     try:
@@ -489,8 +512,8 @@ class Knowledge:
         sections, evidence = [], {}
         for topic in topics:
             citations = []
-            rows = self.search(topic, limit=8)
-            # Prefer an independent source over another chunk of the first
+            rows = distinct_statements(self.search(topic, limit=8))
+            # Prefer a different document over another chunk of the first
             # document only when it covers the same literal terms or more.
             if len(rows) > 2 and rows[0]["document"] == rows[1]["document"]:
                 terms = words(topic) - QUERY_FILLER
@@ -524,7 +547,7 @@ class Knowledge:
             if body != row["body"]:
                 row.update(body=body, excerpt_start=start, excerpt_end=end)
             candidates.append(row)
-        data = pack_evidence(candidates, limit, budget)
+        data = pack_evidence(candidates, limit, budget, terms=terms)
         if compact:
             data = [compact_evidence(row, terms) for row in data]
         payload = json.dumps(data, ensure_ascii=False)

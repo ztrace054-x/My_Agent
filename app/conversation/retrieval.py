@@ -112,12 +112,12 @@ def json_bytes(value):
     return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
 
 
-def excerpt(text, query_terms, byte_limit):
+def excerpt(text, query_terms, byte_limit, *, prefer_complete=False):
     """Return a query-ranked contiguous span, with original character offsets."""
     if len(text.encode("utf-8")) <= byte_limit:
         return text, 0, len(text)
     starts = [match.start() for match in re.finditer(r"(?<!\S)\S", text)]
-    best, best_rank = ("", 0, 0), (-1, 0)
+    best, best_rank = ("", 0, 0), (-1, False, 0)
     next_start = 0
     for start in starts:
         if start < next_start:
@@ -131,7 +131,10 @@ def excerpt(text, query_terms, byte_limit):
         available = available.rstrip()
         if not available:
             continue
-        score = len(set(word_tokens(available.casefold())) & query_terms), len(available)
+        # A window ending on the query alone can lose the value just after it.
+        complete = start + len(available) == len(text) or available.endswith((".", "!", "?", "।"))
+        score = (len(set(word_tokens(available.casefold())) & query_terms),
+                 prefer_complete and complete, len(available))
         if score > best_rank:
             best, best_rank = (available, start, start + len(available)), score
     return best
@@ -172,9 +175,32 @@ def compact_evidence(row, terms):
     return candidate if json_bytes(candidate) < json_bytes(row) else row
 
 
-def pack_evidence(candidates, limit, budget):
-    """Select citable rows without changing their body or provenance."""
-    rows, seen = [], set()
+def fit_excerpt(row, terms, room):
+    """Keep a literal window only if its provenance, query hits and numbers fit."""
+    text = row["body"]
+    hits = terms.intersection(word_tokens(text.casefold()))
+    if not hits:
+        return
+    offset = row.get("excerpt_start", 0)
+    end = offset + len(text)
+    # Bound metadata first, then account for JSON escaping in the actual span.
+    width = room - json_bytes(row | dict(body="", excerpt_start=end, excerpt_end=end))
+    while width > 0:
+        body, start, stop = excerpt(text, hits, width, prefer_complete=True)
+        if not body or not hits.issubset(word_tokens(body.casefold())):
+            return
+        if any(c.isdecimal() for c in text[:start] + text[stop:]):
+            return
+        candidate = row | dict(body=body, excerpt_start=offset + start, excerpt_end=offset + stop)
+        excess = json_bytes(candidate) - room
+        if excess <= 0:
+            return candidate
+        width = min(width - 1, len(body.encode()) - excess)
+
+
+def pack_evidence(candidates, limit, budget, *, terms=None):
+    """Reserve every fitting row before spending spare bytes on excerpts."""
+    rows, seen, deferred = [], set(), []
     if limit <= 0:
         return rows
     for row in candidates:
@@ -183,9 +209,22 @@ def pack_evidence(candidates, limit, budget):
             continue
         candidate = rows + [row | {"citation": f"K{len(rows) + 1}"}]
         if json_bytes(candidate) > budget:
+            if terms:
+                deferred.append(row)
             continue
         rows = candidate
         seen.add(identity)
         if len(rows) == limit:
-            break
+            return rows
+    for row in deferred:
+        identity = (row["document"], row.get("heading"), row["body"])
+        if identity in seen:
+            continue
+        room = budget - json_bytes(rows) - (2 if rows else 0)
+        short = fit_excerpt(row | {"citation": f"K{len(rows) + 1}"}, terms, room)
+        if short:
+            rows.append(short)
+            seen.add(identity)
+            if len(rows) == limit:
+                break
     return rows

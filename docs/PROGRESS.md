@@ -355,3 +355,8 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   covered edition selection, quoted ranges and English/Bengali status routing.
   Test-only fixes synchronize the research worker and assert oversized
   requests at the headers. See [NEXUS](NEXUS.md#engineering-workflows).
+
+- Delivery correction after #113 · Protected signed ranges, grouped attributed
+  repetitions in comparisons and recovered late evidence under tight budgets.
+  Added public lookup forms and server setup guidance to the existing
+  [Connectors dialog](NEXUS.md). Clarified local single-file review.

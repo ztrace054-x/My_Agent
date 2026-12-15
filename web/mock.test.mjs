@@ -168,6 +168,9 @@ test('local comparisons reject wrong topics, malformed evidence and invented ref
   const evidence=[{citation:'K1',body:'<img> job',name:'doc',chunk_id:7}];
   const report={sections,evidence};
   assert.match(briefText(report,topics),/No matching local evidence/);
+  const pair={sections:[sections[0],{topic:'queue',citations:['K2']}],
+    evidence:[...evidence,{...evidence[0],citation:'K2',name:'blog',chunk_id:8}]};
+  assert.match(briefText(pair,topics),/Independent confirmation is unverified/);
   assert.throws(()=>briefText(report,['other','queue']));
   assert.throws(()=>briefText({...report,evidence:[]},topics));
   assert.throws(()=>briefText({...report,evidence:[{}]},topics));
