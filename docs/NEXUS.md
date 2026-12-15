@@ -8,6 +8,26 @@ The tab tracks activity for local searches, uploads, MCP reads and discovery,
 and approved public lookups. Reloading discards activity. An HTTP success for
 an upload or MCP request only confirms the request completed.
 
+In **Configure public sources**, select the additional sources you want.
+Copy the generated setting into the SORA server process environment and
+restart SORA. The preview keeps the enabled entries. No browser action changes
+the server allowlist. For file, package and publication reads alone, the
+setting is `SORA_PUBLIC_API_SOURCES=github,npm,crossref`. Repository metadata
+uses the separate `github-repo` entry. Enabled sources can still be unreachable.
+
+Open GitHub, npm Registry or Crossref in Connectors, enter the public identifiers
+and choose **Preview lookup**. Check the destination and values in chat before
+approving. Cancelling leaves the existing draft intact. To review an offline
+report, use **Project inspection → Open Workspaces → Artifact review**.
+For a granted operation, the server and granting CLI need the same private
+`SORA_SKILL_STATE_DIR` and a valid grant in that conversation.
+
+Local comparisons group an explicitly attributed restatement with the matching
+original wording when the named document type matches. Conflicting versions
+remain separate. Different documents alone do not prove independent confirmation.
+Under tight budgets, complete fitting evidence takes priority. Remaining space
+can hold literal excerpts with source offsets, matching terms and numeric values.
+
 - Ask “What can you do?” or “Is GitHub connected?” in local chat. For public
   files and repository metadata, review the [separate GitHub permissions](SORA_PUBLIC_INTELLIGENCE.md#github-read-permissions).
   Import an approved local README for private search. “Is the GitHub connector

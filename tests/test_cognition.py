@@ -256,3 +256,42 @@ def test_review_notes_are_distinct_private_and_outside_release(tmp_path):
     for name, query in queries.items():
         assert kb.search(query)[0]["name"] == name
         assert kb.context(query) == "[]"
+
+
+def test_brief_groups_attributed_restatements_but_keeps_disagreements(tmp_path):
+    kb = Knowledge(Store(tmp_path / "index").tx, embedder=None)
+    topic = "Kestrel tray holds 40 sheets"
+    for name, body in [
+        ("a-manual.txt", "Kestrel tray holds 40 sheets."),
+        ("b-blog.txt", "The manual notes that the Kestrel tray holds 40 sheets."),
+        ("c-blog.txt", "Our summary of the manual: Kestrel tray holds 40 sheets."),
+    ]:
+        kb.ingest_upload(name, body.encode(), approve=True)
+    result = kb.brief([topic])
+    assert [r["name"] for r in result["evidence"]] == ["a-manual.txt"]
+    assert result["sections"][0]["citations"] == ["K1"]
+    assert len(kb.search(topic)) == 3
+    kb.ingest_upload("d-blog.txt", b"The manual notes that the Kestrel tray holds 45 sheets.", approve=True)
+    assert {r["name"] for r in kb.brief(["Kestrel tray holds"])["evidence"]} == {"a-manual.txt", "d-blog.txt"}
+
+
+@pytest.mark.parametrize("budget", [500, 650, 800])
+def test_tight_context_keeps_late_answer_and_offsets(tmp_path, budget):
+    kb = Knowledge(Store(tmp_path / "index").tx, embedder=None)
+    body = "blah " * 124 + 'Orchid station is "twelve volts".'
+    doc = kb.ingest_upload("manual.txt", body.encode(), approve=True, share=True)
+    payload = kb.context("Orchid station", budget=budget)
+    row, = json.loads(payload)
+    assert row["document"] == doc and row["citation"] == "K1"
+    assert row["body"] == body[row["excerpt_start"]:row["excerpt_end"]]
+    assert body[620:] in row["body"] and len(payload.encode()) <= budget
+
+
+def test_tight_context_retains_fitting_conflict_and_skips_unfit_ranges(tmp_path):
+    kb = Knowledge(Store(tmp_path / "index").tx, embedder=None)
+    for i, text in enumerate(["Orchid capacity is 20 liters.", "Orchid capacity is 40 liters.",
+                              "Orchid capacity " + "sample " * 80 + "−4 to −2 liters."]):
+        kb.ingest_upload(f"{i}.txt", text.encode(), approve=True, share=True)
+    payload = kb.context("Orchid capacity", budget=800)
+    assert {r["body"] for r in json.loads(payload)} == {"Orchid capacity is 20 liters.", "Orchid capacity is 40 liters."}
+    assert len(payload.encode()) <= 800

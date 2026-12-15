@@ -102,6 +102,8 @@ def test_synonym_paraphrase_and_weak_exclusion(tmp_path):
 
 
 @pytest.mark.parametrize("full,clipped", [
+    ("−4 to −2 grams.", "−2 grams."), ("-4 to -2 grams.", "-2 grams."),
+    ("−4 to −2 grams.", "4 to −2 grams."), ("+2.5%–+4%", "+2.5%"),
     ("4–8 days", "8 days"), ("4–8 days", "4"), ("4 to 8 days", "8 days"),
     ("2.5% - 3.5%", "3.5%"), ("৪–৮ দিন", "৮ দিন"),
 ])

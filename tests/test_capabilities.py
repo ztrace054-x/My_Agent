@@ -32,6 +32,9 @@ def test_owner_catalog(api):
     assert rows["knowledge"]["state"] == "ready"
     assert rows["inspection"]["state"] == "not configured"
     assert rows["mcp"]["state"] == rows["npm"]["state"] == "disabled"
+    assert "SORA_SKILL_STATE_DIR" in rows["inspection"]["action"]
+    for name in ("github", "npm", "crossref"):
+        assert f"Add {name} to SORA_PUBLIC_API_SOURCES" in rows[name]["action"]
     for row in rows.values():
         assert row["verification"] and row["permission"] and row["failure"]
     engine.mcp_enabled = True

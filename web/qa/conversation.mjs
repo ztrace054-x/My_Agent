@@ -222,6 +222,41 @@ async function run() {
       await click('#connectors button');
       await until("!document.querySelector('#connectors')");
     }
+    // The local form may request a preview but cannot execute or replace a draft.
+    const requestsBefore = apiRequests.length;
+    await fill('#input','retained draft');
+    for (const [source,values,expected,width] of [
+      ['npm',{package:'semver'},'package = semver',390],
+      ['crossref',{doi:'10.1038/nature14539'},'doi = 10.1038/nature14539',1366],
+      ['github',{repo:'example/demo',path:'README.md',commit:'a'.repeat(40)},'path = README.md',390],
+    ]) {
+      await size(width,844);
+      await click('[data-sora-open=tools]');
+      await click('#connector-status');
+      const panel='#connectors [data-connector="'+source+'"]';
+      await until("!!document.querySelector("+JSON.stringify(panel+' form')+")");
+      assert(await js("document.querySelector('#connectors').textContent.includes('SORA_SKILL_STATE_DIR')"));
+      assert(await js("!document.querySelector('#connectors [data-connector=github-repo] form')"));
+      await click('#connectors details:first-of-type summary');
+      await click('#connectors input[type=checkbox]:not(:disabled)');
+      assert(await js("['github','github-repo','npm','crossref'].every(key=>document.querySelector('#connectors textarea').value.split('=')[1].split(',').includes(key))"));
+      await click(panel+' summary');
+      assert(await js("document.querySelector('#connectors').scrollWidth<=document.querySelector('#connectors').clientWidth"));
+      if (source==='npm') {
+        await fill(panel+' [name=package]','invalid name');
+        await click(panel+' form button');
+        await until("document.querySelector('#connectors [data-connector=npm] [role=status]').textContent.includes('single public identifier')");
+      }
+      for (const [key,value] of Object.entries(values)) await fill(panel+' [name='+key+']',value);
+      await click(panel+' form button');
+      await lastAnswer(expected);
+      await until("document.activeElement?.dataset.lookupApprove===''");
+      assert.equal(await js("document.querySelector('#input').value"),'retained draft');
+      await click('[data-lookup-approve]+button');
+    }
+    assert.deepEqual(apiRequests.slice(requestsBefore).filter(path=>path.startsWith('POST ')),
+      Array(3).fill('POST /api/v1/public-intelligence/preview'));
+    console.log('Connector setup preserved existing sources. Three form previews, no execution, draft retained.');
     for(const [kind,outcome] of [['http','Failed'],['cancel','Cancelled'],['invalid','Failed'],['timeout','Timed out']]) {
       await js(`(() => {
         const original=window.fetch, timeout=AbortSignal.timeout, kind='${kind}';

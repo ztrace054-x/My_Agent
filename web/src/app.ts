@@ -1,4 +1,4 @@
-import {briefText, engineCheck, outline, verifiedMcpRead, verifiedMcpList, toolIntent, providerExplanation, api, ApiError, endSession, follow, memoryCandidate, recallQuery, messageTooLong, requestId, sessionSignal} from './live.js';
+import {comparisonNotice, briefText, engineCheck, outline, verifiedMcpRead, verifiedMcpList, toolIntent, providerExplanation, api, ApiError, endSession, follow, memoryCandidate, recallQuery, messageTooLong, requestId, sessionSignal} from './live.js';
 import type {Conversation, Message, ProviderStatus} from './live.js';
 import {ChatVoice} from './voice.js';
 
@@ -278,7 +278,7 @@ async function connectorCall(id:string,path:string,data:object) {
 
 function capabilityText(row:Capability) {
   const last = recent.get(row.id);
-  const detail = ['mcp','github','github-repo'].includes(row.id) && row.state==='available'
+  const detail = (row.id==='mcp' || Object.hasOwn(publicSources,row.id)) && row.state==='available'
     ? (last?' Last operation in this tab · '+last+'.':' No verified result in this tab.') : '';
   return row.name+' · '+row.state+' · '+row.configuration+'. '+row.permission+'. '+row.action+detail;
 }
@@ -365,6 +365,58 @@ async function runLocalTool(text:string, intent:NonNullable<ReturnType<typeof to
   }
 }
 
+// Generate a server setting for owner review. A checkbox never changes policy.
+function sourceSetup(rows:Capability[]) {
+  const panel=detailsCard('Configure public sources');
+  panel.append(node('p','Select public sources to add. Apply the setting to the SORA server process and restart it. Existing sources are preserved.'));
+  const setting=node('textarea');
+  setting.readOnly=true;
+  setting.setAttribute('aria-label','Server setting');
+  setting.rows=3;
+  const enabled = new Set(rows.filter(row=>row.state==='available').map(row=>row.id));
+  const update=()=>{setting.value='SORA_PUBLIC_API_SOURCES='+[...enabled].join(',');};
+  for (const row of rows) {
+    const label=node('label',publicSources[row.id],'field');
+    const box=node('input');
+    box.type='checkbox';
+    box.checked=box.disabled=enabled.has(row.id);
+    box.onchange=()=>{
+      if (box.checked) enabled.add(row.id); else enabled.delete(row.id);
+      update();
+    };
+    label.prepend(box);
+    panel.append(label);
+  }
+  update();
+  panel.append(setting);
+  return panel;
+}
+
+function lookupForm(source:string,dialog:HTMLDialogElement) {
+  const fields:Record<string,Field[]>={
+    github:[field('repo','Public owner/repository'),field('path','File path',240),field('commit','Full commit SHA',40)],
+    'github-repo':[field('repo','Public owner/repository')],
+    npm:[field('package','Public package name',214)],
+    crossref:[field('doi','DOI or doi.org URL',260)]
+  };
+  if (!Object.hasOwn(fields,source)) return;
+  return makeForm('Public lookup',fields[source],'Preview lookup',async data=>{
+    if (busy || switching || voice.capturing) throw new Error('Finish the current turn first.');
+    const value=(key:string)=>String(data.get(key)).trim();
+    for (const key of data.keys()) if (!value(key) || /[\s?]/.test(value(key)))
+      throw new Error('Enter a single public identifier in each field.');
+    const text=source==='github' ? 'Read GitHub file '+value('repo')+' '+value('path')+' at '+value('commit') :
+      source==='github-repo' ? 'Show GitHub repository '+value('repo') :
+      source==='npm' ? 'npm package '+value('package') : 'Look up DOI '+value('doi');
+    // Only the existing local preview can issue an approval. Never fall through to chat.
+    if (!await previewLookup(text,{source,dialog})) return;
+    dialog.close();
+    window.soraShow('chat');
+    renderChat();
+    stream.querySelector<HTMLButtonElement>('.msg.ai:last-child [data-lookup-approve]')?.focus();
+  });
+}
+
 async function connectors() {
   if ($('connectors')) return;
   const dialog=node('dialog','','card memory-dialog');
@@ -380,8 +432,22 @@ async function connectors() {
       AbortSignal.any([sessionSignal,AbortSignal.timeout(8000)]));
     content.replaceChildren(node('p','Provider · '+providerExplanation(provider_state)),
       node('p','Availability does not grant permission. Last results apply to this tab.'));
+    const sources=capabilities.filter(row=>Object.hasOwn(publicSources,row.id));
+    if (sources.length) content.append(sourceSetup(sources));
     for (const row of capabilities) {
-      const panel=detailsCard(row.name+' · '+row.state);
+      const panel=detailsCard((publicSources[row.id] ?? row.name)+' · '+row.state);
+      panel.dataset.connector=row.id;
+      if (row.state==='available' && Object.hasOwn(publicSources,row.id)) {
+        const form=lookupForm(row.id,dialog);
+        if (form) panel.append(form);
+      }
+      if (row.id==='inspection') {
+        panel.append(node('p','For a single file or offline report, select a workspace and open Artifact review.'),
+          button('Open Workspaces',()=>{dialog.close();window.soraShow('manual');},'btn ghost'));
+        if (row.state==='available') panel.append(button('Use a granted operation',()=>{
+          dialog.close();void showSecuritySkills();
+        },'btn ghost'));
+      }
       panel.append(node('p',row.configuration+'. '+row.purpose),
         node('p',row.permission+'. '+row.limits+(row.timeout_seconds?' · '+row.timeout_seconds+' s':'')),
         node('p',row.verification+' '+row.action));
@@ -766,7 +832,7 @@ async function executeLookup(turn:LocalTurn) {
   }
 }
 
-async function previewLookup(text:string) {
+async function previewLookup(text:string, form?:{source:string;dialog:HTMLDialogElement}) {
   // The runtime is a local comparison input. Only the package enters the approval.
   const check = text.match(/^(?:(?:please|can you|could you) )?check npm (\S+) against node(?:\.js)? v?(\d{1,9}\.\d{1,9}\.\d{1,9})\??$/i);
   if (!check && /^(?:(?:please|can you|could you) )?check npm \S+ against node\b/i.test(text)) {
@@ -775,6 +841,12 @@ async function previewLookup(text:string) {
   }
   const response = await api('public-intelligence/preview',{text:check?'npm package '+check[1]:text},
     AbortSignal.any([sessionSignal,AbortSignal.timeout(8000)]));
+  if (form) {
+    if (!form.dialog.open || !form.dialog.isConnected) return false;
+    if (response.source!==form.source) throw new Error('Check the public identifier.');
+    if (response.status==='clarify') throw new Error(response.message);
+    if (response.status!=='approval_required') throw new Error('Reopen Connectors to check availability.');
+  }
   if (check && (response.source!=='npm' && response.status!=='clarify' ||
       response.status==='approval_required' && response.parameters.package!==check[1]))
     throw new Error('Unverified package preview');
@@ -795,7 +867,7 @@ async function previewLookup(text:string) {
   else if (response.source==='github') turn.answer = 'GitHub file lookup is disabled. Add github to SORA_PUBLIC_API_SOURCES or import an approved file in Knowledge Base.';
   else turn.answer = publicSources[response.source]+' is disabled. Add '+response.source+' to SORA_PUBLIC_API_SOURCES.';
   localTurns.push(turn);
-  input.value = '';
+  if (!form) input.value = '';
   return true;
 }
 
@@ -2727,6 +2799,8 @@ function localBrief() {
     for (const section of report.sections)
       result.append(card(section.topic,section.missing ? 'Needs a current indexed pack · '+section.missing :
         [section.citations.join(' · ') || 'No matching local evidence.',section.check].filter(Boolean).join('\n')));
+    if (report.evidence.length>1 && !report.sections.some(section=>section.check))
+      result.append(node('p',comparisonNotice));
     for (const row of report.evidence)
       result.append(card([row.citation,row.name,row.heading,row.version,'chunk '+row.chunk_id].filter(Boolean).join(' · '),
         [row.body,row.url].filter(Boolean).join('\n')));

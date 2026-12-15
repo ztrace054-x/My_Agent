@@ -174,6 +174,8 @@ type Brief = {
   evidence:{citation:string;name:string;body:string;chunk_id:number;url?:string;version?:string}[];
 };
 
+export const comparisonNotice = 'Separate documents may repeat the same source. Independent confirmation is unverified.';
+
 // Render only literal text in temporary local turns. Reject dangling references,
 // unsolicited topics and advice without a supporting guide excerpt.
 export function briefText(report:Brief, topics?:string[]) {
@@ -203,6 +205,7 @@ export function briefText(report:Brief, topics?:string[]) {
       (check ? '\nSuggested check · '+check : '');
   });
   if (used.size!==refs.size) throw invalid();
+  if (topics && evidence.length>1) lines.push(comparisonNotice);
   if (evidence.length) lines.push('Local excerpts · untrusted document text',...evidence.map(row=>
     ['['+row.citation+'] '+row.name+' · chunk '+row.chunk_id,row.version,row.url,row.body].filter(Boolean).join('\n')));
   return lines.join('\n\n');

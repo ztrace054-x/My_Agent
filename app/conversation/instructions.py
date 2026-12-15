@@ -99,6 +99,14 @@ def wire_messages(history, memory="", knowledge="", *, references=None, workflow
                 and history[-3]["role"] == "user" and history[-2]["role"] == "assistant"):
             topics += (history[-3]["text"],)
         normalized = tuple(fold_intent(text.replace("\u200c", "").replace("\u200d", "")) for text in topics)
+        if any(re.search(r"\b(?:inspect|review|access|read)\b.{0,80}\b(?:files?|directory|project|folder)\b",
+                         text, re.I) for text in topics):
+            core += (
+                "\nNo directory access or publishing from chat. For one local file, offer Workspaces → "
+                "Artifact review → Preview locally before suggesting sharing content. This does not send "
+                "the file to a model. Tools → Connectors shows whether a separate /skill inspection is "
+                "configured. It requires an exact local grant for this conversation. Never assume a grant."
+            )
         named_auth = any(AUTH_TERMS.search(text) for text in topics)
         if named_auth:
             core += "\n" + AUTH_GUIDE
