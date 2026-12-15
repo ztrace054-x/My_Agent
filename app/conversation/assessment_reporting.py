@@ -181,6 +181,8 @@ def markdown(report):
             lines.append(f"- Owner CVSS {md(risk['version'])}: {md(risk['score'])} ({md(risk['severity'])})")
         if row["owner_rationale"]:
             lines.append(f"- Owner rationale: {md(row['owner_rationale'])}")
+        if failures := len(row["integrity_failure_ids"]):
+            lines.append(f"- Evidence integrity: Excluded observations: {failures} (malformed or mismatched).")
         for evidence in row["observations"]:
             lines.append(f"- Observation {md(evidence['id'])}: {md(evidence['source'])}; "
                          f"SHA-256 {md(evidence['sha256'])}.")

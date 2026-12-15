@@ -242,3 +242,45 @@ def test_candidate_requires_an_exported_observation(service, workspace):
     assert row["remediation_candidates_without_export_links"] == 1
     assert inventory_row["evidence"] not in json.dumps(result)
     assert "supporting record was not eligible for export" in result["markdown"]
+
+
+@pytest.mark.parametrize("damage", ["missing_digest", "non_text", "missing_name", "non_text_source"])
+def test_malformed_stored_observation_does_not_abort_report_or_retain_approval(service, damage):
+    engine, provider = service
+    ws, project, target = setup(engine, "pentest")
+    finding = ws.add(project, "finding", {"target": target, "title": "Synthetic policy review",
+                                         "description": "Recorded condition remains provisional."})["id"]
+    bad = ws.add(project, "evidence", {"finding": finding, "name": "Primary record",
+                                      "text": "Prior policy observed in an approved local artifact."})
+    good = ws.add(project, "evidence", {"finding": finding, "name": "Other record",
+                                       "text": "Secondary record is intact."})
+    decision(ws, project, finding)
+    prior = ws.report_export(project, target, {}, engine.knowledge)
+    assert prior["report"]["findings"][0]["disposition"] == "owner_verified"
+
+    data = dict(bad["data"])
+    if damage == "missing_digest":
+        del data["sha256"]
+    elif damage == "non_text":
+        data["text"] = {"unexpected": "shape"}
+    elif damage == "missing_name":
+        del data["name"]
+    else:
+        data["source"] = 17
+    with ws.store.tx() as db:
+        db.execute("UPDATE security_records SET data=? WHERE project=? AND id=?",
+                   (json.dumps(data), project, bad["id"]))
+
+    current = ws.report_export(project, target, {}, engine.knowledge)
+    row = current["report"]["findings"][0]
+    assert row["disposition"] == "unreviewed" and row["owner_cvss"] is None
+    assert row["integrity_failure_ids"] == [bad["id"]]
+    assert [item["id"] for item in row["observations"]] == [good["id"]]
+    assert good["id"] in current["markdown"]
+    assert "Evidence integrity: Excluded observations: 1 (malformed or mismatched)." in current["markdown"]
+    assert "Some evidence or advisory correlation could not be fully evaluated." in current["markdown"]
+    assert current["snapshot"] != prior["snapshot"]
+    with pytest.raises(Problem, match="report_snapshot_changed"):
+        ws.report_export(project, target, {"snapshot": prior["snapshot"], "approve": True},
+                         engine.knowledge, finalize=True)
+    assert not provider.prompts

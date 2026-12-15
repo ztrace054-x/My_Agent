@@ -367,3 +367,7 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   a disabled source. Updated the revision-bound release handoff for #114 and
   retained historical #81 evidence. No connector permission or shipped UI
   change. Verify CI at the submitted and merged revisions before release.
+
+- APEX evidence precision candidate · Keep signs in cited numeric excerpts and
+  flag unrepresented signed local conflicts. Exclude malformed stored evidence
+  from exports without losing intact observations or accepting stale approval.

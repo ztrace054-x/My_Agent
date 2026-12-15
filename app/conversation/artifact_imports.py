@@ -19,7 +19,14 @@ def component_digest(text, details):
 
 
 def valid_evidence(data):
-    if digest(data["text"]) != data["sha256"]:
+    if (type(data) is not dict or type(data.get("text")) is not str
+            or type(data.get("sha256")) is not str or type(data.get("name")) is not str
+            or ("source" in data and type(data["source"]) is not str)):
+        return False
+    try:
+        if digest(data["text"]) != data["sha256"]:
+            return False
+    except UnicodeError:
         return False
     if "component" not in data and "component_sha256" not in data:
         return True

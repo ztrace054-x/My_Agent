@@ -212,3 +212,30 @@ def test_inactive_proposal_needs_two_current_independent_successes(lesson_worksp
     ws.save_lesson(project, second["parent"], dict(approve=True, withdraw=True, base_version=1,
                    snapshot=second["data"]["snapshot"], reason="Retire the second example"))
     assert "proposal" not in reuse()
+
+
+def test_malformed_source_withdraws_eligibility_without_modifying_lesson_history(lesson_workspace):
+    ws, project, _, finding, lookup = lesson_workspace
+    ident = finding(review=False)
+    record = ws.add(project, "evidence", {
+        "finding": ident, "name": "Synthetic release result",
+        "text": "A delayed restart probe must wait for the new process generation.",
+    })
+    query = "Configuration review: restart probe process generation"
+    advice = "For a restart probe, verify the process generation and readiness together."
+    lesson = dict(title="Restart probe", skill="configuration-review", guidance=advice)
+    with pytest.raises(Problem, match="verified_lesson_source_required"):
+        ws.save_lesson(project, ident, draft(ws, project, ident, **lesson))
+    verify(ws, project, ident)
+    saved = ws.save_lesson(project, ident, draft(ws, project, ident, **lesson))
+    assert not lookup("Unrelated irrigation sizing question", include_lessons=True)["lessons"]["items"]
+    row, = lookup(query, include_lessons=True)["lessons"]["items"]
+    assert row["id"] == saved["id"] and row["guidance"] == advice
+
+    with ws.store.tx() as db:
+        db.execute("UPDATE security_records SET data=json_remove(data, '$.sha256') WHERE project=? AND id=?",
+                   (project, record["id"]))
+
+    assert not lookup(query, include_lessons=True)["lessons"]["items"]
+    assert ws.assessment(project, ident)["integrity_failures"] == [record["id"]]
+    assert [row["id"] for row in ws.lesson_history(project, ident)] == [saved["id"]]
