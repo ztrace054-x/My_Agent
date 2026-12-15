@@ -13,8 +13,8 @@ from urllib.parse import urlsplit
 from . import knowledge_packs
 from .memory import stamp, words
 from .documents import FORMATS, MAX_TEXT, extract
-from .retrieval import (CANDIDATES, compact_evidence, compact_span, configured, excerpt, fused_ranks,
-                        pack_evidence, semantic_scores)
+from .retrieval import (CANDIDATES, applicability_spans, compact_evidence, compact_span, configured,
+                        excerpt, fused_ranks, pack_evidence, preserves_applicability, semantic_scores)
 from .tokenizer import word_tokens
 
 ALIASES = {"throttling": ("rate", "limits"), "throttle": ("rate", "limits"),
@@ -458,6 +458,10 @@ class Knowledge:
         # two-word matches in examples. Keep ties, additional heading concepts,
         # explicit comparisons, semantic hits and all owner documents.
         compare = bool(re.search(r"\b(?:and|or|versus|vs|compare|both)\b|[&+]", query, re.I))
+        versions = {}
+        for row in options:
+            if not row["managed"] and row["version"]:
+                versions.setdefault(row["name"], set()).add(row["version"])
         output, seen, included = [], set(), []
         for row in options:
             covered = matched.get(row["id"])
@@ -473,7 +477,9 @@ class Knowledge:
                         continue
             # Case and indentation can change program behavior. Section headings
             # also disambiguate identical prose about different versions.
-            body = (row["heading"], row["body"])
+            version_key = ((row["name"], row["version"]) if not row["managed"] and row["version"]
+                           and len(versions[row["name"]]) > 1 else None)
+            body = (row["heading"], row["body"], version_key)
             if body in seen:
                 continue
             seen.add(body)
@@ -538,17 +544,25 @@ class Knowledge:
     def context(self, query, limit=4, budget=3200, *, compact=False, bundled_only=False):
         started = time.monotonic()
         terms = words(query) - QUERY_FILLER
-        candidates = []
+        candidates, qualified = [], set()
         filters = {"bundled_only": True} if bundled_only else {}
         for row in self.search(query, limit, shared=True, **filters):
+            if compact and applicability_spans(row["body"]):
+                qualified.add(row["chunk_id"])
+                row = compact_evidence(row, terms)
             body, start, end = excerpt(row["body"], terms, 720)
+            if row["chunk_id"] in qualified and not preserves_applicability(row["body"], start, end):
+                return "[]"
             if not body:
                 continue
             if body != row["body"]:
-                row.update(body=body, excerpt_start=start, excerpt_end=end)
+                offset = row.get("excerpt_start", 0)
+                row = row | dict(body=body, excerpt_start=offset + start, excerpt_end=offset + end)
             candidates.append(row)
-        data = pack_evidence(candidates, limit, budget, terms=terms)
+        data = pack_evidence(candidates, limit, budget, terms=terms, preserve_applicability=compact)
         if compact:
+            if qualified - {row["chunk_id"] for row in data}:
+                return "[]"
             data = [compact_evidence(row, terms) for row in data]
         payload = json.dumps(data, ensure_ascii=False)
         logging.getLogger(__name__).info("Knowledge lookup chunks=%d bytes=%d elapsed_ms=%.3f",

@@ -143,6 +143,10 @@ live provider and MCP interoperability, and VPS acceptance remain owner checks.
 
 ## Pending
 
+- APEX applicability follow-up builds on merged #116. Keep stored edition
+  identity and literal applicability in retrieval and final citations.
+  Publication and owner installation remain separate approval gates.
+
 - APEX evidence precision candidate: recheck signed numeric citations, local
   numeric conflicts and report integrity omissions. The owner must approve
   publication; no change to the running release, providers, or startup.

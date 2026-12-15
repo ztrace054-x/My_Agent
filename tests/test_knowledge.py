@@ -119,3 +119,58 @@ def test_extractive_citations_preserve_numeric_ranges(full, clipped):
     assert render(full, clipped) == INSUFFICIENT
     assert full in render(full, full)
     assert clipped in render(full + ". A separate measurement was " + clipped, clipped)
+
+
+def test_context_preserves_distant_explicit_applicability_or_abstains(tmp_path):
+    kb = Knowledge(Store(tmp_path / "state.sqlite").tx, embedder=None)
+    clause = "Applicability: staging replicas only."
+    exact = "The Cedar transaction retry limit is 4 attempts."
+    filler = "Operators should consult the standard maintenance handbook for general procedures."
+    standard = tmp_path / "runbook.md"
+    standard.write_text("\n\n".join((clause, filler, filler, filler, exact, filler, filler)))
+    ident = kb.ingest(standard, approve=True, share=True, version="v1")
+    fallback = tmp_path / "summary.md"
+    fallback.write_text("The Cedar transaction retry limit is 7 attempts.")
+    kb.ingest(fallback, approve=True, share=True, version="v2")
+    query = "Cedar transaction retry limit"
+    spacious = json.loads(kb.context(query, budget=1600, compact=True))
+    picked, = [row for row in spacious if row["document"] == ident]
+    assert picked["version"] == "v1"
+    assert exact in picked["body"] and clause in picked["body"]
+    # The brief v2 extract would fit on its own. It must not replace a
+    # qualified candidate just because the latter consumes more bytes.
+    assert kb.context(query, budget=430, compact=True) == "[]"
+
+
+def test_context_does_not_deduplicate_same_named_different_editions(tmp_path):
+    kb = Knowledge(Store(tmp_path / "state.sqlite").tx, embedder=None)
+    content = "# Drain Window\nThe practice queue drain window is 4 seconds."
+    docs = {}
+    for version in ("v1", "v2"):
+        directory = tmp_path / version
+        directory.mkdir()
+        file = directory / "runbook.md"
+        file.write_text(content + f"\n# Edition record\nPublished {version}.")
+        docs[version] = kb.ingest(file, approve=True, share=True, version=version)
+    rows = json.loads(kb.context("practice queue drain window version 1", compact=True))
+    assert [(r["version"], r["document"]) for r in rows] == list(docs.items())
+    assert len({r["citation"] for r in rows}) == 2
+    assert all(r["body"] == "The practice queue drain window is 4 seconds." for r in rows)
+
+
+def test_two_operating_contexts_keep_distinct_provenance_without_newness_tiebreak(tmp_path):
+    kb = Knowledge(Store(tmp_path / "state.sqlite").tx, embedder=None)
+    query = "Cedar transaction retry limit version 1"
+    for version, environment, count in (("v1", "staging", 4), ("v2", "production", 7)):
+        parent = tmp_path / version
+        parent.mkdir()
+        path = parent / "runbook.md"
+        path.write_text(f"Applicability: {environment} replicas only.\n\n"
+                        f"The Cedar transaction retry limit is {count} attempts.")
+        kb.ingest(path, approve=True, share=True, version=version)
+    rows = json.loads(kb.context(query, budget=1100, compact=True))
+    assert [row["version"] for row in rows] == ["v1", "v2"]
+    assert "staging replicas only" in rows[0]["body"] and "4 attempts" in rows[0]["body"]
+    assert "production replicas only" in rows[1]["body"] and "7 attempts" in rows[1]["body"]
+    assert len({row["document"] for row in rows}) == len({row["citation"] for row in rows}) == 2
+    assert kb.context(query, budget=440, compact=True) == "[]"

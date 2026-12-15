@@ -209,3 +209,14 @@ this against the installed owner database or enable a live provider. Cloud
 Chromium has an unresolved missing executable at
 `/usr/lib/chromium/chromium`; exact-archive browser acceptance is pending,
 not inherited from earlier releases.
+
+## Compact local Knowledge Base applicability
+
+A literal in-chunk applicability notice (for example, “Applicability: staging
+replicas only.”) stays in the packed source text. If the notice cannot fit
+with the relevant evidence, the compact lookup abstains instead of silently
+falling back to an unqualified row. Different stored editions under the same
+filename retain their source identities even if their text matches. Edition
+ranking does not prove applicability. This does not resolve unlabelled
+conditions, notices in other chunks, or semantic disagreements, and does not
+guarantee that a model quotes all supplied conditions.
