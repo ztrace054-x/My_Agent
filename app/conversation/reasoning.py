@@ -42,7 +42,9 @@ class RequestPlan:
 
 
 PUBLIC_LOOKUPS = (
-    ("github-repo", re.compile(r"(?:read|fetch|get|open|show|look up) (?:the )?(?:public )?github repo(?:sitory)?(?: (.+))?", re.I),
+    ("github-repo", re.compile(
+        r"(?:(?:read|fetch|get|open|show|look up) (?:the )?(?:public )?github repo(?:sitory)?"
+        r"|(?:public )?github repo(?:sitory)? metadata for)(?: (.+))?", re.I),
      ("repository",), re.compile(r"(\S+)"),
      "Use Show GitHub repository OWNER/REPO for public metadata."),
     ("github", re.compile(r"(?:read|fetch|get|open) (?:the )?(?:public )?github file(?: (.+))?", re.I),
@@ -85,7 +87,10 @@ def public_lookup_intent(query):
         if match := pattern.fullmatch(text):
             if source == "npm" and re.match(r"npm (?:install|run|test|ci|publish|audit|init|update|exec|uninstall)\b", text, re.I):
                 return None
-            values = arguments.fullmatch(match[1] or "")
+            supplied = match[1] or ""
+            if source == "github-repo":
+                supplied = re.sub(r"^metadata for ", "", supplied, count=1, flags=re.I)
+            values = arguments.fullmatch(supplied)
             if source == "npm" and text.lower() in {"npm package", "npm metadata", "npm version"}:
                 values = None
             return source, dict(zip(fields, values.groups())) if values else None, help_text

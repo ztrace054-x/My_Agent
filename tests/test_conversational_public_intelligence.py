@@ -148,12 +148,19 @@ def test_github_readme_and_general_questions():
     assert public_lookup_intent("Explain how to read GitHub files") is None
 
 
-def test_repository_metadata_uses_fixed_host_with_no_model_or_private_context(service, monkeypatch, wire):
+@pytest.mark.parametrize("text", [
+    "Show GitHub repository example/demo",
+    "GitHub repository metadata for example/demo",
+    "Please get public GitHub repo metadata for example/demo?",
+])
+def test_repository_metadata_uses_fixed_host_with_no_model_or_private_context(
+    service, monkeypatch, wire, text,
+):
     transport, _, conn, response = wire
     monkeypatch.setenv("SORA_PUBLIC_API_SOURCES", "github-repo")
     _, provider, req = service()
     cookie = login(req)
-    plan = json.loads(req("POST", PREVIEW, {"text": "Show GitHub repository example/demo"}, cookie)[2])
+    plan = json.loads(req("POST", PREVIEW, {"text": text}, cookie)[2])
     assert plan["parameters"] == {"repository": "example/demo"}
     transport.assert_not_called()
     response.read.return_value = json.dumps(dict(full_name="example/demo", private=False,
@@ -163,4 +170,26 @@ def test_repository_metadata_uses_fixed_host_with_no_model_or_private_context(se
     assert status == 200 and json.loads(raw)["record"]["default_branch"] == "main"
     assert transport.call_args.args == ("api.github.com", 443)
     assert conn.request.call_args.args == ("GET", "/repos/example/demo")
+    assert provider.calls == 0
+
+
+@pytest.mark.parametrize("text", [
+    "Explain GitHub repository metadata for example/demo",
+    "Don't get GitHub repository metadata for example/demo",
+    "Summarize this: GitHub repository metadata for example/demo",
+    "GitHub repository metadata for example/demo and publish it",
+    "GitHub repository metadata for https://example.invalid/private",
+])
+def test_metadata_alias_never_approves_instructions_or_arbitrary_values(
+    service, monkeypatch, wire, text,
+):
+    transport, _, _, _ = wire
+    monkeypatch.setenv("SORA_PUBLIC_API_SOURCES", "github-repo")
+    _, provider, req = service()
+    status, _, raw = req("POST", PREVIEW, {"text": text}, login(req))
+    assert status == 200
+    plan = json.loads(raw)
+    assert plan["status"] in {"no_match", "clarify"}
+    assert "approval_id" not in plan
+    transport.assert_not_called()
     assert provider.calls == 0

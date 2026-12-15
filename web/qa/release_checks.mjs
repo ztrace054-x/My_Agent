@@ -391,6 +391,10 @@ export function releaseChecks(stage, driver) {
     await until("document.activeElement?.dataset.lookupApprove === ''");
     await click('#stream .msg.ai:last-child button + button');
     assert.equal((await requests()).length, 0);
+    await enter('GitHub repository metadata for example/demo');
+    await until("document.querySelector('#stream .msg.ai:last-child')?.textContent.includes('GitHub repository metadata is disabled')");
+    assert.equal((await requests()).length, 0);
+    assert.equal((await attempts()).length, modelCalls);
     const pin = 'a'.repeat(40);
     const file = 'Read GitHub file example/demo README.md at '+pin;
     await enter('Read GitHub file example/demo ../private at '+pin);
