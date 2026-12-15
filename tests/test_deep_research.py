@@ -1,6 +1,6 @@
 import json
+import sqlite3
 import tempfile
-import time
 from pathlib import Path
 from threading import Event
 from unittest import TestCase
@@ -98,16 +98,17 @@ class DeepResearch(TestCase):
         return self.engine.submit(self.chat, str(uuid4()), text)
 
     def result(self, mid):
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            row = self.store.message(mid)
-            with self.engine.lock:
-                active = mid in self.engine.active
-            if not active:
-                self.assertNotEqual(row["state"], "streaming")
-                return self.store.message(mid)
-            time.sleep(.01)
-        self.fail("research turn did not reach a terminal state")
+        # The worker persists usage after the terminal message. Let it finish
+        # before opening a separate reader. It needs engine.lock to unregister.
+        with self.engine.lock:
+            active = self.engine.active.get(mid)
+        if active:
+            worker = active[1]
+            worker.join(5)
+            self.assertFalse(worker.is_alive(), "research turn did not reach a terminal state")
+        row = self.store.message(mid)
+        self.assertNotEqual(row["state"], "streaming")
+        return row
 
     def test_explicit_mode_and_bounded_plan(self):
         self.assertEqual(classify(QUERY).kind, "deep-research")
@@ -169,6 +170,26 @@ class DeepResearch(TestCase):
         row = self.result(self.submit())
         self.assertEqual((row["state"], row["error"]), ("failed", "research_quota"))
         self.assertIn("quota limit was reached", row["text"])
+        self.assertNotIn(QUOTE, row["text"])
+        self.assertEqual(len(self.provider.calls), 2)
+
+    def test_result_waits_for_post_terminal_usage_writer(self):
+        self.seed()
+        self.provider.fail_at = 1
+        writing = Event()
+
+        def hold_writer(*args):
+            with sqlite3.connect(self.store.path) as db:
+                db.execute("BEGIN EXCLUSIVE")
+                writing.set()
+                # Longer than the store's busy timeout, within the fixture deadline.
+                Event().wait(.6)
+
+        with patch.object(self.store, "record_usage", side_effect=hold_writer):
+            mid = self.submit()
+            self.assertTrue(writing.wait(3))
+            row = self.result(mid)
+        self.assertEqual((row["state"], row["error"]), ("failed", "research_quota"))
         self.assertNotIn(QUOTE, row["text"])
         self.assertEqual(len(self.provider.calls), 2)
 

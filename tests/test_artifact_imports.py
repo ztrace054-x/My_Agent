@@ -9,7 +9,7 @@ from time import time
 
 import pytest
 
-from app.conversation.artifact_adapters import MAX_ARTIFACT_BYTES
+from app.conversation.artifact_adapters import MAX_ARTIFACT_BODY, MAX_ARTIFACT_BYTES
 from app.conversation.auth import auth_path, initialize
 from app.conversation.security_workspaces import Workspaces
 from app.conversation.server import make_server
@@ -188,7 +188,15 @@ def test_owner_api_retrieval_and_reporting(tmp_path, monkeypatch):
         status, result, _ = send("POST", endpoint, upload(target))
         assert status == 201
         assert send("POST", endpoint, upload(target))[0] == 200
-        assert send("POST", endpoint, upload(target) | {"content": "x" * 665_600})[0] == 413
+        # The handler rejects Content-Length before reading any bytes. Writing
+        # the body here can race the early close and hide the response.
+        assert MAX_ARTIFACT_BODY == 656_384
+        with closing(http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=4)) as conn:
+            conn.request("POST", "/api/v1/" + endpoint,
+                         headers=headers | {"Content-Length": str(MAX_ARTIFACT_BODY + 1)})
+            response = conn.getresponse()
+            assert response.status == 413
+            assert json.loads(response.read())["error"] == "request_size"
         manifest, = send("GET", root + "/artifact_import?after=0")[1]
         assert manifest["id"] == result["id"]
         link, = manifest["data"]["records"]
