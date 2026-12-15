@@ -12,16 +12,19 @@ UNRESOLVED_NUMERIC_CONFLICT = (
 FORMATTING = str.maketrans({ord(c): None for c in "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"})
 
 
+NUMBER = r"\d+(?:\.\d+)?"
+SIGNED_VALUE = rf"[+−-]?{NUMBER}"
 NUMERIC_FACT = re.compile(
-    r"([A-Za-z][A-Za-z0-9 _-]{0,80} (?:is|are|equals)) (\d+(?:\.\d+)?) ([A-Za-z%]+)\.?$",
+    rf"([A-Za-z][A-Za-z0-9 _-]{{0,80}} (?:is|are|equals)) ({SIGNED_VALUE}) ([A-Za-z%]+)\.?$",
     re.I,
 )
+NUMERIC_RANGE = rf"{SIGNED_VALUE}%?\s*(?:[-–—]|\bto\b)\s*{SIGNED_VALUE}%?"
+# Ranges consume their full span before the scalar branch is considered.
+NUMERIC_SPAN = re.compile(rf"(?<!\w)(?:{NUMERIC_RANGE}|[+−-]{NUMBER}%?)(?!\w)", re.I)
 
 
-SIGNED_NUMBER = r"[+−-]?\d+(?:\.\d+)?%?"
-NUMERIC_RANGE = re.compile(
-    rf"(?<!\w){SIGNED_NUMBER}\s*(?:[-–—]|\bto\b)\s*{SIGNED_NUMBER}(?!\w)", re.I
-)
+def numeric_value(value):
+    return Decimal(value.replace("−", "-"))
 
 
 def contains_excerpt(body, quote, *, whole_ranges=False):
@@ -33,20 +36,20 @@ def contains_excerpt(body, quote, *, whole_ranges=False):
 
     start_word = word_character(quote[0])
     end_word = word_character(quote[-1])
-    ranges = NUMERIC_RANGE.finditer(body) if whole_ranges and any(c.isdecimal() for c in quote) else iter(())
-    span = next(ranges, None)
+    spans = NUMERIC_SPAN.finditer(body) if whole_ranges and any(c.isdecimal() for c in quote) else iter(())
+    span = next(spans, None)
     start = body.find(quote)
     while start != -1:
         end = start + len(quote)
         if ((not start_word or start == 0 or not word_character(body[start - 1]))
                 and (not end_word or end == len(body) or not word_character(body[end]))):
-            # Reject a clipped endpoint such as "8 days" from "4–8 days".
+            # Reject a clipped range endpoint or a quote that drops a sign.
             # A separate intact occurrence can still support this quotation.
             while span and span.end() <= start:
-                span = next(ranges, None)
+                span = next(spans, None)
             if not span or span.start() >= start:
                 while span and span.end() <= end:
-                    span = next(ranges, None)
+                    span = next(spans, None)
                 if not span or span.start() >= end:
                     return True
         start = body.find(quote, start + 1)
@@ -62,7 +65,7 @@ def standalone_numeric(source):
         fact = NUMERIC_FACT.fullmatch(paragraph)
         if fact and paragraph.endswith("."):
             subject, value, unit = fact.groups()
-            yield paragraph, (subject.casefold(), unit.casefold()), Decimal(value)
+            yield paragraph, (subject.casefold(), unit.casefold()), numeric_value(value)
 
 
 def unrepresented_numeric_conflict(sources, quoted):
@@ -113,7 +116,7 @@ def evidence_answer(raw, knowledge, *, check_numeric_conflicts=False):
                 quoted.add((item["citation"], quote))
                 subject, value, unit = fact.groups()
                 numeric.setdefault((subject.casefold(), unit.casefold()), []).append(
-                    (document, Decimal(value)))
+                    (document, numeric_value(value)))
             name = source["name"]
             section = f" · {source['heading']}" if source["heading"] else ""
             version = f" · {source['version']}" if source["version"] else ""

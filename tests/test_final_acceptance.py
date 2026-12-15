@@ -292,3 +292,25 @@ def test_skill_approval_failure_and_duplicate_across_http(service, tmp_path):
     with engine.skill_journal.connection() as db:
         assert db.execute("SELECT count(*) FROM audit WHERE operation=? AND event='tool_started'", (plan.operation,)).fetchone()[0] == 2
     assert len(wire.payloads) == 1
+
+
+def test_signed_value_cannot_lose_its_sign_in_chat(service, tmp_path):
+    client, engine, wire = service
+    document = tmp_path / "thermal-policy.md"
+    document.write_text("The Spruce storage threshold is -8 degrees.")
+    engine.knowledge.ingest(document, approve=True, share=True, version="fixture")
+    evidence_response(wire, "8 degrees.")
+    assert submit(client, "/kb Spruce storage threshold")[2] == INSUFFICIENT
+    evidence_response(wire, "-8 degrees.")
+    answer = submit(client, "/kb Spruce storage threshold")[2]
+    assert "> -8 degrees." in answer and "[K1] thermal-policy.md" in answer
+
+
+def test_quote_can_keep_a_standalone_number_after_a_signed_occurrence():
+    from app.conversation.evidence import contains_excerpt
+
+    body = "The first threshold is −8 degrees. The second threshold is 8 degrees."
+    assert contains_excerpt(body, "8 degrees.", whole_ranges=True)
+    assert not contains_excerpt("The threshold is +8 degrees.", "8 degrees.", whole_ranges=True)
+    assert contains_excerpt("The threshold is −8 degrees.", "−8 degrees.", whole_ranges=True)
+    assert not contains_excerpt("The threshold is −8–+4 degrees.", "+4 degrees.", whole_ranges=True)

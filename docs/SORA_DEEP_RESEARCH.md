@@ -118,6 +118,11 @@ untrimmed local paragraphs with matching English numeric statements and
 units. If the model selects one such statement but omits a different value
 from another selected document, SORA reports that it cannot verify a single
 value. When both sides are cited, the published excerpts retain attribution.
+Citations must preserve a numeric range or the sign of a standalone value;
+for example, a source that says “−8 degrees” cannot support “8 degrees”
+unless the positive value occurs separately. Matching local numeric facts
+compare both ASCII and Unicode minus without changing the displayed quote.
+
 Extract matching is not proof of truth or entailment. The numeric check is
 not a general contradiction detector: it does not cover clipped paragraphs,
 paraphrases, general unit conversion, web evidence or evidence not packed.

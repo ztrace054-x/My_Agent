@@ -143,6 +143,10 @@ live provider and MCP interoperability, and VPS acceptance remain owner checks.
 
 ## Pending
 
+- APEX evidence precision candidate: recheck signed numeric citations, local
+  numeric conflicts and report integrity omissions. The owner must approve
+  publication; no change to the running release, providers, or startup.
+
 - [OMEGA #113](https://github.com/ztrace054-x/My_Agent/pull/113) and its
   [corrective PR #114](https://github.com/ztrace054-x/My_Agent/pull/114) are
   merged. #114 covers signed ranges, repeated statements, bounded excerpts

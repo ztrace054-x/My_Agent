@@ -209,6 +209,13 @@ correction, rollback, expiry, evidence changes, and target isolation.
 
 ## Local report exports
 
+A stored observation missing required fields, using the wrong field types,
+or failing its digest check is listed as an integrity failure. The report
+keeps the remaining valid observations, displays the omission in Markdown,
+and cannot reuse a decision or export approval bound to the earlier evidence.
+This does not repair malformed stored records; review the underlying source.
+
+
 In **Workspaces**, open **Assessment guidance and reports** and select a target
 under **Assessment report**. Generate and review the full Markdown draft.
 Explicitly approve its snapshot to unlock the Markdown and JSON downloads,

@@ -68,3 +68,32 @@ def test_chat_abstains_on_one_sided_conflict_but_allows_both(tmp_path):
                                     engine.knowledge.context("Spruce dispatch threshold")) == INSUFFICIENT
         finally:
             assert engine.shutdown()
+
+
+def test_signed_scalar_conflict_and_clipped_citation(tmp_path):
+    from app.conversation.evidence import evidence_answer
+
+    first = "The storage threshold is −8 degrees."
+    second = "The storage threshold is +4 degrees."
+    provider = FixtureProvider()
+    with patch.dict("os.environ", {}, clear=True):
+        engine = Engine(Store(tmp_path / "db"), ProviderRouter(provider))
+        try:
+            for name, body in (("manual-a.md", first), ("manual-b.md", second)):
+                engine.knowledge.ingest_upload(name, body.encode(), approve=True, share=True)
+            knowledge = engine.knowledge.context("storage threshold")
+            citations = {row["body"]: row["citation"] for row in json.loads(knowledge)}
+
+            def answer(check, *passages):
+                raw = json.dumps({"status": "supported", "passages": [
+                    {"quote": quote, "citation": citations[source]} for source, quote in passages]})
+                return check(raw, knowledge)
+
+            assert answer(evidence_answer, (first, "8 degrees.")) == INSUFFICIENT
+            assert answer(evidence_answer, (second, "4 degrees.")) == INSUFFICIENT
+            assert answer(knowledge_answer, (first, first)) == UNRESOLVED_NUMERIC_CONFLICT
+            both = answer(knowledge_answer, (first, first), (second, second))
+            assert f"> {first}" in both and f"> {second}" in both
+            assert "matching numerical statement" in both
+        finally:
+            assert engine.shutdown()
