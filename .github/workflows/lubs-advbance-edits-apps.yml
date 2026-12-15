@@ -1,0 +1,94 @@
+name: Build Lubs Advbance Edits Apps Windows Installer
+
+on:
+  push:
+    branches:
+      - feature/lubs-advbance-edits-apps-installer
+    paths:
+      - 'LubsAdvbanceEditsApps/source.part*'
+      - '.github/workflows/lubs-advbance-edits-apps.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-installer:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Reassemble source archive
+        shell: pwsh
+        run: |
+          $parts = Get-ChildItem 'LubsAdvbanceEditsApps/source.part*' | Sort-Object Name
+          if ($parts.Count -lt 1) { throw 'Source archive chunks are missing.' }
+          $encoded = ($parts | ForEach-Object { (Get-Content $_.FullName -Raw).Trim() }) -join ''
+          $zipPath = Join-Path $env:RUNNER_TEMP 'lubs-source.zip'
+          [IO.File]::WriteAllBytes($zipPath, [Convert]::FromBase64String($encoded))
+          $sourcePath = Join-Path $env:RUNNER_TEMP 'lubs-source'
+          Expand-Archive -LiteralPath $zipPath -DestinationPath $sourcePath -Force
+          $project = Join-Path $sourcePath 'LubsAdvbanceEditsApps'
+          if (!(Test-Path (Join-Path $project 'main.py'))) { throw 'Application source was not extracted correctly.' }
+          "PROJECT_DIR=$project" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install bundled Tesseract OCR
+        shell: pwsh
+        run: |
+          choco install tesseract --yes --no-progress
+          $source = Join-Path $env:ProgramFiles 'Tesseract-OCR'
+          if (!(Test-Path (Join-Path $source 'tesseract.exe'))) { throw 'Tesseract OCR installation was not found.' }
+          $target = Join-Path $env:PROJECT_DIR 'resources\tesseract'
+          New-Item -ItemType Directory -Path $target -Force | Out-Null
+          Copy-Item (Join-Path $source '*') $target -Recurse -Force
+          $tessdata = Join-Path $target 'tessdata'
+          New-Item -ItemType Directory -Path $tessdata -Force | Out-Null
+          Invoke-WebRequest 'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/ben.traineddata' -OutFile (Join-Path $tessdata 'ben.traineddata')
+          if (!(Test-Path (Join-Path $tessdata 'eng.traineddata'))) {
+            Invoke-WebRequest 'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/eng.traineddata' -OutFile (Join-Path $tessdata 'eng.traineddata')
+          }
+
+      - name: Install Python dependencies
+        shell: pwsh
+        run: |
+          Set-Location $env:PROJECT_DIR
+          python -m pip install --upgrade pip
+          if ($LASTEXITCODE -ne 0) { throw 'pip upgrade failed.' }
+          python -m pip install -r requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Python dependency installation failed.' }
+
+      - name: Build application
+        shell: pwsh
+        run: |
+          Set-Location $env:PROJECT_DIR
+          python -m PyInstaller --noconfirm --clean --windowed --onedir --name LubsAdvbanceEditsApps --icon assets\app.ico --add-data 'resources\tesseract;resources\tesseract' --collect-all cv2 --collect-all fitz main.py
+          if ($LASTEXITCODE -ne 0) { throw 'PyInstaller build failed.' }
+
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+
+      - name: Build EXE installer
+        shell: pwsh
+        run: |
+          Set-Location $env:PROJECT_DIR
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (!(Test-Path $iscc)) { $iscc = 'C:\Program Files\Inno Setup 6\ISCC.exe' }
+          if (!(Test-Path $iscc)) { throw 'Inno Setup compiler was not found.' }
+          & $iscc 'installer\LubsAdvbanceEditsApps.iss'
+          if ($LASTEXITCODE -ne 0) { throw 'EXE installer compilation failed.' }
+          $installer = Get-ChildItem (Join-Path $env:PROJECT_DIR 'release\*.exe')
+          if ($installer.Count -lt 1) { throw 'Installer EXE was not created.' }
+
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lubs-Advbance-Edits-Apps-Setup
+          path: ${{ env.PROJECT_DIR }}/release/*.exe
+          if-no-files-found: error
+          retention-days: 30
