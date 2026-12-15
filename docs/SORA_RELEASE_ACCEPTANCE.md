@@ -1,10 +1,29 @@
 # SORA release candidate and owner handoff
 
-**Disposition:** Feature frozen. The commit below has a verified CI package
-and local browser acceptance evidence. It is not a published release or an
-approved VPS deployment. Owner checks remain open.
+**Disposition:** Revision-bound handoff, not a published release or VPS approval.
+Select evidence for the exact candidate; passing CI does not certify an installation
+or live-model quality.
 
-## Candidate and evidence
+## Verified main baseline: PR #114
+
+- Source: [`8acd5718cc2bb4f6ae32a94280d84c427bfb564d`](https://github.com/ztrace054-x/My_Agent/commit/8acd5718cc2bb4f6ae32a94280d84c427bfb564d), merge of [PR #114](https://github.com/ztrace054-x/My_Agent/pull/114).
+- Post-merge [backend and frontend CI](https://github.com/ztrace054-x/My_Agent/actions/runs/49524785659)
+  and [release validation](https://github.com/ztrace054-x/My_Agent/actions/runs/49524785609)
+  succeeded at that SHA.
+- Use [CI artifact 16869648761](https://github.com/ztrace054-x/My_Agent/actions/runs/49524785609/artifacts/16869648761),
+  `sora-release-candidate-49524785609-1`. The independently verified inner
+  `sora-rc.tar.gz` SHA-256 is
+  `0d31407d1a59df19947dd024286c21a1a122dabe65edcd72c88f9160c45b3493`.
+  GitHub lists expiry at **2026-12-22 11:02 UTC**. The outer ZIP digest is not
+  the inner archive digest. After expiry, build from the same pinned source
+  using the procedure below and independently verify the newly built archive.
+- Authenticated Chromium acceptance on the exact archive used synthetic state
+  and scripted providers. Owner sign-in, live provider quality, native voice,
+  external MCP and VPS operation require separate evidence. Verify the current
+  local process and readiness rather than inferring them from an installed
+  manifest or from this archive check.
+
+## Historical candidate and evidence: PR #81
 
 - Source: [`d19a30c93566e0de7fe3e0574f2927fa7ff55661`](https://github.com/ztrace054-x/My_Agent/commit/d19a30c93566e0de7fe3e0574f2927fa7ff55661)
   on `main`, the merge of [PR #81](https://github.com/ztrace054-x/My_Agent/pull/81).

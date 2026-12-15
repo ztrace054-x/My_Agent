@@ -23,7 +23,8 @@ prereleases and unsupported ranges give an unknown result. A match says
 nothing about installation or runtime tests. DOI requests may include
 the exact `https://doi.org/` prefix. Only the extracted identifier goes to
 Crossref. A pinned README request also accepts “Read GitHub README for
-OWNER/REPO at FULL_COMMIT_SHA”.
+OWNER/REPO at FULL_COMMIT_SHA”. For repository metadata,
+“GitHub repository metadata for OWNER/REPO” uses the same approval flow.
 
 Send the request. SORA previews the source, its host, and the exact public
 parameters that would leave the service. Choose **Approve lookup** or

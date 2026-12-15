@@ -1,6 +1,6 @@
 # SORA handoff
 
-For release tasks, consult the [release candidate and owner handoff](SORA_RELEASE_ACCEPTANCE.md) for the pinned artifact, install path, and pending acceptance gates.
+For release tasks, consult the [release candidate and owner handoff](SORA_RELEASE_ACCEPTANCE.md) for the verified #114 artifact, historical #81 evidence, and pending acceptance gates.
 
 SORA (MY_AGENT) is a personal AI agent for a single owner.
 Its browser workspace streams model replies and stores conversations, owner memory, and knowledge in local SQLite.
@@ -143,13 +143,14 @@ live provider and MCP interoperability, and VPS acceptance remain owner checks.
 
 ## Pending
 
-- [OMEGA #113](https://github.com/ztrace054-x/My_Agent/pull/113) merged at
-  `df51a19`. Both main workflows passed. The corrective branch covers
-  signed ranges, repeated statements, bounded excerpts and connector previews.
+- [OMEGA #113](https://github.com/ztrace054-x/My_Agent/pull/113) and its
+  [corrective PR #114](https://github.com/ztrace054-x/My_Agent/pull/114) are
+  merged. #114 covers signed ranges, repeated statements, bounded excerpts
+  and connector previews. Use the [revision-bound release evidence](SORA_RELEASE_ACCEPTANCE.md#verified-main-baseline-pr-114).
   See [Connectors](NEXUS.md) for setup. Keep the
   [eleven staged notes](knowledge-review/README.md) outside the active index.
-  Before owner installation, verify the corrective merge, both main workflows,
-  the matching release archive, quiesced backup and rollback readiness.
+  Any owner-approved installation or rollback still needs a verified backup
+  and fresh runtime checks.
 
 - [Public GitHub reads](SORA_PUBLIC_INTELLIGENCE.md#github-read-permissions)
   on #107. File checks passed against published source and documentation.

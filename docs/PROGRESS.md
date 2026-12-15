@@ -360,3 +360,10 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   repetitions in comparisons and recovered late evidence under tight budgets.
   Added public lookup forms and server setup guidance to the existing
   [Connectors dialog](NEXUS.md). Clarified local single-file review.
+
+- ASCEND candidate · Routed explicit public GitHub repository metadata wording
+  to the existing fixed-host, owner-approved lookup. Added authenticated
+  positive and negative routing regressions and an offline browser check for
+  a disabled source. Updated the revision-bound release handoff for #114 and
+  retained historical #81 evidence. No connector permission or shipped UI
+  change. Verify CI at the submitted and merged revisions before release.
