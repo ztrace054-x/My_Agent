@@ -327,7 +327,11 @@ export function releaseChecks(stage, driver) {
     assert.match(await js(`${answer}.textContent`), /fixture_parcel\.py.*SHA-256 [0-9a-f]{64}/s);
     assert.equal(await js(`${answer}.querySelectorAll('img').length`), 0);
     assert.equal((await attempts()).length, evidenceCalls + 1);
-    console.log('Code citation retained source lines, checksum, and inert literal formatting');
+    await send('/kb fixture_parcel_limit weight clip check');
+    await until(`${ready} && ${answer}?.textContent.includes('insufficient verified evidence')`);
+    assert.equal(await js(`Boolean(${answer}.querySelector('pre code'))`), false);
+    assert.equal((await attempts()).length, evidenceCalls + 2);
+    console.log('Code citation preserved original lines and rejected a clipped expression');
     const researchCalls = (await attempts()).length;
     await send('/research fixture calibration and missing schedule');
     await until(`${ready} && ${answer}?.textContent.includes('Research findings')`);

@@ -126,3 +126,18 @@ def test_one_overlong_source_line_uses_previous_bounded_fallback():
     assert (window, start, end) == excerpt(text, terms, 120)
     assert "quota_limit = maximum" in window
     assert len(window.encode("utf-8")) <= 120
+
+
+def test_mapped_code_quote_cannot_omit_a_visible_operator_suffix(service, tmp_path):
+    from app.conversation.evidence import INSUFFICIENT
+
+    client, engine, wire = service
+    path = tmp_path / "interval.js"
+    source = "function windowEnd(start, length) {\n  return start + length + 1;\n}"
+    path.write_text("// Exclusive end of [start, start + length)\n" + source + "\n")
+    engine.knowledge.ingest(path, approve=True, share=True, version="v1")
+    reply(wire, "  return start + length")
+    assert submit(client, "/kb windowEnd length")[2] == INSUFFICIENT
+    reply(wire, "  return start + length + 1;")
+    answer = submit(client, "/kb windowEnd length")[2]
+    assert "source lines 3–3" in answer and "  return start + length + 1;" in answer
