@@ -227,3 +227,5 @@ Answer-dependent references still require the answer, and the total prompt
 budget is unchanged. Run `tests/test_continuity_replacement.py` to reproduce
 the scripted dispatch scenarios. This candidate is not the original,
 unrecovered TITAN III commit. Review and publication are separate gates.
+
+TITAN IV adds a narrowly bounded [explicit companion definition](PHASE5_KNOWLEDGE.md#explicit-companion-definitions) lookup for compact `/kb`. Its review follows the merged continuity replacement; use the combined offline and exact-archive checks before publication.

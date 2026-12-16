@@ -411,3 +411,8 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   self-contained engineering turns when its oversized answer cannot fit.
   The original TITAN III Git object was not recovered. This is a new
   candidate, with separate fixture results and release gates.
+
+- TITAN IV verification candidate · Keep accepted retrieval as the primary
+  pass and append at most one explicitly named, shared declaration candidate
+  if it fits. Never infer the source relationship. Preserve source identity
+  and leave the release sequence gated on earlier TITAN work.

@@ -63,3 +63,20 @@ Grounded defensive skills can also cite exact-ID records from the opt-in
 [public vulnerability cache](SORA_VULNERABILITY_INTELLIGENCE.md). Those
 records retain public provenance and retrieval time and fall out of retrieval
 when their snapshot expires. Public refresh remains an owner-run operation.
+
+### Explicit companion definitions
+
+For a compact `/kb parcelPrice rateBasis` request, SORA can add one
+unambiguous, explicitly named declaration candidate from already shared,
+line-mapped Python, JavaScript or TypeScript source. It uses the original
+lexical search and appends the candidate only after the regular evidence
+has been packed and only if the existing passage and byte budgets allow.
+Filename language and stored edition must match; an unversioned match is
+not proof that the files belong together. Source coordinates, original
+line completeness, and digests stay bound to each document.
+
+This recognizes narrow declaration shapes, not imports or program
+dependencies. The evidence is labeled as an explicit name match with
+unverified linkage. If it is missing or ambiguous, look up the exact
+helper separately. Local search and general relevance thresholds do not
+change; no new data is shared.

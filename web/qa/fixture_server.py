@@ -57,7 +57,15 @@ class BrowserProvider(Fixture):
                     sections.append({"status": "supported", "passages": []})  # no valid step
                 yield json.dumps({"sections": sections})
         elif control.knowledge not in ("", "[]"):
-            first = json.loads(control.knowledge)[0]
+            rows = json.loads(control.knowledge)
+            if history[-1]["text"] == "/kb parcelPrice rateBasis":
+                assert [row["name"] for row in rows] == ["price.js", "rates.js"]
+                assert rows[1]["relation"] == "Explicit name match; linkage not verified"
+                yield json.dumps({"status": "supported", "passages": [
+                    {"citation": row["citation"], "quote": row["body"].splitlines()[0]} for row in rows
+                ]})
+                return
+            first = rows[0]
             quote = first["body"].splitlines()[0] if first["name"] == "Approved local inspection" else EVIDENCE
             if first["name"] == "fixture_parcel.py":
                 quote = ("    return weight" if "clip check" in history[-1]["text"] else PROVENANCE_QUOTE)
@@ -95,10 +103,11 @@ class ReleaseProvider(BrowserProvider):
 
     def stream(self, history, control):
         record = {"provider": self.name}
-        if history[-1]["text"] == CONTINUITY_QUESTION:
+        if history[-1]["text"] in {CONTINUITY_QUESTION, "/kb parcelPrice rateBasis"}:
             messages = control.prompt.messages
-            record.update(correction_present={"role": "user", "content": REVISED_REQUIREMENT} in messages,
-                          draft_present=any(row["content"] == VERBOSE_DRAFT for row in messages))
+            record.update(correction_present=any(REVISED_REQUIREMENT in row["content"] for row in messages),
+                          draft_present=any(row["content"] == VERBOSE_DRAFT for row in messages),
+                          companion_present=any("function rateBasis()" in row["content"] for row in messages))
         if self.name == "Gemini":
             payload = self.serializer.request_payload(control.prompt.messages, control.max_output_tokens)
             wire = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode()
@@ -139,6 +148,10 @@ def release_fixture():
     server.engine.knowledge.ingest_upload(
         "fixture_long.js", ("const long_measure = base" + " + delta" * 150 + " + 7;\n").encode(),
         approve=True, share=True)
+    server.engine.knowledge.ingest_upload("price.js",
+        b"function parcelPrice(units) { return units * rateBasis(); }\n", approve=True, share=True)
+    server.engine.knowledge.ingest_upload("rates.js",
+        b"function rateBasis() { return 25; }\n", approve=True, share=True)
     server.engine.knowledge.ingest_upload("calibration.txt", EVIDENCE.encode(), approve=True, share=True)
     intelligence = server.engine.public_intelligence
     intelligence.enabled = frozenset(("github", "crossref", "npm", "open-meteo", "frankfurter"))
