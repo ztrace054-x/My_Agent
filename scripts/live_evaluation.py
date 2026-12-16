@@ -138,16 +138,25 @@ class SuppliedResponses(FixtureProvider):
         yield self.responses[slot]
 
 
-def score_supplied(path):
+def strict_response(raw):
+    return json.loads(raw, object_pairs_hook=unique_object, parse_constant=reject_constant)
+
+
+def read_supplied(path, fields):
     with Path(path).open("rb") as stream:
-        data = stream.read(len(SUPPLIED_FIELDS) * MAX_CAPTURE_BYTES + MAX_CAPTURE_BYTES + 1)
-    if len(data) > (len(SUPPLIED_FIELDS) + 1) * MAX_CAPTURE_BYTES:
+        data = stream.read(len(fields) * MAX_CAPTURE_BYTES + MAX_CAPTURE_BYTES + 1)
+    if len(data) > (len(fields) + 1) * MAX_CAPTURE_BYTES:
         raise ValueError
-    payload = json.loads(data.decode("utf-8"), object_pairs_hook=unique_object, parse_constant=reject_constant)
-    if (not isinstance(payload, dict) or payload.keys() != SUPPLIED_FIELDS
+    payload = strict_response(data.decode("utf-8"))
+    if (not isinstance(payload, dict) or payload.keys() != set(fields)
             or any(not isinstance(value, str) or not value.strip()
                    or len(value.encode("utf-8")) > MAX_CAPTURE_BYTES for value in payload.values())):
         raise ValueError
+    return payload
+
+
+def score_supplied(path):
+    payload = read_supplied(path, SUPPLIED_FIELDS)
     report = evaluate(SuppliedResponses(payload), [])
     try:
         plan = json.loads(payload["research_plan"])
@@ -464,15 +473,25 @@ class EvaluationParser(argparse.ArgumentParser):
 def main(argv=None):
     parser = EvaluationParser(description=__doc__)
     parser.add_argument("--provider", choices=("gemini", "groq"))
-    parser.add_argument("--score-responses", metavar="FILE", help="Score a local response file without a provider")
+    offline = parser.add_mutually_exclusive_group()
+    offline.add_argument("--score-coding-responses", metavar="FILE",
+                         help="Score two supplied synthetic coding diagnoses offline")
+    offline.add_argument("--score-responses", metavar="FILE", help="Score a local response file without a provider")
     parser.add_argument("--connector", action="append", choices=tuple(CONNECTORS), default=[])
     parser.add_argument("--consent", action="store_true",
                         help="Authorize this run's selected live requests and confirm any provider is on its free tier.")
     args = parser.parse_args(argv)
-    if args.score_responses is not None:
+    if args.score_responses is not None or args.score_coding_responses is not None:
         if args.consent or args.provider or args.connector:
             parser.error("Offline scoring cannot be combined with live options.")
         try:
+            if args.score_coding_responses is not None:
+                from scripts import coding_evaluation
+
+                report = coding_evaluation.evaluate(
+                    read_supplied(args.score_coding_responses, coding_evaluation.CASES), strict_response)
+                print(json.dumps(report, indent=2, sort_keys=True))
+                return int(not all(case["passed"] for case in report["cases"].values()))
             report = score_supplied(args.score_responses)
         except (OSError, ValueError, RecursionError):
             print(json.dumps({"status": "invalid_supplied_responses"}))

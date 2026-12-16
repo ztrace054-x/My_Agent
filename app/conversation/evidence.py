@@ -34,7 +34,7 @@ def numeric_value(value):
     return Decimal(value.replace("−", "-"))
 
 
-def contains_excerpt(body, quote, *, whole_ranges=False):
+def contains_excerpt(body, quote, *, whole_ranges=False, whole_code_lines=False):
     if not quote:
         return False
 
@@ -48,7 +48,15 @@ def contains_excerpt(body, quote, *, whole_ranges=False):
     start = body.find(quote)
     while start != -1:
         end = start + len(quote)
-        if ((not start_word or start == 0 or not word_character(body[start - 1]))
+        line_aligned = True
+        if whole_code_lines:
+            # An exact substring can reverse the apparent meaning of code
+            # when it omits a visible prefix or suffix on that line.
+            newline = body.find("\n", end)
+            line_aligned = (start == 0 or body[start - 1] == "\n") and not body[
+                end:newline if newline != -1 else len(body)
+            ].strip()
+        if (line_aligned and (not start_word or start == 0 or not word_character(body[start - 1]))
                 and (not end_word or end == len(body) or not word_character(body[end]))):
             # Reject a clipped range endpoint or a quote that drops a sign.
             # A separate intact occurrence can still support this quotation.
@@ -117,7 +125,9 @@ def evidence_answer(raw, knowledge, *, check_numeric_conflicts=False):
             external = web or source.get("public_intel") is True
             is_code = not external and "." + name.rsplit(".", 1)[-1].lower() in LINE_MAPPED_CODE
             quote = item["quote"].strip("\r\n") if is_code else item["quote"].strip()
-            if not quote.strip() or not contains_excerpt(source["body"], quote, whole_ranges=True):
+            if not quote.strip() or not contains_excerpt(
+                    source["body"], quote, whole_ranges=True,
+                    whole_code_lines=is_code and "source_line_start" in source):
                 return INSUFFICIENT
             cites_external |= external
             conditions = ()

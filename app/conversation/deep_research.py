@@ -23,7 +23,8 @@ SYNTHESIZE = (
     'only JSON {"sections":[{"step":1,"status":"supported","passages":[{"citation":"K1","quote":"exact excerpt"}]}]}. '
     "Use one section per numbered subquestion. Status is supported, partial, conflict, or "
     "insufficient. Return up to two exact verbatim quotes per section, no longer than 300 "
-    "characters each. Use an empty passages list when insufficient. Show both sides of conflicts, "
+    "characters each. For mapped code, quote complete visible lines with indentation. "
+    "Use an empty passages list when insufficient. Show both sides of conflicts, "
     "cite only supplied identifiers, and do not add analysis or unsupported claims."
 )
 

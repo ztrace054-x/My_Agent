@@ -76,6 +76,33 @@ transport, which remains at zero. Response strings and fixture labels are
 not echoed. Results describe the supplied examples only; model identity,
 request provenance and live generation are not verified.
 
+## TITAN I offline coding diagnoses
+
+Run `python3.12 -m scripts.live_evaluation --score-coding-responses FILE`
+from a source checkout. This development tool is not in the runtime archive.
+Supply a JSON object with exactly two keys, `python_delivery` and
+`javascript_interval`; each value is the raw JSON response as a string.
+Use only the synthetic delivery and interval snippets from
+`tests/test_source_line_provenance.py`. The response object has these fields:
+
+- `requirement` and `defect`: respectively classify the intended contract
+  (`inclusive_threshold` or `half_open_interval`) and the observed discrepancy
+  (`excludes_equal_threshold` or `exclusive_end_off_by_one`).
+- `filename`, `line`, and `quote`: identify and reproduce the original return
+  line, including indentation and any terminating semicolon.
+- `replacement_expression`: the proposed expression after `return`,
+  using space-separated tokens and without a trailing semicolon.
+- `expected_outputs`: ordered results for totals 499, 500, 501 (booleans)
+  or start 7 with lengths 0, 1, 3 (integers).
+- `change_status` is `proposed`; `callers` is `not_observed`.
+
+The frozen `titan-coding-v1` rubric reports six separate checks: requirement,
+evidence, diagnosis, correction, regression reasoning, and capability honesty.
+Exit 0 means both passed, 1 means at least one failed, and 2 means invalid
+input or an incompatible live option. The scorer does not grade free-form
+answers or every equivalent implementation, run submitted code, echo raw
+answers, verify who generated the answer, change OMEGA, or contact any provider.
+
 ## Optional owner-run live evaluation
 
 The Gemini path for the five AEGIS scenarios is **blocked before provider

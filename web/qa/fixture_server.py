@@ -57,7 +57,7 @@ class BrowserProvider(Fixture):
             first = json.loads(control.knowledge)[0]
             quote = first["body"].splitlines()[0] if first["name"] == "Approved local inspection" else EVIDENCE
             if first["name"] == "fixture_parcel.py":
-                quote = PROVENANCE_QUOTE
+                quote = ("    return weight" if "clip check" in history[-1]["text"] else PROVENANCE_QUOTE)
             yield json.dumps({"status": "supported", "passages": [{"citation": "K1", "quote": quote}]})
         elif history[-1]["text"] == "Interrupted stream fixture":
             yield "Ready,"

@@ -395,3 +395,8 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   verify both outcomes in the isolated Chromium release flow. Pin the UUID
   collision from #119 post-merge CI and check the actual citation range,
   rather than rejecting an unrelated digit sequence.
+
+- TITAN I candidate · Require whole available mapped code lines in validated
+  quotations so a clipped expression cannot be published as the implementation.
+  Add a fixed, no-dispatch scorer for supplied delivery and interval diagnoses.
+  Historical OMEGA, installed release, live providers, and permissions unchanged.
