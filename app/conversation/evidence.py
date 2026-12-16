@@ -165,6 +165,12 @@ def evidence_answer(raw, knowledge, *, check_numeric_conflicts=False):
                                     for conditions in applicability.values() if conditions}) > 1
         numeric_conflict = any(left != right and a != b for facts in numeric.values()
                                for left, a in facts for right, b in facts)
+        missing_comparable_scope = any(
+            left != right and scoped_value != unscoped_value
+            for (subject, unit, scope), facts in numeric.items() if scope
+            for left, scoped_value in facts
+            for right, unscoped_value in numeric.get((subject, unit, ()), ())
+        )
         if status == "conflict" and len(documents) < 2:
             return INSUFFICIENT
         if check_numeric_conflicts and quoted and unrepresented_numeric_conflict(sources, quoted):
@@ -178,6 +184,9 @@ def evidence_answer(raw, knowledge, *, check_numeric_conflicts=False):
             detail = ("The cited sources state different applicability conditions. "
                       "Verify which condition applies; the excerpts do not establish a single answer.")
             header = f"{header} {detail}" if status == "partial" else detail
+        if missing_comparable_scope:
+            header += (" The cited sources give different values and one does not state applicability. "
+                       "The excerpts do not establish a single answer.")
         if numeric_conflict and status != "conflict":
             header += " The sources report differing information for a matching numerical statement. Verify which source applies."
         return "\n\n".join([header, *lines])

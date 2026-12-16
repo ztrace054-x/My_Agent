@@ -94,3 +94,30 @@ def test_signed_local_value_and_applicability_are_both_required(service, tmp_pat
     scripted_reply(wire, ("K1", value), ("K1", scope))
     answer = submit(client, query)[2]
     assert f"> {scope}" in answer and f"> {value}" in answer
+
+
+def test_scoped_and_unscoped_values_do_not_imply_one_answer(service, tmp_path):
+    client, engine, wire = service
+    notice = "Applicability: offline demonstration workers only."
+    exception = "Not applicable to unattended production deployments."
+    scoped = "Maple archive hold time is 8 days."
+    unscoped = "Maple archive hold time is 12 days."
+    rows = (
+        ("demo.md", f"{notice}\n\n{exception}\n\n{scoped}"),
+        ("overview.md", unscoped),
+    )
+    for name, body in rows:
+        path = tmp_path / name
+        path.write_text(body, encoding="utf-8")
+        engine.knowledge.ingest(path, approve=True, share=True)
+    query = "Maple archive hold time"
+    packed = json.loads(engine.knowledge.context(query, compact=True))
+    cites = {row["name"]: row["citation"] for row in packed}
+    demo, overview = cites["demo.md"], cites["overview.md"]
+    scripted_reply(wire, (demo, scoped), (demo, notice), (overview, unscoped))
+    assert "8 days" not in submit(client, "/kb " + query)[2]
+    scripted_reply(wire, (demo, scoped), (demo, notice), (demo, exception), (overview, unscoped))
+    answer = submit(client, "/kb " + query)[2]
+    assert "one does not state applicability" in answer
+    assert "matching numerical statement" not in answer
+    assert all(f"> {quote}" in answer for quote in (notice, exception, scoped, unscoped))

@@ -375,4 +375,6 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - APEX applicability follow-up · Retain separate versioned source identity,
   keep explicit applicability in bounded local evidence, and require exact
   same-citation conditions in local answers. Linked to merged #116's signed
-  quotation and report-integrity guards. No new execution authority.
+  quotation and report-integrity guards. APEX IV adds an authenticated
+  regression and a comparability warning for disagreeing scoped and
+  unscoped values. No new execution authority.

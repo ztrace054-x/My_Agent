@@ -145,7 +145,10 @@ live provider and MCP interoperability, and VPS acceptance remain owner checks.
 
 - APEX applicability follow-up builds on merged #116. Keep stored edition
   identity and literal applicability in retrieval and final citations.
-  Publication and owner installation remain separate approval gates.
+  APEX IV warns when conflicting local values combine a stated scope with
+  an unknown scope; it keeps the quoted notices and cited values. Run the
+  named applicability regression and bind browser acceptance to the final
+  archive. Publication, CI and owner installation are separate gates.
 
 - APEX evidence precision candidate: recheck signed numeric citations, local
   numeric conflicts and report integrity omissions. The owner must approve
