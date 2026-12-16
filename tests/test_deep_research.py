@@ -146,6 +146,26 @@ class DeepResearch(TestCase):
                           "research_synthesis", "completed"])
         self.assertEqual(usage, ["deep research", "deep research"])
 
+    def test_independent_supported_section_survives_malformed_sibling(self):
+        self.seed()
+        self.engine.research_limits = Limits(steps=2)
+        self.provider.responses = [PLANNER, answer(section(), {"status": "supported", "passages": []})]
+        result = self.result(self.submit())["text"]
+        self.assertIn(QUOTE, result)
+        self.assertIn("[K1] calibration.txt", result)
+        self.assertIn("### 2. calibration schedule", result)
+        self.assertIn(INSUFFICIENT, result)
+        self.assertEqual(len(self.provider.calls), 2)
+
+    def test_duplicate_steps_cannot_supply_a_quote_but_independent_step_survives(self):
+        self.seed()
+        sources = self.engine.knowledge.context("factory calibration frequency")
+        result = render_answer(answer(section(), section(), dict(section(), step=2)),
+                               ["ambiguous", "supported", "omitted"], sources)
+        self.assertIn("### 1. ambiguous\n\n" + INSUFFICIENT, result)
+        self.assertIn("### 2. supported", result)
+        self.assertEqual(result.count(QUOTE), 1)
+
     def test_reject_forged_quote_and_id(self):
         self.seed()
         sources = self.engine.knowledge.context("factory calibration frequency")

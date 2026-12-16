@@ -143,6 +143,12 @@ live provider and MCP interoperability, and VPS acceptance remain owner checks.
 
 ## Pending
 
+- AEGIS III follows merged #119. Verify the exact merged artifact before any
+  separately approved #115 upgrade; owner login and private data checks are
+  distinct from the synthetic historical migration rehearsal. The follow-up
+  keeps valid Research sections despite independent malformed slots and
+  prefers complete source lines within existing retrieval bounds.
+
 - AEGIS II follows merged #118. The Knowledge Base now records absolute code
   lines for newly approved source; older rows and ambiguous excerpts keep
   chunk references. Score supplied synthetic answers locally using the

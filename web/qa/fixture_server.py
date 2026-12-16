@@ -44,12 +44,15 @@ class BrowserProvider(Fixture):
 
     def stream(self, history, control):
         if control.category == "deep research":
+            partial = "fixture calibration and missing schedule" in history[-1]["text"]
             if control.max_output_tokens == 256:
-                yield '["calibration interval"]'
+                yield json.dumps(["calibration interval", "missing schedule"] if partial else ["calibration interval"])
             else:
-                yield json.dumps({"sections": [{"step": 1, "status": "supported", "passages": [
-                    {"citation": "K1", "quote": EVIDENCE}
-                ]}]})
+                sections = [{"step": 1, "status": "supported",
+                             "passages": [{"citation": "K1", "quote": EVIDENCE}]}]
+                if partial:
+                    sections.append({"status": "supported", "passages": []})  # no valid step
+                yield json.dumps({"sections": sections})
         elif control.knowledge not in ("", "[]"):
             first = json.loads(control.knowledge)[0]
             quote = first["body"].splitlines()[0] if first["name"] == "Approved local inspection" else EVIDENCE
@@ -117,8 +120,10 @@ def release_fixture():
     server = backend.make_server(db, active, 0,
                                  provider_options=(active, DisconnectedProvider(), ConsentProvider()))
     server.engine.knowledge.ingest_upload(
-        "fixture_parcel.py", ("\n# Fixture source\n" + PROVENANCE_QUOTE + "\n").encode(),
+        "fixture_parcel.py", (("  # " + "z" * 36 + "\n") * 7 + PROVENANCE_QUOTE
+                              + "\n" + "    # assurance notes broad\n" * 13).encode(),
         approve=True, share=True)
+    server.engine.knowledge.ingest_upload("calibration.txt", EVIDENCE.encode(), approve=True, share=True)
     intelligence = server.engine.public_intelligence
     intelligence.enabled = frozenset(("github", "crossref", "npm", "open-meteo", "frankfurter"))
     source = b"<img src=x> untrusted repository text"

@@ -1,6 +1,9 @@
 """Absolute source lines are derived locally, never supplied by a provider."""
 from hashlib import sha256
 import json
+import re
+from types import SimpleNamespace
+from uuid import UUID
 
 import pytest
 
@@ -18,11 +21,14 @@ def reply(wire, quote):
     ("interval.js", "\n// Café settings\n\n", "function windowEnd(start, length) {\n  return start + length + 1;\n}", "\n"),
     ("empty.ts", "\n// Use an empty result on empty input\n", "function empty(items: string[]) {\n  return items.length === 0;\n}", "\r\n"),
 ])
-def test_source_provenance_uses_original_lines_and_digest(service, tmp_path, name, prefix, quote, newline):
+def test_source_provenance_uses_original_lines_and_digest(service, tmp_path, monkeypatch, name, prefix, quote, newline):
     client, engine, wire = service
     path = tmp_path / name
     raw = (prefix + quote + "\n").replace("\n", newline).encode("utf-8")
     path.write_bytes(raw)
+    # Deliberately reproduce the exact UUID substring seen in post-merge CI.
+    ident = UUID("8c85bbf6-b999-42f1-95f9-7d44fcc3bf92")
+    monkeypatch.setattr("app.conversation.knowledge.uuid", SimpleNamespace(uuid4=lambda: ident))
     engine.knowledge.ingest(path, approve=True, share=True, version="reviewed-v1")
     reply(wire, quote)
     query = {".py": "eligible total", ".js": "windowEnd length", ".ts": "empty items"}[path.suffix]
@@ -30,8 +36,8 @@ def test_source_provenance_uses_original_lines_and_digest(service, tmp_path, nam
     first = prefix.count("\n") + 1
     last = first + quote.count("\n")
     assert f"{name} · reviewed-v1" in answer
-    assert f"source lines {first}–{last}" in answer
-    assert sha256(raw).hexdigest() in answer and "999" not in answer
+    assert re.findall(r" · source lines (\d+)–(\d+)(?= ·|$)", answer) == [(str(first), str(last))]
+    assert sha256(raw).hexdigest() in answer and str(ident) in answer
     assert quote in answer
 
 
@@ -88,3 +94,35 @@ def test_bounded_excerpt_retains_offsets_and_original_line(service, tmp_path):
     answer = submit(client, "/kb eligibility_gate user is_ready")[2]
     assert "source lines 20–21" in answer and quote in answer
     assert "characters " in answer
+
+
+def test_bounded_source_window_keeps_full_lines_at_equal_query_coverage(service, tmp_path):
+    client, engine, wire = service
+    head = ("  # " + "z" * 36 + "\n") * 7
+    contract = "def delivery_total(items):\n    return compute_total(items, inclusive=True)"
+    original = head + contract + "\n" + "    # assurance notes broad\n" * 13
+    path = tmp_path / "delivery.py"
+    path.write_text(original, encoding="utf-8")
+    engine.knowledge.ingest(path, approve=True, share=True, version="v3")
+    query = "delivery items inclusive"
+    packed, = json.loads(engine.knowledge.context(query, compact=True))
+    start, end = packed["excerpt_start"], packed["excerpt_end"]
+    assert (start == 0 or original[start - 1] == "\n")
+    assert end == len(original) or original[end - 1] == "\n" or original[end] == "\n"
+    assert len(packed["body"].encode()) <= 720 and contract in packed["body"]
+    reply(wire, contract)
+    answer = submit(client, "/kb " + query)[2]
+    assert "source lines 8–9" in answer and f"~~~\n{contract}\n~~~" in answer
+    assert "SHA-256" in answer
+
+
+def test_one_overlong_source_line_uses_previous_bounded_fallback():
+    from app.conversation.retrieval import evidence_window, excerpt
+
+    text = "unused " * 160 + "quota_limit = maximum "
+    terms = {"quota", "maximum"}
+    row = {"body": text, "source_line_start": 7}
+    window, start, end = evidence_window(row, terms, 120)
+    assert (window, start, end) == excerpt(text, terms, 120)
+    assert "quota_limit = maximum" in window
+    assert len(window.encode("utf-8")) <= 120

@@ -82,12 +82,18 @@ def render_answer(raw, questions, sources, *, insufficient=INSUFFICIENT):
         data = json.loads(raw)["sections"]
         if not isinstance(data, list) or len(data) > len(questions):
             return insufficient
-        sections = {}
+        sections, duplicates = {}, set()
         for item in data:
-            step = item["step"]
-            if type(step) is not int or not 1 <= step <= len(questions) or step in sections:
-                return insufficient
+            step = item.get("step") if isinstance(item, dict) else None
+            if type(step) is not int or not 1 <= step <= len(questions):
+                continue
+            if step in sections:
+                duplicates.add(step)
             sections[step] = item
+        # An ambiguous slot cannot be resolved by choosing one of its
+        # replies. Keep independently valid slots and show the gap.
+        for step in duplicates:
+            del sections[step]
     except (KeyError, TypeError, ValueError, RecursionError):
         return insufficient
 

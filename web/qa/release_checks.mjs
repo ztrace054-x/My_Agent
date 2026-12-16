@@ -321,13 +321,21 @@ export function releaseChecks(stage, driver) {
     console.log('Unicode /kb retained its evidence gate in default, Reasoning and Research modes');
     const evidenceCalls = (await attempts()).length;
     await send('/kb fixture_parcel_limit weight');
-    await until(`${ready} && ${answer}?.textContent.includes('source lines 3–5')`);
+    await until(`${ready} && ${answer}?.textContent.includes('source lines 8–10')`);
     assert.equal(await js(`${answer}.querySelector('pre code')?.textContent`),
       'def fixture_parcel_limit(weight):\n    # <img src=x> stays literal\n    return weight > 500');
     assert.match(await js(`${answer}.textContent`), /fixture_parcel\.py.*SHA-256 [0-9a-f]{64}/s);
     assert.equal(await js(`${answer}.querySelectorAll('img').length`), 0);
     assert.equal((await attempts()).length, evidenceCalls + 1);
     console.log('Code citation retained source lines, checksum, and inert literal formatting');
+    const researchCalls = (await attempts()).length;
+    await send('/research fixture calibration and missing schedule');
+    await until(`${ready} && ${answer}?.textContent.includes('Research findings')`);
+    assert.match(await js(`${answer}.textContent`), /synthetic calibration interval/);
+    assert.match(await js(`${answer}.textContent`), /missing schedule.*insufficient verified evidence/s);
+    assert.equal((await attempts()).length, researchCalls + 2);
+    console.log('Partial research renders the supported citation and the unsupported section separately');
+
 
     await send('Interrupted stream fixture');
     const interrupted = `${ready} && ${answer}?.querySelector('.message-status.chat-error')?.textContent==='incomplete stream'`;

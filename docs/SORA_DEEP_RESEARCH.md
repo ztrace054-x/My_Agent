@@ -243,3 +243,19 @@ retain chunk-level attribution until explicitly replaced through the normal
 approved indexing path. No automatic reindex, source read, share change or
 file execution occurs on lookup. Chunk-relative character offsets are still
 not file offsets. A source citation does not prove diagnosis or execution.
+
+### Independent sections and bounded source windows
+
+If synthesis returns a malformed, missing, or duplicate step, that slot
+stays insufficient. A different valid step may still show its exact
+citations. A duplicate is never resolved by choosing one reply; invalid
+envelopes and wholly unsupported responses still abstain. All surviving
+sections use the same citation, applicability and numeric-conflict checks.
+
+For mapped code, packing prefers contiguous full available lines if they
+fit the same byte budget without losing the original window's query hits.
+The pack counts each line’s query matches once as the window moves,
+advances source line coordinates, and retains the checksum.
+For an overlong line or when a line-aligned window loses required hits,
+the previous clipped-excerpt path remains available. A line-aligned
+excerpt is not a parsed function, dependency graph, or whole-program audit.
