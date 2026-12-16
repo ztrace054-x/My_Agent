@@ -230,7 +230,16 @@ applicability. Do not treat an unspecified scope as universal or as a match
 for a stated condition.
 
 Local Python, JavaScript and TypeScript citations render validated source
-excerpts as literal blocks, preserving line breaks and indentation. File,
-edition, chunk ID and available excerpt offsets still identify the source.
-Offsets are not absolute file-line mappings; a quote is not proof that the
-code was executed or that a reviewer verified its behavior.
+excerpts as literal blocks, preserving line breaks and indentation. For
+newly indexed code, the local index records the actual starting file line
+of each contiguous chunk. The citation derives its range from the selected
+quote, not from a provider-supplied number. It displays the digest of the
+original file bytes, even when CRLF is normalized to LF for retrieval.
+Python comments are indexed as code text, not Markdown headings.
+
+If the quote appears more than once in the packed span, keep the chunk and
+digest without guessing a line range. Older rows lack line provenance and
+retain chunk-level attribution until explicitly replaced through the normal
+approved indexing path. No automatic reindex, source read, share change or
+file execution occurs on lookup. Chunk-relative character offsets are still
+not file offsets. A source citation does not prove diagnosis or execution.

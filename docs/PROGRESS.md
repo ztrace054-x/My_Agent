@@ -383,3 +383,8 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   input accounting is unverified. Test request, input and output ceilings on
   the final serialized offline fixture. Preserve literal Python/JS/TS evidence
   layout in cited local answers. No provider quota or capability changes.
+
+- AEGIS II · Bind validated local source excerpts to original line ranges
+  and document digests; preserve legacy fallback and code formatting.
+  Score separately supplied answers against the existing frozen evaluation,
+  with zero dispatch and a distinct planner/citation outcome.

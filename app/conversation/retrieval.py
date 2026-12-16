@@ -140,6 +140,16 @@ def excerpt(text, query_terms, byte_limit, *, prefer_complete=False):
     return best
 
 
+def slice_evidence(row, start, end):
+    """Advance chunk-relative offsets and original code lines together."""
+    text = row["body"]
+    offset = row.get("excerpt_start", 0)
+    sliced = row | dict(body=text[start:end], excerpt_start=offset + start, excerpt_end=offset + end)
+    if "source_line_start" in row:
+        sliced["source_line_start"] += text.count("\n", 0, start)
+    return sliced
+
+
 PARAGRAPH_BREAK = re.compile(r"\n(?:[ \t]*\n)+")
 # Deliberately narrow literal markers, not an inference about applicability.
 APPLICABILITY = re.compile(
@@ -191,9 +201,7 @@ def compact_evidence(row, terms):
     start, end = spans[first][0], spans[last][1]
     if start == 0 and end == len(body):
         return row
-    offset = row.get("excerpt_start", 0)
-    candidate = row | {"body": body[start:end], "excerpt_start": offset + start,
-                       "excerpt_end": offset + end}
+    candidate = slice_evidence(row, start, end)
     return candidate if json_bytes(candidate) < json_bytes(row) else row
 
 
@@ -203,10 +211,9 @@ def fit_excerpt(row, terms, room, *, preserve_applicability=False):
     hits = terms.intersection(word_tokens(text.casefold()))
     if not hits:
         return
-    offset = row.get("excerpt_start", 0)
-    end = offset + len(text)
+    end = len(text)
     # Bound metadata first, then account for JSON escaping in the actual span.
-    width = room - json_bytes(row | dict(body="", excerpt_start=end, excerpt_end=end))
+    width = room - json_bytes(slice_evidence(row, end, end))
     while width > 0:
         body, start, stop = excerpt(text, hits, width, prefer_complete=True)
         if not body or not hits.issubset(word_tokens(body.casefold())):
@@ -215,7 +222,7 @@ def fit_excerpt(row, terms, room, *, preserve_applicability=False):
             return
         if preserve_applicability and not preserves_applicability(text, start, stop):
             return
-        candidate = row | dict(body=body, excerpt_start=offset + start, excerpt_end=offset + stop)
+        candidate = slice_evidence(row, start, stop)
         excess = json_bytes(candidate) - room
         if excess <= 0:
             return candidate

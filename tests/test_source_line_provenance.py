@@ -1,0 +1,90 @@
+"""Absolute source lines are derived locally, never supplied by a provider."""
+from hashlib import sha256
+import json
+
+import pytest
+
+from test_final_acceptance import service, submit
+
+
+def reply(wire, quote):
+    wire.chunks = (json.dumps({"status": "supported", "passages": [
+        {"citation": "K1", "quote": quote, "line_start": 999},
+    ]}),)
+
+
+@pytest.mark.parametrize(("name", "prefix", "quote", "newline"), [
+    ("delivery.py", "\n# Delivery requirement: include exactly 500\n", "def eligible(total):\n\treturn total > 500", "\r\n"),
+    ("interval.js", "\n// Café settings\n\n", "function windowEnd(start, length) {\n  return start + length + 1;\n}", "\n"),
+    ("empty.ts", "\n// Use an empty result on empty input\n", "function empty(items: string[]) {\n  return items.length === 0;\n}", "\r\n"),
+])
+def test_source_provenance_uses_original_lines_and_digest(service, tmp_path, name, prefix, quote, newline):
+    client, engine, wire = service
+    path = tmp_path / name
+    raw = (prefix + quote + "\n").replace("\n", newline).encode("utf-8")
+    path.write_bytes(raw)
+    engine.knowledge.ingest(path, approve=True, share=True, version="reviewed-v1")
+    reply(wire, quote)
+    query = {".py": "eligible total", ".js": "windowEnd length", ".ts": "empty items"}[path.suffix]
+    answer = submit(client, "/kb " + query)[2]
+    first = prefix.count("\n") + 1
+    last = first + quote.count("\n")
+    assert f"{name} · reviewed-v1" in answer
+    assert f"source lines {first}–{last}" in answer
+    assert sha256(raw).hexdigest() in answer and "999" not in answer
+    assert quote in answer
+
+
+def test_duplicate_quote_and_legacy_rows_keep_chunk_references(service, tmp_path):
+    client, engine, wire = service
+    path = tmp_path / "replication.py"
+    quote = "retry_count = 3"
+    path.write_text(quote + "\n# different occurrence\n" + quote + "\n", encoding="utf-8")
+    doc = engine.knowledge.ingest(path, approve=True, share=True, version="v1")
+    reply(wire, quote)
+    answer = submit(client, "/kb retry_count")[2]
+    assert "chunk" in answer and "source lines" not in answer
+    assert sha256(path.read_bytes()).hexdigest() in answer
+    # Simulate a previously indexed row not derived from current source bytes.
+    with engine.store.tx() as db:
+        db.execute("UPDATE knowledge_chunks SET source_line_start=NULL WHERE document=?", (doc,))
+    answer = submit(client, "/kb retry_count")[2]
+    assert "chunk" in answer and "source lines" not in answer and "SHA-256" not in answer
+
+
+def test_unchanged_sqlite_upgrade_and_explicit_replacement(tmp_path):
+    from app.conversation.knowledge import Knowledge
+    from app.conversation.store import Store
+
+    dbfile, src = tmp_path / "fixture.sqlite", tmp_path / "window.ts"
+    kb = Knowledge(Store(dbfile).tx, embedder=None)
+    src.write_text("// original version\nfunction windowStart() { return 2; }\n")
+    doc = kb.ingest(src, approve=True, share=True, version="v1")
+    old = kb.search("windowStart")[0]
+    with kb.tx() as db:
+        db.execute("ALTER TABLE knowledge_chunks DROP COLUMN source_line_start")
+    after = Knowledge(Store(dbfile).tx, embedder=None)
+    unchanged = after.search("windowStart")[0]
+    assert unchanged["body"] == old["body"] and unchanged["chunk_id"] == old["chunk_id"]
+    assert "source_line_start" not in unchanged
+    assert len(after.list()) == 1
+    src.write_text("\n\n// updated version\nfunction windowStart() { return 4; }\n")
+    assert after.ingest(src, approve=True, share=True, version="v2", replace=True) == doc
+    current = after.search("windowStart")[0]
+    assert current["source_line_start"] == 1
+    assert current["source_sha256"] == sha256(src.read_bytes()).hexdigest()
+    assert current["chunk_id"] != old["chunk_id"] and current["version"] == "v2"
+    assert "return 2" not in current["body"]
+
+
+def test_bounded_excerpt_retains_offsets_and_original_line(service, tmp_path):
+    client, engine, wire = service
+    path = tmp_path / "bounds.py"
+    filler = "# Café orientation without policy values\n" * 19
+    quote = "def eligibility_gate(user):\n    return user.is_ready"
+    path.write_text(filler + quote + "\n# " + " ".join(["filler"] * 160), encoding="utf-8")
+    engine.knowledge.ingest(path, approve=True, share=True, version="v1")
+    reply(wire, quote)
+    answer = submit(client, "/kb eligibility_gate user is_ready")[2]
+    assert "source lines 20–21" in answer and quote in answer
+    assert "characters " in answer

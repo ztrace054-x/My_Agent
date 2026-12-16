@@ -143,6 +143,12 @@ live provider and MCP interoperability, and VPS acceptance remain owner checks.
 
 ## Pending
 
+- AEGIS II follows merged #118. The Knowledge Base now records absolute code
+  lines for newly approved source; older rows and ambiguous excerpts keep
+  chunk references. Score supplied synthetic answers locally using the
+  existing five-case rubric. Do not treat that path as a live model check.
+  Keep live Gemini blocked until exact input accounting and consent exist.
+
 - AEGIS follow-up on merged #117: offline serialized budget regression and
   literal source-code citations. Gemini live evaluation remains blocked until
   this exact endpoint has documented compatible local token accounting and

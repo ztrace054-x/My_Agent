@@ -53,6 +53,8 @@ class Store:
                 db.execute("ALTER TABLE model_usage ADD COLUMN task_category TEXT")
             for statement in (*MEMORY_SCHEMA, *KNOWLEDGE_SCHEMA, *WORKSPACE_SCHEMA):
                 db.execute(statement)
+            if "source_line_start" not in {row[1] for row in db.execute("PRAGMA table_info(knowledge_chunks)")}:
+                db.execute("ALTER TABLE knowledge_chunks ADD COLUMN source_line_start INTEGER CHECK(source_line_start >= 1)")
             self.memory_terms_rebuilt = initialize_memory(db)
             db.execute("INSERT INTO events(message,event,time) SELECT id,'interrupted',? FROM messages WHERE state='streaming'", (now(),))
             db.execute("UPDATE messages SET state='interrupted',error='server_restart' WHERE state='streaming'")

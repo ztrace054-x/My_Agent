@@ -81,3 +81,15 @@ The review CLI defaults to `.my_agent/approval-audit-v1.sqlite3`. The review ser
 - Update the owning schema creator and add a transactional migration for existing databases. Exercise fresh creation and upgrade, including repeat startup.
 - Check backup verification and restore against existing manifests and snapshots. Update schema and row-count checks as needed, and verify older backups still restore or have a documented migration path.
 - Run the affected tests in `tests/test_conversation_engine.py`, `tests/test_owner_auth.py`, `tests/test_owner_memory.py`, `tests/test_knowledge.py`, or `tests/test_skill_execution.py`. For recovery changes run `tests/test_conversation_backup.py`. For review ledger changes run `tests/test_audit.py`, `tests/test_checkpoint.py`, and `tests/test_initialization.py`.
+
+### Code citation provenance
+
+The Knowledge Base startup migration adds one nullable
+`knowledge_chunks.source_line_start` column in the existing transaction.
+The additive schema remains compatible with inserts that name the existing
+columns. Newly indexed Python, JavaScript and TypeScript record the file line
+where each contiguous normalized span begins; LF/CRLF preserve line numbers.
+Old rows remain null and are not reindexed or guessed. The existing
+`knowledge_documents.digest` identifies the exact original bytes and changes
+with explicit replacement. No owner state or authorization is created by
+the migration. Apply it only as part of an independently approved release.
