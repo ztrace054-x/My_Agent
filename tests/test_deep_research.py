@@ -393,3 +393,20 @@ def test_alternate_windows_never_displace_original_local_or_web_rows():
                                 ensure_ascii=False).encode("utf-8"))
     assert captured(size - extra_cost)[0] == expected
     assert captured(size - 1)[0] == expected
+
+
+def test_research_does_not_treat_documents_as_independent_corroboration():
+    quote = "The panel requires a manual reset after calibration."
+    copied = "According to the manual, the panel requires a manual reset after calibration."
+    rows = [
+        {"citation": "K1", "name": "Panel manual", "document": "manual", "chunk_id": 1,
+         "body": quote, "heading": None, "version": "edition 4", "url": None},
+        {"citation": "K2", "name": "Service summary", "document": "summary", "chunk_id": 2,
+         "body": copied, "heading": None, "version": "revision 2", "url": None},
+    ]
+    item = section(quote=quote)
+    item["passages"].append({"citation": "K2", "quote": copied})
+    shown = render_answer(answer(item), ["calibration reset"], json.dumps(rows))
+    assert quote in shown and copied in shown
+    assert "edition 4" in shown and "revision 2" in shown
+    assert "Source independence is not verified" in shown

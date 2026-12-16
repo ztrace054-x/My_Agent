@@ -331,7 +331,12 @@ export function releaseChecks(stage, driver) {
     await until(`${ready} && ${answer}?.textContent.includes('insufficient verified evidence')`);
     assert.equal(await js(`Boolean(${answer}.querySelector('pre code'))`), false);
     assert.equal((await attempts()).length, evidenceCalls + 2);
-    console.log('Code citation preserved original lines and rejected a clipped expression');
+    await send('/kb long_measure delta');
+    await until(`${ready} && ${answer}?.textContent.includes('partial original source line')`);
+    assert.match(await js(`${answer}.textContent`), /fixture_long\.js.*source lines 1–1.*SHA-256 [0-9a-f]{64}/s);
+    assert.match(await js(`${answer}.querySelector('pre code')?.textContent`), /const long_measure/);
+    assert.equal((await attempts()).length, evidenceCalls + 3);
+    console.log('Code citation distinguishes verified line coordinates from original line completeness');
     const researchCalls = (await attempts()).length;
     await send('/research fixture calibration and missing schedule');
     await until(`${ready} && ${answer}?.textContent.includes('Research findings')`);

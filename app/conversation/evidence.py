@@ -5,7 +5,7 @@ import unicodedata
 from decimal import Decimal
 
 from .documents import LINE_MAPPED_CODE
-from .retrieval import applicability_spans
+from .retrieval import SOURCE_PREFIX, SOURCE_SUFFIX, applicability_spans
 
 INSUFFICIENT = "The approved knowledge base has insufficient verified evidence to answer this question."
 UNRESOLVED_NUMERIC_CONFLICT = (
@@ -162,6 +162,12 @@ def evidence_answer(raw, knowledge, *, check_numeric_conflicts=False):
                     first = source["source_line_start"] + source["body"].count("\n", 0, start)
                     last = first + quote.count("\n")
                     provenance += f" · source lines {first}–{last}"
+                    edges = source.get("source_line_edges")
+                    if edges is None:
+                        provenance += " · original line completeness unknown"
+                    elif ((edges & SOURCE_PREFIX and start == 0)
+                          or (edges & SOURCE_SUFFIX and "\n" not in source["body"][start + len(quote):])):
+                        provenance += " · partial original source line at excerpt boundary"
                 provenance += f" · SHA-256 {source['source_sha256']}"
             if web:
                 provenance = name
@@ -216,6 +222,8 @@ def evidence_answer(raw, knowledge, *, check_numeric_conflicts=False):
                        "The excerpts do not establish a single answer.")
         if numeric_conflict and status != "conflict":
             header += " The sources report differing information for a matching numerical statement. Verify which source applies."
+        if len(documents) > 1:
+            header += (" Source independence is not verified; multiple documents may share an origin.")
         return "\n\n".join([header, *lines])
     except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
         return INSUFFICIENT
