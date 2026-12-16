@@ -14,7 +14,7 @@ from . import knowledge_packs
 from .memory import stamp, words
 from .documents import FORMATS, LINE_MAPPED_CODE, MAX_TEXT, extract
 from .retrieval import (CANDIDATES, SOURCE_PREFIX, SOURCE_SUFFIX, applicability_spans, compact_evidence, compact_span, configured,
-                        evidence_window, fused_ranks, pack_evidence, preserves_applicability, semantic_scores,
+                        evidence_window, fused_ranks, json_bytes, pack_evidence, preserves_applicability, semantic_scores,
                         slice_evidence)
 from .tokenizer import word_tokens
 
@@ -22,6 +22,70 @@ ALIASES = {"throttling": ("rate", "limits"), "throttle": ("rate", "limits"),
            "restoration": ("restore", "recovery"), "snapshots": ("snapshot",),
            "cursors": ("cursor",)}
 QUERY_FILLER = {"does", "can", "could", "would", "which", "where", "when", "explain", "works"}
+
+# Explicit identifier pairs are opt-in by query shape. These patterns recognize
+# literal declaration candidates, not calls, binding, imports or dependencies.
+IDENTIFIER = r"[A-Za-z_][A-Za-z_0-9]{0,79}"
+SYMBOL_PAIR = re.compile(rf"(?:explain[ \t]+)?({IDENTIFIER})[ \t]+(?:and[ \t]+)?({IDENTIFIER})[?.]?")
+DECLARATION = {
+    ".py": re.compile(rf"(?m)^[ \t]*(?:(?:async[ \t]+)?def[ \t]+({IDENTIFIER})[ \t]*\(|({IDENTIFIER})[ \t]*=(?!=))"),
+    ".js": re.compile(rf"(?m)^[ \t]*(?:export[ \t]+)?(?:(?:async[ \t]+)?function[ \t]+({IDENTIFIER})[ \t]*\(|(?:const|let)[ \t]+({IDENTIFIER})[ \t]*=)"),
+    ".ts": re.compile(rf"(?m)^[ \t]*(?:export[ \t]+)?(?:(?:async[ \t]+)?function[ \t]+({IDENTIFIER})[ \t]*\(|(?:const|let)[ \t]+({IDENTIFIER})[ \t]*[:=])"),
+}
+
+
+def declared_names(body, suffix, edges):
+    # The first visible line is not reliable when its original prefix was lost.
+    if edges is None or edges & SOURCE_PREFIX:
+        body = body.partition("\n")[2]
+    if edges is None or edges & SOURCE_SUFFIX:
+        body = body.rstrip("\r\n").rpartition("\n")[0]
+    return {first or second for first, second in DECLARATION[suffix].findall(body)}
+
+
+def named_companion(names, anchor, lexical, ranks, output):
+    suffix = Path(anchor["name"]).suffix.lower()
+    if (len(names) != 2 or suffix not in DECLARATION or "source_line_start" not in anchor
+            or len(lexical) >= 120):
+        return None
+    # The primary excerpt must explicitly mention both names and declare one.
+    if not all(re.search(rf"(?<![\w$]){re.escape(name)}(?![\w$])", anchor["body"]) for name in names):
+        return None
+    missing = names - declared_names(anchor["body"], suffix, anchor.get("source_line_edges"))
+    if len(missing) != 1:
+        return None
+    name = next(iter(missing))
+    matches = []
+    for row in lexical:
+        if (row["managed"] or row["source_line_start"] is None
+                or row["version"] != anchor["version"] or Path(row["name"]).suffix.lower() != suffix
+                or name not in declared_names(row["body"], suffix, row["source_line_edges"])):
+            continue
+        matches.append(row)
+    if len(matches) != 1 or matches[0]["id"] in ranks:
+        return None
+    # Never append a second copy of a chunk already selected by normal search.
+    if any(item["chunk_id"] == matches[0]["id"] for item in output):
+        return None
+    return matches[0], name
+
+
+def search_result(row, ranked, scores):
+    item = dict(row)
+    item.pop("managed")
+    if item["source_line_start"] is None:
+        item.pop("source_line_start")
+        item.pop("source_sha256")
+    if item["source_line_edges"] is None or "source_line_start" not in item:
+        item.pop("source_line_edges")
+    item["chunk_id"] = item.pop("id")
+    item["format"] = Path(item["name"]).suffix.lower().lstrip(".")
+    item["match"] = ("hybrid" if row["id"] in ranked and row["id"] in scores
+                     else "keyword" if row["id"] in ranked else "semantic")
+    if row["id"] in scores:
+        item["similarity"] = round(scores[row["id"]], 3)
+    return item
+
 
 SECRET = re.compile(r"(?im)(?:^|[\s])(?:\w*api[_ -]?key|password|access[_ -]?token|client[_ -]?secret)\s*[:=]\s*[^\s]{4,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AIza[\w-]{20}|(?:sk-|gh[pousr]_|github_pat_|AKIA)[A-Za-z0-9_-]{12,}|bearer\s+[A-Za-z0-9._-]{12,}|://[^\s/]+:[^\s/]+@")
 
@@ -368,7 +432,7 @@ class Knowledge:
             db.execute("PRAGMA secure_delete=ON")
             return db.execute("DELETE FROM knowledge_documents WHERE id=?", (ident,)).rowcount
 
-    def search(self, query, limit=4, *, shared=False, document=None, bundled_only=False):
+    def search(self, query, limit=4, *, shared=False, document=None, bundled_only=False, _companion=False):
         if not 1 <= limit <= 20:
             raise ValueError("Limit must be between 1 and 20")
         terms = sorted(words(query) - QUERY_FILLER)[:16]
@@ -510,22 +574,15 @@ class Knowledge:
             seen.add(body)
             if covered:
                 included.append(covered)
-            item = dict(row)
-            item.pop("managed")
-            if item["source_line_start"] is None:
-                item.pop("source_line_start")
-                item.pop("source_sha256")
-            if item["source_line_edges"] is None or "source_line_start" not in item:
-                item.pop("source_line_edges")
-            item["chunk_id"] = item.pop("id")
-            item["format"] = Path(item["name"]).suffix.lower().lstrip(".")
-            item["match"] = ("hybrid" if row["id"] in ranked and row["id"] in scores
-                             else "keyword" if row["id"] in ranked else "semantic")
-            if row["id"] in scores:
-                item["similarity"] = round(scores[row["id"]], 3)
-            output.append(item)
+            output.append(search_result(row, ranked, scores))
             if len(output) == limit:
                 break
+        if (_companion and shared and not bundled_only and output and len(output) < limit
+                and (pair := SYMBOL_PAIR.fullmatch(query.strip()))):
+            found = named_companion(set(pair.groups()), output[0], lexical, ranks, output)
+            if found:
+                row, name = found
+                output.append(search_result(row, {row["id"]}, {}) | {"_companion_name": name})
         return output
 
     def guide(self, name):
@@ -576,7 +633,14 @@ class Knowledge:
         terms = words(query) - QUERY_FILLER
         candidates, qualified = [], set()
         filters = {"bundled_only": True} if bundled_only else {}
+        companion = None
+        if compact and not bundled_only:
+            filters["_companion"] = True
         for row in self.search(query, limit, shared=True, **filters):
+            name = row.pop("_companion_name", None)
+            if name is not None:
+                companion = (row, name)
+                continue
             if compact and applicability_spans(row["body"]):
                 qualified.add(row["chunk_id"])
                 row = compact_evidence(row, terms)
@@ -593,6 +657,18 @@ class Knowledge:
             if qualified - {row["chunk_id"] for row in data}:
                 return "[]"
             data = [compact_evidence(row, terms) for row in data]
+        if companion and data and data[0]["chunk_id"] == candidates[0]["chunk_id"] and len(data) < limit:
+            row, name = companion
+            body, start, end = evidence_window(row, {name.casefold()}, 720)
+            if body and preserves_applicability(row["body"], start, end):
+                if body != row["body"]:
+                    row = slice_evidence(row, start, end)
+                suffix = "." + row["format"]
+                if name in declared_names(row["body"], suffix, row.get("source_line_edges")):
+                    extra = row | {"citation": f"K{len(data)+1}",
+                                   "relation": "Explicit name match; linkage not verified"}
+                    if json_bytes([*data, extra]) <= budget:
+                        data.append(extra)
         payload = json.dumps(data, ensure_ascii=False)
         logging.getLogger(__name__).info("Knowledge lookup chunks=%d bytes=%d elapsed_ms=%.3f",
                                         len(data), len(payload.encode("utf-8")),

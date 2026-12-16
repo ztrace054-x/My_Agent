@@ -351,13 +351,22 @@ export function releaseChecks(stage, driver) {
     const continuityStart = (await attempts()).length;
     await send('Correction: free delivery starts at 575 cents, not 500.');
     await until(`${ready} && ${answer}?.textContent.length > 32768`);
+    await send('/kb parcelPrice rateBasis');
+    await until(`${ready} && ${answer}?.textContent.includes('rates.js')`);
+    assert.match(await js(`${answer}.textContent`), /price\.js.*rates\.js/s);
+    assert.equal(await js(`${answer}.querySelectorAll('pre code').length`), 2);
+    const grounded = (await attempts()).at(-1);
+    assert.equal(grounded.correction_present, false);
+    assert.equal(grounded.draft_present, false);
+    assert.equal(grounded.companion_present, true);
     await send('Write code for the delivery boundary cases.');
     await until(`${ready} && ${answer}?.textContent==='Synthetic reply'`);
     const continuityCalls = await attempts();
-    assert.equal(continuityCalls.length, continuityStart + 2);
+    assert.equal(continuityCalls.length, continuityStart + 3);
     assert.equal(continuityCalls.at(-1).correction_present, true);
     assert.equal(continuityCalls.at(-1).draft_present, false);
-    console.log('TITAN V: latest correction reached the adapter while the long answer stayed out');
+    assert.equal(continuityCalls.at(-1).companion_present, false);
+    console.log('Combined continuity: both source definitions rendered; grounded lookup excluded conversation; next coding turn retained correction only');
 
     await send('Interrupted stream fixture');
     const interrupted = `${ready} && ${answer}?.querySelector('.message-status.chat-error')?.textContent==='incomplete stream'`;
