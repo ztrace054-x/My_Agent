@@ -141,3 +141,47 @@ def test_mapped_code_quote_cannot_omit_a_visible_operator_suffix(service, tmp_pa
     reply(wire, "  return start + length + 1;")
     answer = submit(client, "/kb windowEnd length")[2]
     assert "source lines 3–3" in answer and "  return start + length + 1;" in answer
+
+
+@pytest.mark.parametrize(("suffix", "newline"), [("py", "\r\n"), ("js", "\n"), ("ts", "\r\n")])
+def test_partial_original_line_is_labeled_after_packing(service, tmp_path, suffix, newline):
+    client, engine, wire = service
+    path = tmp_path / f"long.{suffix}"
+    text = ("const " if suffix != "py" else "") + "long_measure = " + " + delta" * 150 + " + 7"
+    path.write_bytes(("# Café" + newline + text + newline).encode())
+    engine.knowledge.ingest(path, approve=True, share=True, version="v1")
+    rows = json.loads(engine.knowledge.context("long_measure delta"))
+    row = rows[0]
+    quote = row["body"].splitlines()[-1]
+    assert quote and not quote.endswith("+ 7")
+    reply(wire, quote)
+    answer = submit(client, "/kb long_measure delta")[2]
+    assert quote in answer and "source lines 2–2" in answer
+    assert "partial original source line" in answer
+    assert sha256(path.read_bytes()).hexdigest() in answer
+
+
+def test_nested_windows_discard_stale_edges_and_preserve_legacy_unknown():
+    from app.conversation.retrieval import SOURCE_PREFIX, SOURCE_SUFFIX, slice_evidence
+
+    body = "ation\nsubtotal = base + delta\nconst miss"
+    row = {"body": body, "source_line_start": 12, "source_line_edges": SOURCE_PREFIX | SOURCE_SUFFIX}
+    left, right = body.index("subtotal"), body.index("\n", body.index("subtotal"))
+    clean = slice_evidence(row, left, right)
+    assert clean["body"] == "subtotal = base + delta"
+    assert clean["source_line_start"] == 13 and clean["source_line_edges"] == 0
+    nested = slice_evidence(clean, 5, len(clean["body"]) - 3)
+    assert nested["source_line_edges"] == SOURCE_PREFIX | SOURCE_SUFFIX
+    assert nested["source_line_start"] == 13
+    legacy = {key: value for key, value in row.items() if key != "source_line_edges"}
+    assert "source_line_edges" not in slice_evidence(legacy, left, right)
+
+
+def test_ingestion_records_both_edges_and_real_end_of_file_without_newline():
+    from app.conversation.knowledge import source_chunks
+    from app.conversation.retrieval import SOURCE_PREFIX, SOURCE_SUFFIX
+
+    rows = list(source_chunks("x" * 1808 + "\n" + "result = 7"))
+    assert [row[2:] for row in rows] == [(1, SOURCE_SUFFIX), (1, SOURCE_PREFIX | SOURCE_SUFFIX),
+                                          (1, SOURCE_PREFIX)]
+    assert list(source_chunks("result = 7"))[0][2:] == (1, 0)

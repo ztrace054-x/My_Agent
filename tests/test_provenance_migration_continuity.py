@@ -37,6 +37,7 @@ def test_failed_source_migration_rolls_back_and_reopens_history(tmp_path, monkey
     # Shape the prior schema without rewriting document bytes or adding line mappings.
     with store.tx() as db:
         db.execute("ALTER TABLE model_usage DROP COLUMN task_category")
+        db.execute("ALTER TABLE knowledge_chunks DROP COLUMN source_line_edges")
         db.execute("ALTER TABLE knowledge_chunks DROP COLUMN source_line_start")
 
     connect = sqlite3.connect
@@ -63,7 +64,8 @@ def test_failed_source_migration_rolls_back_and_reopens_history(tmp_path, monkey
     # A failure late in the same transaction leaves earlier DDL rolled back.
     with closing(connect(path)) as db:
         assert "task_category" not in {row[1] for row in db.execute("PRAGMA table_info(model_usage)")}
-        assert "source_line_start" not in {row[1] for row in db.execute("PRAGMA table_info(knowledge_chunks)")}
+        assert {"source_line_start", "source_line_edges"}.isdisjoint(
+            row[1] for row in db.execute("PRAGMA table_info(knowledge_chunks)"))
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         assert db.execute("SELECT state FROM messages WHERE id=?", (live_mid,)).fetchone() == ("streaming",)
 
@@ -85,5 +87,5 @@ def test_failed_source_migration_rolls_back_and_reopens_history(tmp_path, monkey
     assert migrated.ingest(old_code, approve=True, share=True, version="v2", replace=True) == document
     fresh = migrated.search("history_delivery total")[0]
     assert fresh["chunk_id"] != prior["chunk_id"] and fresh["version"] == "v2"
-    assert fresh["source_line_start"] == 1
+    assert fresh["source_line_start"] == 1 and fresh["source_line_edges"] == 0
     assert fresh["source_sha256"] == sha256(old_code.read_bytes()).hexdigest()

@@ -58,6 +58,8 @@ class BrowserProvider(Fixture):
             quote = first["body"].splitlines()[0] if first["name"] == "Approved local inspection" else EVIDENCE
             if first["name"] == "fixture_parcel.py":
                 quote = ("    return weight" if "clip check" in history[-1]["text"] else PROVENANCE_QUOTE)
+            if first["name"] == "fixture_long.js":
+                quote = first["body"].splitlines()[-1]
             yield json.dumps({"status": "supported", "passages": [{"citation": "K1", "quote": quote}]})
         elif history[-1]["text"] == "Interrupted stream fixture":
             yield "Ready,"
@@ -122,6 +124,9 @@ def release_fixture():
     server.engine.knowledge.ingest_upload(
         "fixture_parcel.py", (("  # " + "z" * 36 + "\n") * 7 + PROVENANCE_QUOTE
                               + "\n" + "    # assurance notes broad\n" * 13).encode(),
+        approve=True, share=True)
+    server.engine.knowledge.ingest_upload(
+        "fixture_long.js", ("const long_measure = base" + " + delta" * 150 + " + 7;\n").encode(),
         approve=True, share=True)
     server.engine.knowledge.ingest_upload("calibration.txt", EVIDENCE.encode(), approve=True, share=True)
     intelligence = server.engine.public_intelligence
@@ -265,6 +270,9 @@ with TemporaryDirectory() as temp:
     engine.mcp_servers = (mcp_readonly.Server("handbook-fixture", project, "https://manuals.example.test/mcp",
                                             "8.8.8.8", ("urn:fixture:notes", "urn:fixture:release")),)
     mcp_readonly.request = fixture_mcp
+    server.engine.knowledge.ingest_upload(
+        "fixture_long.js", ("const long_measure = base" + " + delta" * 150 + " + 7;\n").encode(),
+        approve=True, share=True)
     server.engine.knowledge.ingest_upload("calibration.txt", EVIDENCE.encode(), approve=True, share=True)
     server.engine.skill_journal = Journal(Path(temp) / "skills")
     conversation = server.engine.store.create()["id"]

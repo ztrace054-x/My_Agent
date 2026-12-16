@@ -9,6 +9,10 @@ from typing import Protocol
 
 from .tokenizer import word_tokens
 
+SOURCE_PREFIX = 1
+SOURCE_SUFFIX = 2
+
+
 CONCEPTS = {
     "recovery": ("disaster recovery", "recovering", "recovery", "restore", "restoration"),
     "rate_limit": ("rate limit", "rate limits", "throttling", "throttle", "request quota"),
@@ -188,6 +192,13 @@ def slice_evidence(row, start, end):
     sliced = row | dict(body=text[start:end], excerpt_start=offset + start, excerpt_end=offset + end)
     if "source_line_start" in row:
         sliced["source_line_start"] += text.count("\n", 0, start)
+    if "source_line_edges" in row:
+        edges = row["source_line_edges"]
+        # A nested slice can discard a clipped edge or create a new one.
+        prefix = bool(edges & SOURCE_PREFIX) if start == 0 else text[start - 1] != "\n"
+        suffix = bool(edges & SOURCE_SUFFIX) if end == len(text) else (
+            end == 0 or (text[end - 1] != "\n" and text[end] != "\n"))
+        sliced["source_line_edges"] = SOURCE_PREFIX * prefix | SOURCE_SUFFIX * suffix
     return sliced
 
 

@@ -63,6 +63,8 @@ SORA replies in English by default; the owner runs `python3 scripts/gemini_smoke
 
 TITAN I adds [offline coding diagnosis scoring](SORA_AGENT_EVALUATION.md#titan-i-offline-coding-diagnoses). Supplied answers and exact code quotation checks are not live model-quality evidence.
 
+TITAN II tracks original mapped code line edges separately from line numbers and digests. Existing indexed code keeps its known locations; completeness is unknown until an explicitly approved replacement records boundary metadata. Multi-document excerpts do not establish independent corroboration.
+
 ## Provider setup
 
 Gemini is the server default when `MY_AGENT_PROVIDER` is unset. Set `MY_AGENT_PROVIDER=Gemini` to select it explicitly. The owner supplies `GEMINI_API_KEY` privately to the backend process. `MY_AGENT_MODEL` defaults to `gemini-2.5-flash` for Gemini. Restart after changing server configuration. See [Gemini setup](GEMINI.md).

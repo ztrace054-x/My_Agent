@@ -400,3 +400,8 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   quotations so a clipped expression cannot be published as the implementation.
   Add a fixed, no-dispatch scorer for supplied delivery and interval diagnoses.
   Historical OMEGA, installed release, live providers, and permissions unchanged.
+
+- TITAN II candidate · Track original source line boundaries from ingestion
+  through bounded retrieval. Label partial and historically unknown edges
+  without reindexing. Retain distinct cited documents and editions without
+  implying their independence.
