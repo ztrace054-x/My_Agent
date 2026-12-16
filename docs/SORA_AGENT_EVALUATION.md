@@ -59,20 +59,26 @@ not estimates of any provider's tokenizer or bills.
 
 ## Optional owner-run live evaluation
 
-Run the harness from the repository root with Python 3.12. Each invocation
-selects at most one provider and any explicitly named connectors. Use your
-existing Gemini or Groq credentials in the process environment. Confirm
-that the selected account uses the free tier before passing `--consent`.
-Groq also uses its existing `MY_AGENT_GROQ_FREE_CONFIRMED=yes` confirmation
-and honors the existing quota-stop marker. The harness pins the standard
-Gemini or Groq evaluation model and uses a disposable SQLite database and
-cache populated with checked-in synthetic fixtures.
+The Gemini path for the five AEGIS scenarios is **blocked before provider
+setup**. The pinned model is `gemini-2.5-flash` at Google's
+[OpenAI-compatible Chat Completions endpoint](https://ai.google.dev/gemini-api/docs/openai).
+Google's [local tokenizer implementation](https://github.com/googleapis/python-genai/blob/main/google/genai/local_tokenizer.py)
+handles text extracted from the SDK's content representation. The inspected
+references do not guarantee that its result bounds every input token of
+this HTTP endpoint after server-side message conversion and framing.
+Byte or character counts are not accepted as token enforcement. The script
+does not call the remote count endpoint or read Gemini credentials on this
+blocked path.
 
-```bash
-python3.12 -m scripts.live_evaluation --consent --provider gemini
-python3.12 -m scripts.live_evaluation --consent --provider groq --connector wikipedia
-python3.12 -m scripts.live_evaluation --consent --connector nvd --connector cwe --connector kev --connector github --connector osv
-```
+The offline test `tests/test_live_evaluation.py` runs the same five scenarios
+through the production serializer and an in-process scripted HTTPS transport.
+An injected **test oracle**, not a tokenizer, exercises boundaries on the final
+body. The guard checks the pinned destination and model, text-only request
+schema, approved request count, per-call and cumulative input and requested
+output ceilings, and cancellation before any connection or attempt record.
+Rejected input is never sent. Reports exclude raw bodies and credentials.
+The separate legacy Groq/connector checks are not a substitute for the Gemini
+protocol and are outside this AEGIS evaluation.
 
 Suite version 2 uses five fixed, independently labeled scenarios. The
 synthetic incident combines Spanish and Bengali evidence and asks for two
@@ -83,7 +89,9 @@ no-source query checks zero-call abstention, and the Granite Deep Research
 query checks planning and grounded synthesis. The labels are written from
 the fixture facts before any provider response is available.
 
-The provider run allows at most five dispatches. The incident, Memory, and
+The proposed Gemini run allows at most five dispatches and zero external
+connectors. It requires a trusted pre-dispatch bound of 4,096 input tokens
+per request and 20,480 cumulatively. The incident, Memory, and
 Orchard turns allow one dispatch each, abstention uses zero, and Deep
 Research allows two. Each dispatch requests at most 384 output tokens,
 with at most 256 for research planning, for a total ceiling of 1,792
@@ -149,18 +157,12 @@ when available. Missing counters remain null, and the harness cannot
 determine account-wide quota or billing tier. Groq was skipped because the
 owner has no configured key.
 
-For this evaluation, run only Gemini from the repository root after
-confirming the configured account is on the free tier:
-
-```bash
-python3.12 -m scripts.live_evaluation --provider gemini --consent
-```
-
-The command selects `gemini-2.5-flash`, requests zero connector calls,
-enforces a 20-second deadline per turn, and stops the sequence on provider
-errors or quota stops without retries or fallback. Keep the existing key in
-the process environment. The report can be shared without its key or raw
-provider responses.
+Before any live Gemini run, establish endpoint-compatible accounting and
+obtain separate owner approval of the exact model, destination, synthetic
+cases and budget (including free tier). The owner runs the approved protocol.
+The blocked CLI is not approval; do not bypass it with the offline counting
+oracle or use another provider or counting endpoint as a fallback. No
+account-wide quota or production accuracy can be inferred from fixtures.
 
 ## Held-out retrieval relevance
 

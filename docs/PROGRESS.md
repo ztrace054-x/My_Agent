@@ -378,3 +378,8 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   quotation and report-integrity guards. APEX IV adds an authenticated
   regression and a comparability warning for disagreeing scoped and
   unscoped values. No new execution authority.
+
+- AEGIS evaluation trust · Block live Gemini before provider setup when exact
+  input accounting is unverified. Test request, input and output ceilings on
+  the final serialized offline fixture. Preserve literal Python/JS/TS evidence
+  layout in cited local answers. No provider quota or capability changes.

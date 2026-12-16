@@ -12,7 +12,7 @@ from time import monotonic
 from unittest.mock import patch
 from uuid import uuid4
 
-from app.conversation.deep_research import Limits
+from app.conversation.deep_research import Limits, PLAN
 from app.conversation.engine import Engine
 from app.conversation.evidence import INSUFFICIENT, contains_excerpt
 from app.conversation.providers import Control, Gemini, GroqFree, ProviderFailure, ProviderRouter
@@ -24,6 +24,12 @@ from scripts.agent_intelligence_eval import FixtureProvider, POLL, SNAPSHOT, pla
 
 PROVIDER_LIMIT = 5
 OUTPUT_LIMIT = 384
+TOTAL_OUTPUT_LIMIT = 1792
+INPUT_LIMIT = 4096
+TOTAL_INPUT_LIMIT = 20480
+PLAN_OUTPUT_LIMIT = 256
+GEMINI_MODEL = "gemini-2.5-flash"
+GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai"
 TURN_SECONDS = 20
 WIKI_SECONDS = 7
 CONNECTORS = {
@@ -38,6 +44,8 @@ ERRORS = {
     "invalid_stream", "incomplete_stream", "incomplete_response", "output_limit",
     "provider_not_configured", "empty_response", "storage_error", "provider_budget_exceeded",
     "provider_quota_budget", "evaluation_request_budget", "research_input_limit",
+    "evaluation_input_accounting_unverified", "evaluation_input_budget",
+    "evaluation_output_budget", "evaluation_payload_not_approved",
 }
 
 # Labels come from fixture facts, before any provider response is observed.
@@ -103,24 +111,75 @@ def proposal_score(raw, evidence, *, research):
     return {"proposed_citations": len(proposals), "unsupported_proposals": invalid}
 
 
+class EvaluationBudget:
+    """Meter exact Gemini request bodies. No certified production counter is registered."""
+    def __init__(self, wire_counter):
+        self.wire_counter = wire_counter
+        self.requests = self.input_tokens = self.output_tokens = 0
+
+    def admit(self, destination, body, control):
+        control.check()
+        if self.requests >= PROVIDER_LIMIT:
+            raise ProviderFailure("evaluation_request_budget")
+        if destination != GEMINI_BASE:
+            raise ProviderFailure("evaluation_payload_not_approved")
+        payload = object_response(body)
+        messages = payload.get("messages")
+        if (payload.keys() != {"model", "messages", "stream", "max_tokens", "stream_options"}
+                or payload["model"] != GEMINI_MODEL or payload["stream"] is not True
+                or payload["stream_options"] != {"include_usage": True}
+                or not isinstance(messages, list) or not messages
+                or any(not isinstance(row, dict) or row.keys() != {"role", "content"}
+                       or row["role"] not in ("system", "user", "assistant")
+                       or not isinstance(row["content"], str) for row in messages)):
+            raise ProviderFailure("evaluation_payload_not_approved")
+        # The first research request has the fixed planner instruction on the wire.
+        plan = any(row["role"] == "user" and row["content"].startswith(PLAN + "\n")
+                   for row in messages)
+        output = payload["max_tokens"]
+        if (type(output) is not int or not 1 <= output <= (PLAN_OUTPUT_LIMIT if plan else OUTPUT_LIMIT)
+                or self.output_tokens + output > TOTAL_OUTPUT_LIMIT):
+            raise ProviderFailure("evaluation_output_budget")
+        if self.wire_counter is None:
+            raise ProviderFailure("evaluation_input_accounting_unverified")
+        try:
+            counted = self.wire_counter(body)
+        except Exception:
+            raise ProviderFailure("evaluation_input_accounting_unverified") from None
+        control.check()
+        if type(counted) is not int or counted <= 0:
+            raise ProviderFailure("evaluation_input_accounting_unverified")
+        if counted > INPUT_LIMIT or self.input_tokens + counted > TOTAL_INPUT_LIMIT:
+            raise ProviderFailure("evaluation_input_budget")
+        self.requests += 1
+        self.input_tokens += counted
+        self.output_tokens += output
+        return counted
+
+
 class MeteredProvider:
     """Charge before entering the existing single-request transport."""
     demo = False
     timeout = TURN_SECONDS
 
-    def __init__(self, provider):
+    def __init__(self, provider, budget=None):
         self.provider = provider
+        self.budget = budget
         self.name, self.model = provider.name, provider.model
         self.configured = provider.configured
         self.calls = []
         self.quota_exhausted = False
 
     def stream(self, history, control):
+        control.check()
         if self.quota_exhausted:
             raise ProviderFailure("research_quota")
         if len(self.calls) >= PROVIDER_LIMIT:
             raise ProviderFailure("evaluation_request_budget")
-        control.max_output_tokens = min(control.max_output_tokens or OUTPUT_LIMIT, OUTPUT_LIMIT)
+        requested = control.max_output_tokens
+        if requested is not None and (type(requested) is not int or requested < 1):
+            raise ProviderFailure("evaluation_output_budget")
+        control.max_output_tokens = min(requested if requested is not None else OUTPUT_LIMIT, OUTPUT_LIMIT)
         metrics = getattr(self.provider, "metrics", {})
         metrics.clear()
         before = len(control.attempts)
@@ -134,6 +193,16 @@ class MeteredProvider:
             evidence = payload.get("evidence")
         chunks = []
         size = 0
+        previous_preflight = control.preflight_payload
+
+        def preflight(destination, body):
+            if "input_token_bound" in call:
+                raise ProviderFailure("evaluation_request_budget")
+            call["input_token_bound"] = self.budget.admit(destination, body, control)
+            call["payload_bytes"] = len(body)
+
+        if self.budget is not None:
+            control.preflight_payload = preflight
         try:
             with closing(self.provider.stream(history, control)) as stream:
                 for chunk in stream:
@@ -146,6 +215,7 @@ class MeteredProvider:
                 call["citation_proposals"] = (proposal_score("".join(chunks), evidence, research=research)
                                               if size <= MAX_CAPTURE_BYTES else None)
         finally:
+            control.preflight_payload = previous_preflight
             attempts = control.attempts[before:]
             attempt = attempts[0] if attempts else None
             call.update(latency_ms=milliseconds(started), transport_attempts=len(attempts),
@@ -180,6 +250,7 @@ def turn(engine, provider, name, prompt, *, fact=None, source=None, labels=None,
     message = engine.store.message(mid)
     calls = provider.calls[before:]
     answer = message["text"]
+    transport_attempts = sum(call["transport_attempts"] for call in calls)
     if message["state"] != "completed":
         score = {"passed": False}
     elif fact:
@@ -191,10 +262,10 @@ def turn(engine, provider, name, prompt, *, fact=None, source=None, labels=None,
     if name == "deep_research":
         score["passed"] &= "## Research findings" in answer.splitlines()
     code = message["error"]
-    score.update(case=name, latency_ms=milliseconds(started), dispatches=len(calls),
+    score.update(case=name, latency_ms=milliseconds(started), dispatches=transport_attempts,
                  error=(code if code in ERRORS else "evaluation_turn_failed")
                  if message["state"] != "completed" else None)
-    score["passed"] &= score["error"] is None and len(calls) == expected_calls
+    score["passed"] &= score["error"] is None and transport_attempts == expected_calls
     return score
 
 
@@ -278,12 +349,25 @@ def connector_case(cache, source):
                 attempted_requests=int(status not in ("cached", "cooldown")), latency_ms=milliseconds(started))
 
 
-def evaluate(provider, connectors):
+def evaluate(provider, connectors, *, fixture_wire_counter=None):
+    # Only the programmatic offline fixture can supply a mock accounting oracle.
+    # The CLI never accepts a counter, credential file, input corpus or URL.
+    budget = None
+    if fixture_wire_counter is not None:
+        if type(provider) is not Gemini or provider.config.key != "synthetic-aegis-fixture" or connectors:
+            raise ValueError("evaluation_payload_not_approved")
+        budget = EvaluationBudget(fixture_wire_counter)
+    elif isinstance(provider, Gemini):
+        raise ProviderFailure("evaluation_input_accounting_unverified")
     report = {"suite_version": 2, "provider": [], "retrieval": [], "workflows": [], "connectors": [],
               "budget": {"provider_requests": PROVIDER_LIMIT, "output_tokens_per_request": OUTPUT_LIMIT,
                          "connector_requests": len(connectors), "provider_turn_seconds": TURN_SECONDS,
                          "connector_request_seconds": REQUEST_SECONDS, "cache_ttl_seconds": FRESH_SECONDS}}
-    metered = MeteredProvider(provider) if provider else None
+    metered = MeteredProvider(provider, budget) if provider else None
+    if budget is not None:
+        report["mode"] = "offline_wire_fixture"
+        report["budget"].update(input_tokens_per_request=INPUT_LIMIT, total_input_tokens=TOTAL_INPUT_LIMIT,
+                                planning_output_tokens=PLAN_OUTPUT_LIMIT, total_output_tokens=TOTAL_OUTPUT_LIMIT)
     with TemporaryDirectory(prefix="sora-live-eval-") as directory, patch.dict(os.environ, {}, clear=True):
         root = Path(directory)
         engine = Engine(Store(root / "fixture.sqlite3"), ProviderRouter(metered or FixtureProvider()), max_workers=1)
@@ -332,12 +416,12 @@ def main(argv=None):
         print(json.dumps({"status": "consent_and_live_selection_required"}))
         return 2
     provider = None
-    model = {"gemini": "gemini-2.5-flash", "groq": "openai/gpt-oss-120b"}.get(args.provider)
+    if args.provider == "gemini":
+        print(json.dumps({"status": "evaluation_input_accounting_unverified"}))
+        return 2
+    model = "openai/gpt-oss-120b" if args.provider == "groq" else None
     try:
-        if args.provider == "gemini":
-            with patch.dict(os.environ, {"MY_AGENT_MODEL": model}):
-                provider = Gemini(TURN_SECONDS)
-        elif args.provider == "groq":
+        if args.provider == "groq":
             provider = GroqFree(TURN_SECONDS)
             if not provider.confirmed:
                 print(json.dumps({"status": "confirm_free_plan"}))

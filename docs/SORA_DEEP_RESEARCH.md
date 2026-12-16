@@ -228,3 +228,9 @@ When cited local documents disagree on a matched numeric statement and only
 one gives an explicit scope, keep both excerpts and report the missing
 applicability. Do not treat an unspecified scope as universal or as a match
 for a stated condition.
+
+Local Python, JavaScript and TypeScript citations render validated source
+excerpts as literal blocks, preserving line breaks and indentation. File,
+edition, chunk ID and available excerpt offsets still identify the source.
+Offsets are not absolute file-line mappings; a quote is not proof that the
+code was executed or that a reviewer verified its behavior.

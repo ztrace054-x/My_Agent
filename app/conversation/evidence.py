@@ -15,6 +15,7 @@ APPLICABILITY_UNVERIFIED = (
     "I can’t verify the applicability of the selected excerpts. "
     "Specify the edition or operating environment, or include the source’s full applicability notice."
 )
+SOURCE_CODE = (".py", ".js", ".ts")
 FORMATTING = str.maketrans({ord(c): None for c in "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"})
 
 
@@ -111,11 +112,13 @@ def evidence_answer(raw, knowledge, *, check_numeric_conflicts=False):
         for item in passages:
             citation = item["citation"]
             source = sources[citation]
-            quote = item["quote"].strip()
-            if not contains_excerpt(source["body"], quote, whole_ranges=True):
-                return INSUFFICIENT
+            name = source["name"]
             web = source.get("web") is True
             external = web or source.get("public_intel") is True
+            is_code = not external and name.lower().endswith(SOURCE_CODE)
+            quote = item["quote"].strip("\r\n") if is_code else item["quote"].strip()
+            if not quote.strip() or not contains_excerpt(source["body"], quote, whole_ranges=True):
+                return INSUFFICIENT
             cites_external |= external
             conditions = ()
             if check_numeric_conflicts and not external:
@@ -134,7 +137,6 @@ def evidence_answer(raw, knowledge, *, check_numeric_conflicts=False):
                 subject, value, unit = fact.groups()
                 numeric.setdefault((subject.casefold(), unit.casefold(), scope_key), []).append(
                     (document, numeric_value(value)))
-            name = source["name"]
             section = f" · {source['heading']}" if source["heading"] else ""
             version = f" · {source['version']}" if source["version"] else ""
             provenance = f"{name}{section}{version} · document {source['document']} · chunk {source['chunk_id']}"
@@ -146,13 +148,19 @@ def evidence_answer(raw, knowledge, *, check_numeric_conflicts=False):
                 provenance = name
             if source["url"]:
                 provenance += f" · {source['url']}"
-            # Keep model-selected evidence visibly quoted, including embedded line breaks.
-            safe_quote = re.sub(r"\s+", " ", quote.translate(FORMATTING))
-            if external:
-                # Keep untrusted extract text inside the quoted block in the chat renderer.
-                safe_quote = safe_quote.replace("`", "`\u200b")
+            safe_quote = quote.translate(FORMATTING)
+            if is_code:
+                # The existing renderer inserts fenced content as literal text.
+                # Pick a longer delimiter so source text cannot close the block.
+                fence = "~" * max(3, 1 + max(map(len, re.findall(r"~+", safe_quote)), default=0))
+                rendered = f"{fence}\n{safe_quote}\n{fence}"
+            else:
+                safe_quote = re.sub(r"\s+", " ", safe_quote)
+                if external:
+                    safe_quote = safe_quote.replace("`", "`\u200b")
+                rendered = f"> {safe_quote}"
             provenance = re.sub(r"\s+", " ", provenance.translate(FORMATTING))
-            line = f"> {safe_quote}\n\n[{item['citation']}] {provenance}"
+            line = f"{rendered}\n\n[{item['citation']}] {provenance}"
             if line not in lines:
                 lines.append(line)
         # Accept a separate literal notice excerpt only from the same citation.
