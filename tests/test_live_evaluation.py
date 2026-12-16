@@ -132,3 +132,146 @@ def test_bad_arguments_are_not_echoed(capsys):
         live.main(["--provider", "fixture-sensitive-argument"])
     assert error.value.code == 2
     assert "fixture-sensitive-argument" not in capsys.readouterr().err
+
+
+def test_unverified_gemini_accounting_blocks_before_credentials(monkeypatch, capsys):
+    def forbidden(*args, **kwargs):
+        pytest.fail("Provider setup before exact input accounting was available")
+
+    monkeypatch.setattr(live, "Gemini", forbidden)
+    assert live.main(["--provider", "gemini", "--consent"]) == 2
+    assert json.loads(capsys.readouterr().out) == {"status": "evaluation_input_accounting_unverified"}
+
+
+def fixture_gemini(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-aegis-fixture")
+    monkeypatch.setenv("MY_AGENT_MODEL", live.GEMINI_MODEL)
+    return live.Gemini(live.TURN_SECONDS)
+
+
+def test_exact_serialized_gate_covers_all_five_synthetic_dispatches(monkeypatch):
+    import io
+    from email.message import Message
+    from types import SimpleNamespace
+
+    provider = fixture_gemini(monkeypatch)
+    seen, admitted = [], []
+
+    class Wire:
+        sock = None
+
+        def __init__(self, host, port, timeout):
+            assert (host, port) == ("generativelanguage.googleapis.com", None)
+            assert timeout == 20
+
+        def connect(self):
+            assert len(admitted) == len(seen) + 1
+
+        def close(self):
+            pass
+
+        def request(self, method, path, body, headers):
+            assert method == "POST" and path == "/v1beta/openai/chat/completions"
+            assert body == admitted[len(seen)]
+            assert headers["Authorization"] == "Bearer synthetic-aegis-fixture"
+            seen.append(body)
+            messages = json.loads(body)["messages"]
+            text = messages[-1]["content"]
+            if "synthetic incident record" in text:
+                result = json.dumps(live.INCIDENT_LABELS)
+            elif "cache format" in text:
+                assert MEMORY in str(messages) and PRIVATE_MEMORY not in str(messages) and OTHER_MEMORY not in str(messages)
+                result = json.dumps(live.MEMORY_LABELS)
+            elif text.startswith(live.PLAN):
+                result = '["granite poll interval"]'
+            elif "subquestions" in text and "sections" in text:
+                assert POLL in text
+                result = json.dumps({"sections": [{"step": 1, **json.loads(passage(POLL))}]})
+            else:
+                assert SNAPSHOT in str(messages)
+                result = passage(SNAPSHOT)
+            self.data = "".join("data: " + line + "\n\n" for line in (
+                json.dumps({"choices": [{"delta": {"content": result}, "finish_reason": None}]}),
+                '{"choices":[{"delta":{},"finish_reason":"stop"}]}',
+                "[DONE]",
+            )).encode()
+
+        def getresponse(self):
+            reader = io.BytesIO(self.data)
+            headers = Message()
+            headers["Content-Type"] = "text/event-stream"
+            return SimpleNamespace(status=200, headers=headers, readline=reader.readline, close=reader.close)
+
+    def exact_body_oracle(body):
+        document = json.loads(body)
+        assert document["messages"][0]["role"] == "system"
+        assert document["messages"][0]["content"]
+        admitted.append(body)
+        return 4096  # Test-oracle value, not a tokenizer or a byte heuristic.
+
+    monkeypatch.setattr("http.client.HTTPSConnection", Wire)
+    report = live.evaluate(provider, [], fixture_wire_counter=exact_body_oracle)
+    assert report["mode"] == "offline_wire_fixture"
+    assert report["provider_complete"] and all(case["passed"] for case in report["provider"]), report["provider"]
+    assert [case["dispatches"] for case in report["provider"]] == [1, 1, 1, 0, 2]
+    assert len(seen) == len(admitted) == 5
+    assert [json.loads(body)["max_tokens"] for body in seen] == [384, 384, 384, 256, 384]
+    assert sum(row["input_token_bound"] for row in report["provider_dispatches"]) == 20480
+    assert [row["payload_bytes"] for row in report["provider_dispatches"]] == list(map(len, seen))
+
+
+@pytest.mark.parametrize(("mode", "reason"), [
+    ("unknown", "evaluation_input_accounting_unverified"),
+    ("too_large", "evaluation_input_budget"),
+    ("invalid_counter", "evaluation_input_accounting_unverified"),
+    ("counter_error", "evaluation_input_accounting_unverified"),
+    ("total_input", "evaluation_input_budget"),
+    ("total_output", "evaluation_output_budget"),
+    ("request_count", "evaluation_request_budget"),
+    ("too_much_planning_output", "evaluation_output_budget"),
+    ("wrong_model", "evaluation_payload_not_approved"),
+    ("wrong_destination", "evaluation_payload_not_approved"),
+    ("malformed", "evaluation_payload_not_approved"),
+    ("cancelled_during_count", "cancelled"),
+    ("expired", "provider_timeout"),
+])
+def test_rejected_payload_does_not_enter_transport(monkeypatch, mode, reason):
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Rejected request constructed a transport")
+
+    monkeypatch.setattr("http.client.HTTPSConnection", forbidden)
+    provider = fixture_gemini(monkeypatch)
+    control = live.Control(0 if mode == "expired" else 20)
+
+    def count(body):
+        if mode == "cancelled_during_count":
+            control.stop("cancelled")
+        if mode == "counter_error":
+            raise RuntimeError("do not report counter internals")
+        return 4097 if mode == "too_large" else True if mode == "invalid_counter" else 4096
+
+    budget = live.EvaluationBudget(None if mode == "unknown" else count)
+    if mode == "total_input":
+        budget.input_tokens = 16385
+    if mode == "total_output":
+        budget.output_tokens = 1409
+    if mode == "request_count":
+        budget.requests = 5
+    if mode == "wrong_model":
+        provider.model = "gemini-unapproved"
+    if mode == "wrong_destination":
+        provider.config = replace(provider.config, base="https://example.invalid/v1")
+    if mode == "malformed":
+        provider.request_payload = lambda *args: {"model": live.GEMINI_MODEL}
+    prompt = live.PLAN + "\n{}" if mode == "too_much_planning_output" else "synthetic"
+    control.prompt = SimpleNamespace(messages=[{"role": "system", "content": "review"},
+                                               {"role": "user", "content": prompt}])
+    metered = live.MeteredProvider(provider, budget)
+    previous = budget.requests, budget.input_tokens, budget.output_tokens
+    with pytest.raises(ProviderFailure, match=f"^{reason}$"):
+        list(metered.stream([], control))
+    assert previous == (budget.requests, budget.input_tokens, budget.output_tokens)
+    assert control.attempts == [] and control.preflight_payload is None

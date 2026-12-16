@@ -92,6 +92,7 @@ class Control:
         self.prompt = None
         self.max_output_tokens = None
         self.on_attempt = None
+        self.preflight_payload = None
         self.reason = None
         self.budgeted = False
 
@@ -287,11 +288,10 @@ class ChatCompletions:
     def stream(self,messages,control):
         u=urlsplit(self.config.base)
         transport=http.client.HTTPSConnection if u.scheme=="https" else http.client.HTTPConnection
-        conn=transport(u.hostname,u.port,timeout=self.timeout)
+        conn = None
         owns_deadline = control.deadline is None
         if owns_deadline:
             control.deadline = monotonic() + self.timeout
-        conn._create_connection = control.connect
         response = None
         phase = "connect"
         watchdog = None
@@ -308,6 +308,13 @@ class ChatCompletions:
             )
             payload = self.request_payload(assembled, control.max_output_tokens)
             body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+            # Evaluation-only preflight receives the exact serialized body.
+            # Denial precedes DNS, opening a socket, and attempt telemetry.
+            if preflight := getattr(control, "preflight_payload", None):
+                preflight(self.config.base, body)
+                control.check()
+            conn = transport(u.hostname, u.port, timeout=self.timeout)
+            conn._create_connection = control.connect
             attempt = Attempt(context_messages=len(assembled),
                               context_chars=sum(len(value) if isinstance(value, str) else len(
                                   json.dumps(value, separators=(",", ":"), ensure_ascii=False))
@@ -442,7 +449,8 @@ class ChatCompletions:
                 if response is not None:
                     response.close()
             finally:
-                conn.close()
+                if conn is not None:
+                    conn.close()
                 if owns_deadline:
                     control.deadline = None
             if attempt is not None:

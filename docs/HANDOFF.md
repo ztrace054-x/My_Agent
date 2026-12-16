@@ -143,6 +143,11 @@ live provider and MCP interoperability, and VPS acceptance remain owner checks.
 
 ## Pending
 
+- AEGIS follow-up on merged #117: offline serialized budget regression and
+  literal source-code citations. Gemini live evaluation remains blocked until
+  this exact endpoint has documented compatible local token accounting and
+  Saad separately approves execution. See [evaluation](SORA_AGENT_EVALUATION.md#optional-owner-run-live-evaluation).
+
 - APEX applicability follow-up builds on merged #116. Keep stored edition
   identity and literal applicability in retrieval and final citations.
   APEX IV warns when conflicting local values combine a stated scope with
