@@ -3,6 +3,7 @@ import json
 import math
 import os
 import re
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import Protocol
 
@@ -140,6 +141,46 @@ def excerpt(text, query_terms, byte_limit, *, prefer_complete=False):
     return best
 
 
+def evidence_window(row, terms, byte_limit, *, prefer_complete=False):
+    """For mapped code prefer complete available lines without losing query hits."""
+    text = row["body"]
+    fallback = excerpt(text, terms, byte_limit, prefer_complete=prefer_complete)
+    if "source_line_start" not in row or len(text.encode("utf-8")) <= byte_limit:
+        return fallback
+    needed = terms & set(word_tokens(fallback[0].casefold()))
+    boundaries = [0, *(match.end() for match in re.finditer(r"\n", text))]
+    if boundaries[-1] != len(text):
+        boundaries.append(len(text))
+    byte_offsets, hits_by_line, nonblank = [0], [], []
+    for start, end in zip(boundaries, boundaries[1:]):
+        line = text[start:end]
+        byte_offsets.append(byte_offsets[-1] + len(line.encode("utf-8")))
+        hits_by_line.append(terms & set(word_tokens(line.casefold())))
+        nonblank.append(bool(line.strip()))
+    best, rank = fallback, (-1, -1)
+    stop, content = 0, 0
+    hits = Counter()
+    for i, start in enumerate(boundaries[:-1]):
+        if stop < i:
+            stop = i
+        high = byte_offsets[i] + byte_limit
+        while stop + 1 < len(boundaries) and byte_offsets[stop + 1] <= high:
+            hits.update(hits_by_line[stop])
+            content += nonblank[stop]
+            stop += 1
+        end = boundaries[stop]
+        score = (len(hits), end - start)
+        if content and needed <= hits.keys() and score > rank:
+            best, rank = (text[start:end], start, end), score
+        if i < stop:
+            for term in hits_by_line[i]:
+                hits[term] -= 1
+                if not hits[term]:
+                    del hits[term]
+            content -= nonblank[i]
+    return best
+
+
 def slice_evidence(row, start, end):
     """Advance chunk-relative offsets and original code lines together."""
     text = row["body"]
@@ -215,7 +256,7 @@ def fit_excerpt(row, terms, room, *, preserve_applicability=False):
     # Bound metadata first, then account for JSON escaping in the actual span.
     width = room - json_bytes(slice_evidence(row, end, end))
     while width > 0:
-        body, start, stop = excerpt(text, hits, width, prefer_complete=True)
+        body, start, stop = evidence_window(row, hits, width, prefer_complete=True)
         if not body or not hits.issubset(word_tokens(body.casefold())):
             return
         if any(c.isdecimal() for c in text[:start] + text[stop:]):

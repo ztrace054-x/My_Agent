@@ -388,3 +388,10 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   and document digests; preserve legacy fallback and code formatting.
   Score separately supplied answers against the existing frozen evaluation,
   with zero dispatch and a distinct planner/citation outcome.
+
+- AEGIS III · Isolate malformed Research slots without losing independently
+  verified sections. Preserve complete available source lines when coverage
+  and byte limits permit. Fault-test historical provenance migration and
+  verify both outcomes in the isolated Chromium release flow. Pin the UUID
+  collision from #119 post-merge CI and check the actual citation range,
+  rather than rejecting an unrelated digit sequence.

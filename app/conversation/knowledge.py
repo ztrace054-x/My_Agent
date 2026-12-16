@@ -14,7 +14,8 @@ from . import knowledge_packs
 from .memory import stamp, words
 from .documents import FORMATS, LINE_MAPPED_CODE, MAX_TEXT, extract
 from .retrieval import (CANDIDATES, applicability_spans, compact_evidence, compact_span, configured,
-                        excerpt, fused_ranks, pack_evidence, preserves_applicability, semantic_scores, slice_evidence)
+                        evidence_window, fused_ranks, pack_evidence, preserves_applicability, semantic_scores,
+                        slice_evidence)
 from .tokenizer import word_tokens
 
 ALIASES = {"throttling": ("rate", "limits"), "throttle": ("rate", "limits"),
@@ -573,7 +574,7 @@ class Knowledge:
             if compact and applicability_spans(row["body"]):
                 qualified.add(row["chunk_id"])
                 row = compact_evidence(row, terms)
-            body, start, end = excerpt(row["body"], terms, 720)
+            body, start, end = evidence_window(row, terms, 720)
             if row["chunk_id"] in qualified and not preserves_applicability(row["body"], start, end):
                 return "[]"
             if not body:

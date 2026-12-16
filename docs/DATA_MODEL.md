@@ -93,3 +93,13 @@ Old rows remain null and are not reindexed or guessed. The existing
 `knowledge_documents.digest` identifies the exact original bytes and changes
 with explicit replacement. No owner state or authorization is created by
 the migration. Apply it only as part of an independently approved release.
+
+The provenance migration runs in the same SQLite write transaction as other
+additive startup changes. In the historical continuity fixture, rejecting its
+DDL after an earlier change leaves that earlier DDL and the outstanding
+stream untouched. On reopening successfully, old source rows retain null
+provenance, the stored reply, Memory, owner session and reviewed lesson stay
+available, and normal restart recovery marks the stream interrupted. Older
+application code was also rehearsed against a disposable migrated copy for
+ordinary read continuity. This does not certify rollback of an owner's
+current data or replace a fresh verified quiesced backup.
