@@ -57,6 +57,25 @@ not estimates of any provider's tokenizer or bills.
    Measure steps separately on representative data before optimizing; never
    cache away approval, current scope, or snapshot validation.
 
+## Offline scoring of separately supplied responses
+
+`python3.12 -m scripts.live_evaluation --score-responses FILE` accepts a
+bounded UTF-8 JSON object with exactly five nonempty string fields:
+`multilingual_incident`, `juniper_memory`, `orchard_rag`, `research_plan`,
+and `deep_research`. Values are the raw model-text responses, not desired
+labels. The two research slots are the planner array and final synthesis
+object as strings. Do not include `no_source`: the correct result is local
+abstention without a response. Use synthetic fixtures only. This command
+rejects duplicate fields, unexpected input and combinations with any live
+options. It reads no credentials and accepts no destination or corpus override.
+
+It uses the existing five cases and validator to report label accuracy,
+citation proposals versus accepted quotations, and the separate fixed
+planner check. Reports count supplied responses consumed separately from
+transport, which remains at zero. Response strings and fixture labels are
+not echoed. Results describe the supplied examples only; model identity,
+request provenance and live generation are not verified.
+
 ## Optional owner-run live evaluation
 
 The Gemini path for the five AEGIS scenarios is **blocked before provider

@@ -4,6 +4,7 @@ import re
 import unicodedata
 from decimal import Decimal
 
+from .documents import LINE_MAPPED_CODE
 from .retrieval import applicability_spans
 
 INSUFFICIENT = "The approved knowledge base has insufficient verified evidence to answer this question."
@@ -15,7 +16,6 @@ APPLICABILITY_UNVERIFIED = (
     "I can’t verify the applicability of the selected excerpts. "
     "Specify the edition or operating environment, or include the source’s full applicability notice."
 )
-SOURCE_CODE = (".py", ".js", ".ts")
 FORMATTING = str.maketrans({ord(c): None for c in "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"})
 
 
@@ -115,7 +115,7 @@ def evidence_answer(raw, knowledge, *, check_numeric_conflicts=False):
             name = source["name"]
             web = source.get("web") is True
             external = web or source.get("public_intel") is True
-            is_code = not external and name.lower().endswith(SOURCE_CODE)
+            is_code = not external and "." + name.rsplit(".", 1)[-1].lower() in LINE_MAPPED_CODE
             quote = item["quote"].strip("\r\n") if is_code else item["quote"].strip()
             if not quote.strip() or not contains_excerpt(source["body"], quote, whole_ranges=True):
                 return INSUFFICIENT
@@ -144,6 +144,15 @@ def evidence_answer(raw, knowledge, *, check_numeric_conflicts=False):
                 provenance += f" · indexed {source['updated']}"
             if "excerpt_start" in source:
                 provenance += f" · characters {source['excerpt_start']}–{source['excerpt_end']}"
+            if is_code and "source_line_start" in source:
+                start = source["body"].find(quote)
+                # A quoted string that occurs twice in the packed span does
+                # not identify which occurrence was intended.
+                if source["body"].find(quote, start + 1) == -1:
+                    first = source["source_line_start"] + source["body"].count("\n", 0, start)
+                    last = first + quote.count("\n")
+                    provenance += f" · source lines {first}–{last}"
+                provenance += f" · SHA-256 {source['source_sha256']}"
             if web:
                 provenance = name
             if source["url"]:

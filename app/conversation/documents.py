@@ -8,6 +8,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 
+LINE_MAPPED_CODE = frozenset({".py", ".js", ".ts"})
 SOURCE_FORMATS = {".py", ".js", ".ts", ".go", ".rs", ".java", ".c", ".h", ".cpp", ".sql",
                   ".yaml", ".yml", ".toml", ".log"}
 FORMATS = {".txt", ".md", ".json", ".html", ".htm", ".docx", ".pdf"} | SOURCE_FORMATS

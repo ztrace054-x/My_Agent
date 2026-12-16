@@ -36,6 +36,7 @@ from test_conversation_engine import Fixture
 
 OPERATION = "cc4601a9-3658-4ca3-9e5f-96aae36e7500"
 EVIDENCE = "The fixture documents a synthetic calibration interval."
+PROVENANCE_QUOTE = 'def fixture_parcel_limit(weight):\n    # <img src=x> stays literal\n    return weight > 500'
 
 
 class BrowserProvider(Fixture):
@@ -52,6 +53,8 @@ class BrowserProvider(Fixture):
         elif control.knowledge not in ("", "[]"):
             first = json.loads(control.knowledge)[0]
             quote = first["body"].splitlines()[0] if first["name"] == "Approved local inspection" else EVIDENCE
+            if first["name"] == "fixture_parcel.py":
+                quote = PROVENANCE_QUOTE
             yield json.dumps({"status": "supported", "passages": [{"citation": "K1", "quote": quote}]})
         elif history[-1]["text"] == "Interrupted stream fixture":
             yield "Ready,"
@@ -113,6 +116,9 @@ def release_fixture():
     active = ReleaseProvider()
     server = backend.make_server(db, active, 0,
                                  provider_options=(active, DisconnectedProvider(), ConsentProvider()))
+    server.engine.knowledge.ingest_upload(
+        "fixture_parcel.py", ("\n# Fixture source\n" + PROVENANCE_QUOTE + "\n").encode(),
+        approve=True, share=True)
     intelligence = server.engine.public_intelligence
     intelligence.enabled = frozenset(("github", "crossref", "npm", "open-meteo", "frankfurter"))
     source = b"<img src=x> untrusted repository text"

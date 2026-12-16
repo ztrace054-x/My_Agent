@@ -12,9 +12,9 @@ from urllib.parse import urlsplit
 
 from . import knowledge_packs
 from .memory import stamp, words
-from .documents import FORMATS, MAX_TEXT, extract
+from .documents import FORMATS, LINE_MAPPED_CODE, MAX_TEXT, extract
 from .retrieval import (CANDIDATES, applicability_spans, compact_evidence, compact_span, configured,
-                        excerpt, fused_ranks, pack_evidence, preserves_applicability, semantic_scores)
+                        excerpt, fused_ranks, pack_evidence, preserves_applicability, semantic_scores, slice_evidence)
 from .tokenizer import word_tokens
 
 ALIASES = {"throttling": ("rate", "limits"), "throttle": ("rate", "limits"),
@@ -31,7 +31,8 @@ SCHEMA = (
       updated TEXT NOT NULL)""",
     """CREATE TABLE IF NOT EXISTS knowledge_chunks (
       id INTEGER PRIMARY KEY, document TEXT NOT NULL REFERENCES knowledge_documents(id)
-      ON DELETE CASCADE, ordinal INTEGER NOT NULL, heading TEXT, body TEXT NOT NULL)""",
+      ON DELETE CASCADE, ordinal INTEGER NOT NULL, heading TEXT, body TEXT NOT NULL,
+      source_line_start INTEGER CHECK(source_line_start >= 1))""",
     """CREATE TABLE IF NOT EXISTS knowledge_pack_retirements (
       document TEXT NOT NULL PRIMARY KEY REFERENCES knowledge_documents(id) ON DELETE CASCADE,
       retired_at TEXT NOT NULL)""",
@@ -117,6 +118,22 @@ def chunks(text):
                     end = 900
             yield heading, body[:end]
             body = body[end:].lstrip()
+
+
+def source_chunks(text):
+    """Keep literal code spans and map each start to the LF-normalized file."""
+    start, line = 0, 1
+    while start < len(text):
+        end = min(start + 900, len(text))
+        if end < len(text):
+            boundary = text.rfind("\n", start + 450, end)
+            if boundary >= 0:
+                end = boundary + 1
+        body = text[start:end]
+        if body.strip():
+            yield None, body, line
+        line += body.count("\n")
+        start = end
 
 
 # Read-only comparison recipes. No instructions from documents are executed.
@@ -290,8 +307,9 @@ class Knowledge:
             else:
                 db.execute("INSERT INTO knowledge_documents VALUES(?,?,?,?,?,?,?,?)",
                            (ident, name, source, url, version, digest, int(share), stamp()))
-            db.executemany("INSERT INTO knowledge_chunks(document,ordinal,heading,body) VALUES(?,?,?,?)",
-                           [(ident, i, heading, body) for i, (heading, body) in enumerate(data, 1)])
+            db.executemany("""INSERT INTO knowledge_chunks(document,ordinal,heading,body,source_line_start)
+                           VALUES(?,?,?,?,?)""",
+                           [(ident, i, heading, body, line) for i, (heading, body, line) in enumerate(data, 1)])
             if old:
                 db.execute("DELETE FROM knowledge_chunks WHERE document=? AND id<=?", (ident, previous_max))
                 if old["retired_at"]:
@@ -303,7 +321,8 @@ class Knowledge:
         text = extract(raw, extension)
         if SECRET.search(text) or any(ord(c) < 32 and c not in "\t\n" for c in text):
             raise ValueError("Document or metadata may contain credentials or invalid controls")
-        data = list(chunks(text))
+        data = list(source_chunks(text) if extension in LINE_MAPPED_CODE
+                    else ((heading, body, None) for heading, body in chunks(text)))
         if not data:
             raise ValueError("Document contains no indexable text")
         return data
@@ -361,7 +380,8 @@ class Knowledge:
             return []
         # Quote every term so document queries cannot introduce FTS operators.
         expression = " OR ".join(f'"{term}"' for term in expanded)
-        projection = """SELECT d.source GLOB 'sora-pack:*' AS managed,d.id AS document,d.name,d.url,d.version,d.updated,c.id,c.ordinal,c.heading,c.body"""
+        projection = """SELECT d.source GLOB 'sora-pack:*' AS managed,d.id AS document,d.name,d.url,d.version,d.updated,c.id,c.ordinal,c.heading,c.body,
+            c.source_line_start,d.digest AS source_sha256"""
         scope = " AND (?=0 OR d.share=1) AND (? IS NULL OR d.id=?)"
         if bundled_only:
             scope += " AND d.source GLOB 'sora-pack:*'"
@@ -487,6 +507,9 @@ class Knowledge:
                 included.append(covered)
             item = dict(row)
             item.pop("managed")
+            if item["source_line_start"] is None:
+                item.pop("source_line_start")
+                item.pop("source_sha256")
             item["chunk_id"] = item.pop("id")
             item["format"] = Path(item["name"]).suffix.lower().lstrip(".")
             item["match"] = ("hybrid" if row["id"] in ranked and row["id"] in scores
@@ -556,8 +579,7 @@ class Knowledge:
             if not body:
                 continue
             if body != row["body"]:
-                offset = row.get("excerpt_start", 0)
-                row = row | dict(body=body, excerpt_start=offset + start, excerpt_end=offset + end)
+                row = slice_evidence(row, start, end)
             candidates.append(row)
         data = pack_evidence(candidates, limit, budget, terms=terms, preserve_applicability=compact)
         if compact:

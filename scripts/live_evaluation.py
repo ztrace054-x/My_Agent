@@ -12,7 +12,8 @@ from time import monotonic
 from unittest.mock import patch
 from uuid import uuid4
 
-from app.conversation.deep_research import Limits, PLAN
+from app.core.config import reject_constant, unique_object
+from app.conversation.deep_research import Limits, PLAN, SYNTHESIZE
 from app.conversation.engine import Engine
 from app.conversation.evidence import INSUFFICIENT, contains_excerpt
 from app.conversation.providers import Control, Gemini, GroqFree, ProviderFailure, ProviderRouter
@@ -109,6 +110,54 @@ def proposal_score(raw, evidence, *, research):
     invalid = sum(not contains_excerpt(sources.get(item["citation"], ""), item["quote"].strip())
                   for item in proposals)
     return {"proposed_citations": len(proposals), "unsupported_proposals": invalid}
+
+
+SUPPLIED_FIELDS = frozenset({"multilingual_incident", "juniper_memory", "orchard_rag",
+                             "research_plan", "deep_research"})
+
+
+class SuppliedResponses(FixtureProvider):
+    """Feeds frozen response slots; never constructs a provider transport."""
+    def __init__(self, responses):
+        self.responses = responses
+
+    def stream(self, history, control):
+        prompt = history[-1]["text"]
+        if prompt == INCIDENT_PROMPT:
+            slot = "multilingual_incident"
+        elif prompt == MEMORY_PROMPT:
+            slot = "juniper_memory"
+        elif prompt == "/kb orchard snapshot retention":
+            slot = "orchard_rag"
+        elif prompt.startswith(PLAN + "\n"):
+            slot = "research_plan"
+        elif prompt.startswith(SYNTHESIZE + "\n"):
+            slot = "deep_research"
+        else:
+            raise ProviderFailure("evaluation_payload_not_approved")
+        yield self.responses[slot]
+
+
+def score_supplied(path):
+    with Path(path).open("rb") as stream:
+        data = stream.read(len(SUPPLIED_FIELDS) * MAX_CAPTURE_BYTES + MAX_CAPTURE_BYTES + 1)
+    if len(data) > (len(SUPPLIED_FIELDS) + 1) * MAX_CAPTURE_BYTES:
+        raise ValueError
+    payload = json.loads(data.decode("utf-8"), object_pairs_hook=unique_object, parse_constant=reject_constant)
+    if (not isinstance(payload, dict) or payload.keys() != SUPPLIED_FIELDS
+            or any(not isinstance(value, str) or not value.strip()
+                   or len(value.encode("utf-8")) > MAX_CAPTURE_BYTES for value in payload.values())):
+        raise ValueError
+    report = evaluate(SuppliedResponses(payload), [])
+    try:
+        plan = json.loads(payload["research_plan"])
+    except (ValueError, RecursionError):
+        plan = None
+    report["mode"] = "supplied_responses_offline"
+    # Separate the frozen planner label from the validated final answer.
+    report["fixture_plan_matches"] = plan == ["granite poll interval"]
+    report["live_model_requests"] = 0
+    return report
 
 
 class EvaluationBudget:
@@ -251,6 +300,11 @@ def turn(engine, provider, name, prompt, *, fact=None, source=None, labels=None,
     calls = provider.calls[before:]
     answer = message["text"]
     transport_attempts = sum(call["transport_attempts"] for call in calls)
+    supplied = isinstance(provider.provider, SuppliedResponses)
+    if supplied:
+        score_inputs = len(calls)
+    else:
+        score_inputs = transport_attempts
     if message["state"] != "completed":
         score = {"passed": False}
     elif fact:
@@ -265,7 +319,9 @@ def turn(engine, provider, name, prompt, *, fact=None, source=None, labels=None,
     score.update(case=name, latency_ms=milliseconds(started), dispatches=transport_attempts,
                  error=(code if code in ERRORS else "evaluation_turn_failed")
                  if message["state"] != "completed" else None)
-    score["passed"] &= score["error"] is None and transport_attempts == expected_calls
+    if supplied:
+        score["supplied_responses_consumed"] = score_inputs
+    score["passed"] &= score["error"] is None and score_inputs == expected_calls
     return score
 
 
@@ -408,10 +464,22 @@ class EvaluationParser(argparse.ArgumentParser):
 def main(argv=None):
     parser = EvaluationParser(description=__doc__)
     parser.add_argument("--provider", choices=("gemini", "groq"))
+    parser.add_argument("--score-responses", metavar="FILE", help="Score a local response file without a provider")
     parser.add_argument("--connector", action="append", choices=tuple(CONNECTORS), default=[])
     parser.add_argument("--consent", action="store_true",
                         help="Authorize this run's selected live requests and confirm any provider is on its free tier.")
     args = parser.parse_args(argv)
+    if args.score_responses is not None:
+        if args.consent or args.provider or args.connector:
+            parser.error("Offline scoring cannot be combined with live options.")
+        try:
+            report = score_supplied(args.score_responses)
+        except (OSError, ValueError, RecursionError):
+            print(json.dumps({"status": "invalid_supplied_responses"}))
+            return 2
+        print(json.dumps(report, indent=2, sort_keys=True))
+        return int(not report["provider_complete"] or not report["fixture_plan_matches"]
+                   or not all(case["passed"] for case in report["provider"]))
     if not args.consent or not (args.provider or args.connector):
         print(json.dumps({"status": "consent_and_live_selection_required"}))
         return 2
