@@ -526,7 +526,7 @@ def assemble(history, plan, *, memory="", knowledge="", references=(), budget):
     if used > budget:
         raise ValueError("required prompt exceeds budget")
 
-    # Keep historical turns together when they include an answer. Prefer recent turns.
+    # Keep history chronological and ordinarily include complete pairs.
     groups = []
     for index, row in enumerate(prior):
         if row["role"] == "user":
@@ -535,10 +535,23 @@ def assemble(history, plan, *, memory="", knowledge="", references=(), budget):
             groups[-1].append(index)
     keep = []
     seen = set()
-    for group in reversed(groups):
-        identity = tuple((prior[i]["role"], prior[i]["content"]) for i in group)
+    for age, group in enumerate(reversed(groups)):
         size = sum(message_bytes(prior[i]) for i in group)
-        if identity not in seen and used + size <= budget:
+        if used + size > budget:
+            # A self-contained engineering request can reuse a short,
+            # sanitized owner correction even if the prior answer is huge.
+            # Answer-dependent and grounded routes keep their existing rules.
+            query = history[-1]["text"]
+            if (age or len(group) != 2 or knowledge or plan.skill
+                    or plan.kind not in {"coding", "debugging"} or plan.domain != "software-engineering"
+                    or reference_only(query) or engagement_reference(fold_intent(query))):
+                continue
+            size = message_bytes(prior[group[0]])
+            if size > WORKING_LIMIT or used + size > budget:
+                continue
+            group = group[:1]
+        identity = tuple((prior[i]["role"], prior[i]["content"]) for i in group)
+        if identity not in seen:
             seen.add(identity)
             keep.append(group)
             used += size
