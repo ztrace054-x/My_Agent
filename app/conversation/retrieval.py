@@ -141,6 +141,27 @@ def excerpt(text, query_terms, byte_limit, *, prefer_complete=False):
 
 
 PARAGRAPH_BREAK = re.compile(r"\n(?:[ \t]*\n)+")
+# Deliberately narrow literal markers, not an inference about applicability.
+APPLICABILITY = re.compile(
+    r"(?im)^[ \t]*(?:applicability[ \t]*:|applies[ \t]+only\b|"
+    r"not[ \t]+applicable\b|only[ \t]+(?:for|on|when)\b)"
+)
+
+
+def paragraph_spans(text):
+    breaks = list(PARAGRAPH_BREAK.finditer(text))
+    return tuple(zip([0, *(match.end() for match in breaks)],
+                     [*(match.start() for match in breaks), len(text)]))
+
+
+def applicability_spans(text):
+    return tuple((start, end) for start, end in paragraph_spans(text)
+                 if APPLICABILITY.search(text, start, end))
+
+
+def preserves_applicability(text, start, end):
+    return all(start <= left and right <= end for left, right in applicability_spans(text))
+
 
 
 def compact_evidence(row, terms):
@@ -148,12 +169,10 @@ def compact_evidence(row, terms):
     body = row["body"]
     if len(terms) < 3 or "\n" not in body:
         return row
-    breaks = list(PARAGRAPH_BREAK.finditer(body))
-    if len(breaks) < 2:
+    spans = paragraph_spans(body)
+    if len(spans) < 3:
         return row
-    spans = tuple(zip([0, *(match.end() for match in breaks)],
-                      [*(match.start() for match in breaks), len(body)]))
-    protected = []
+    protected, qualified = [], []
     anchor = False
     for index, (start, end) in enumerate(spans):
         paragraph = body[start:end]
@@ -161,12 +180,15 @@ def compact_evidence(row, terms):
         anchor |= matched == terms
         if matched or any(char.isdecimal() for char in paragraph):
             protected.append(index)
+        if APPLICABILITY.search(paragraph):
+            qualified.append(index)
     if not anchor:
         return row
-    # Keep all query-bearing and numeric paragraphs, plus their immediate
-    # neighbors and everything between. When this gives no saving, keep all.
-    start = spans[max(0, protected[0] - 1)][0]
-    end = spans[min(len(spans) - 1, protected[-1] + 1)][1]
+    # Keep the previous query/numeric neighborhood and any explicit
+    # applicability paragraphs, without retaining neighbors of those notices.
+    first = min([max(0, protected[0] - 1), *qualified])
+    last = max([min(len(spans) - 1, protected[-1] + 1), *qualified])
+    start, end = spans[first][0], spans[last][1]
     if start == 0 and end == len(body):
         return row
     offset = row.get("excerpt_start", 0)
@@ -175,7 +197,7 @@ def compact_evidence(row, terms):
     return candidate if json_bytes(candidate) < json_bytes(row) else row
 
 
-def fit_excerpt(row, terms, room):
+def fit_excerpt(row, terms, room, *, preserve_applicability=False):
     """Keep a literal window only if its provenance, query hits and numbers fit."""
     text = row["body"]
     hits = terms.intersection(word_tokens(text.casefold()))
@@ -191,6 +213,8 @@ def fit_excerpt(row, terms, room):
             return
         if any(c.isdecimal() for c in text[:start] + text[stop:]):
             return
+        if preserve_applicability and not preserves_applicability(text, start, stop):
+            return
         candidate = row | dict(body=body, excerpt_start=offset + start, excerpt_end=offset + stop)
         excess = json_bytes(candidate) - room
         if excess <= 0:
@@ -198,7 +222,7 @@ def fit_excerpt(row, terms, room):
         width = min(width - 1, len(body.encode()) - excess)
 
 
-def pack_evidence(candidates, limit, budget, *, terms=None):
+def pack_evidence(candidates, limit, budget, *, terms=None, preserve_applicability=False):
     """Reserve every fitting row before spending spare bytes on excerpts."""
     rows, seen, deferred = [], set(), []
     if limit <= 0:
@@ -221,7 +245,8 @@ def pack_evidence(candidates, limit, budget, *, terms=None):
         if identity in seen:
             continue
         room = budget - json_bytes(rows) - (2 if rows else 0)
-        short = fit_excerpt(row | {"citation": f"K{len(rows) + 1}"}, terms, room)
+        short = fit_excerpt(row | {"citation": f"K{len(rows) + 1}"}, terms, room,
+                            preserve_applicability=preserve_applicability)
         if short:
             rows.append(short)
             seen.add(identity)

@@ -4,10 +4,16 @@ import re
 import unicodedata
 from decimal import Decimal
 
+from .retrieval import applicability_spans
+
 INSUFFICIENT = "The approved knowledge base has insufficient verified evidence to answer this question."
 UNRESOLVED_NUMERIC_CONFLICT = (
     "The approved sources give different values for the same measure. "
     "I can’t verify a single value without knowing which source applies."
+)
+APPLICABILITY_UNVERIFIED = (
+    "I can’t verify the applicability of the selected excerpts. "
+    "Specify the edition or operating environment, or include the source’s full applicability notice."
 )
 FORMATTING = str.maketrans({ord(c): None for c in "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"})
 
@@ -101,21 +107,32 @@ def evidence_answer(raw, knowledge, *, check_numeric_conflicts=False):
         cites_external = False
         numeric = {}
         quoted = set()
+        applicability, selected_excerpts = {}, {}
         for item in passages:
-            source = sources[item["citation"]]
+            citation = item["citation"]
+            source = sources[citation]
             quote = item["quote"].strip()
             if not contains_excerpt(source["body"], quote, whole_ranges=True):
                 return INSUFFICIENT
             web = source.get("web") is True
             external = web or source.get("public_intel") is True
             cites_external |= external
+            conditions = ()
+            if check_numeric_conflicts and not external:
+                if citation not in applicability:
+                    body = source["body"]
+                    applicability[citation] = tuple(body[start:end].strip()
+                                                    for start, end in applicability_spans(body))
+                conditions = applicability[citation]
+                selected_excerpts.setdefault(citation, []).append(quote)
+            scope_key = tuple(" ".join(value.casefold().split()) for value in conditions)
             document = (web, source["document"])
             documents.add(document)
             fact = NUMERIC_FACT.fullmatch(quote)
             if fact:
                 quoted.add((item["citation"], quote))
                 subject, value, unit = fact.groups()
-                numeric.setdefault((subject.casefold(), unit.casefold()), []).append(
+                numeric.setdefault((subject.casefold(), unit.casefold(), scope_key), []).append(
                     (document, numeric_value(value)))
             name = source["name"]
             section = f" · {source['heading']}" if source["heading"] else ""
@@ -138,8 +155,22 @@ def evidence_answer(raw, knowledge, *, check_numeric_conflicts=False):
             line = f"> {safe_quote}\n\n[{item['citation']}] {provenance}"
             if line not in lines:
                 lines.append(line)
+        # Accept a separate literal notice excerpt only from the same citation.
+        # Scope text from another document or clipped terms are not equivalent.
+        for citation, conditions in applicability.items():
+            if any(not any(condition in quote for quote in selected_excerpts[citation])
+                   for condition in conditions):
+                return APPLICABILITY_UNVERIFIED
+        different_conditions = len({tuple(" ".join(value.casefold().split()) for value in conditions)
+                                    for conditions in applicability.values() if conditions}) > 1
         numeric_conflict = any(left != right and a != b for facts in numeric.values()
                                for left, a in facts for right, b in facts)
+        missing_comparable_scope = any(
+            left != right and scoped_value != unscoped_value
+            for (subject, unit, scope), facts in numeric.items() if scope
+            for left, scoped_value in facts
+            for right, unscoped_value in numeric.get((subject, unit, ()), ())
+        )
         if status == "conflict" and len(documents) < 2:
             return INSUFFICIENT
         if check_numeric_conflicts and quoted and unrepresented_numeric_conflict(sources, quoted):
@@ -149,6 +180,13 @@ def evidence_answer(raw, knowledge, *, check_numeric_conflicts=False):
                   "conflict": "The sources report differing information. Verify which source applies before relying on either. Both excerpts are shown below."}[status]
         if cites_external and status == "supported":
             header = "Relevant excerpts from the research sources."
+        if different_conditions and not numeric_conflict:
+            detail = ("The cited sources state different applicability conditions. "
+                      "Verify which condition applies; the excerpts do not establish a single answer.")
+            header = f"{header} {detail}" if status == "partial" else detail
+        if missing_comparable_scope:
+            header += (" The cited sources give different values and one does not state applicability. "
+                       "The excerpts do not establish a single answer.")
         if numeric_conflict and status != "conflict":
             header += " The sources report differing information for a matching numerical statement. Verify which source applies."
         return "\n\n".join([header, *lines])

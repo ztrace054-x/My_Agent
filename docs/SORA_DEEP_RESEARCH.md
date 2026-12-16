@@ -205,7 +205,26 @@ then send the development cases via the Deep research composer (or
 response by matching exact excerpts to the supplied IDs. Verify streamed
 progress, both same-chunk quotes with distinct character ranges, the omission
 warning without a single asserted value, and no external calls. Do not run
-this against the installed owner database or enable a live provider. Cloud
-Chromium has an unresolved missing executable at
-`/usr/lib/chromium/chromium`; exact-archive browser acceptance is pending,
-not inherited from earlier releases.
+this against the installed owner database or enable a live provider. Browser
+acceptance is revision-bound; do not inherit a result from an earlier archive.
+
+## Compact local Knowledge Base applicability
+
+A literal in-chunk applicability notice (for example, “Applicability: staging
+replicas only.”) stays in the packed source text. If the notice cannot fit
+with the relevant evidence, the compact lookup abstains instead of silently
+falling back to an unqualified row. Different stored editions under the same
+filename retain their source identities even if their text matches. Edition
+ranking does not prove applicability. This does not resolve unlabelled
+conditions, notices in other chunks, or semantic disagreements, and does not
+guarantee that a model quotes all supplied conditions.
+
+A local answer must also cite the full recognized applicability paragraph
+from the same packed citation. A separate literal excerpt can satisfy this
+requirement; a different edition cannot. If the output omits the notice,
+the answer withholds the selected value and asks which condition applies.
+Signed ranges and signed standalone values still require exact quotation.
+When cited local documents disagree on a matched numeric statement and only
+one gives an explicit scope, keep both excerpts and report the missing
+applicability. Do not treat an unspecified scope as universal or as a match
+for a stated condition.
