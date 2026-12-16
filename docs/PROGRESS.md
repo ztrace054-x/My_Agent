@@ -405,3 +405,9 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   through bounded retrieval. Label partial and historically unknown edges
   without reindexing. Retain distinct cited documents and editions without
   implying their independence.
+
+- TITAN V continuity replacement · Independently reproduce the short
+  owner-message loss under a tight budget and retain that message on
+  self-contained engineering turns when its oversized answer cannot fit.
+  The original TITAN III Git object was not recovered. This is a new
+  candidate, with separate fixture results and release gates.

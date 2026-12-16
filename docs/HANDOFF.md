@@ -219,3 +219,11 @@ live provider and MCP interoperability, and VPS acceptance remain owner checks.
 - Live Gemini quality, latency, and quota checks.
 - VPS drills for monitoring, backup/restore, and rollback. See [owner-run production acceptance](SORA_PRODUCTION_ACCEPTANCE.md#owner-run-acceptance-for-the-reviewed-candidate).
 - Broader multilingual QA with representative Bengali and English prompts and documents.
+
+TITAN V's continuity replacement keeps one eligible, already scoped and
+redacted prior owner message (at most 1,200 serialized bytes) on
+self-contained coding and debugging turns if its long answer would not fit.
+Answer-dependent references still require the answer, and the total prompt
+budget is unchanged. Run `tests/test_continuity_replacement.py` to reproduce
+the scripted dispatch scenarios. This candidate is not the original,
+unrecovered TITAN III commit. Review and publication are separate gates.

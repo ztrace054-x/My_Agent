@@ -36,6 +36,9 @@ from test_conversation_engine import Fixture
 
 OPERATION = "cc4601a9-3658-4ca3-9e5f-96aae36e7500"
 EVIDENCE = "The fixture documents a synthetic calibration interval."
+REVISED_REQUIREMENT = "Correction: free delivery starts at 575 cents, not 500."
+CONTINUITY_QUESTION = "Write code for the delivery boundary cases."
+VERBOSE_DRAFT = "Long previous draft. " * 1650
 PROVENANCE_QUOTE = 'def fixture_parcel_limit(weight):\n    # <img src=x> stays literal\n    return weight > 500'
 
 
@@ -92,6 +95,10 @@ class ReleaseProvider(BrowserProvider):
 
     def stream(self, history, control):
         record = {"provider": self.name}
+        if history[-1]["text"] == CONTINUITY_QUESTION:
+            messages = control.prompt.messages
+            record.update(correction_present={"role": "user", "content": REVISED_REQUIREMENT} in messages,
+                          draft_present=any(row["content"] == VERBOSE_DRAFT for row in messages))
         if self.name == "Gemini":
             payload = self.serializer.request_payload(control.prompt.messages, control.max_output_tokens)
             wire = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode()
@@ -99,7 +106,10 @@ class ReleaseProvider(BrowserProvider):
                           shared=b"MINT-SHARED-437" in wire)
         with (stage / "attempts.jsonl").open("a") as output:
             output.write(json.dumps(record) + "\n")
-        yield from super().stream(history, control)
+        if history[-1]["text"] == REVISED_REQUIREMENT:
+            yield VERBOSE_DRAFT
+        else:
+            yield from super().stream(history, control)
 
 
 class DisconnectedProvider(ReleaseProvider):
@@ -121,6 +131,7 @@ def release_fixture():
     active = ReleaseProvider()
     server = backend.make_server(db, active, 0,
                                  provider_options=(active, DisconnectedProvider(), ConsentProvider()))
+    server.engine.prompt_bytes = 32768
     server.engine.knowledge.ingest_upload(
         "fixture_parcel.py", (("  # " + "z" * 36 + "\n") * 7 + PROVENANCE_QUOTE
                               + "\n" + "    # assurance notes broad\n" * 13).encode(),

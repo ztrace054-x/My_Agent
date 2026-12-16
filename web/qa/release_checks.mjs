@@ -346,6 +346,19 @@ export function releaseChecks(stage, driver) {
     console.log('Partial research renders the supported citation and the unsupported section separately');
 
 
+    await click('#new');
+    await until("!document.querySelector('#welcome').hidden && !document.querySelector('#new').disabled");
+    const continuityStart = (await attempts()).length;
+    await send('Correction: free delivery starts at 575 cents, not 500.');
+    await until(`${ready} && ${answer}?.textContent.length > 32768`);
+    await send('Write code for the delivery boundary cases.');
+    await until(`${ready} && ${answer}?.textContent==='Synthetic reply'`);
+    const continuityCalls = await attempts();
+    assert.equal(continuityCalls.length, continuityStart + 2);
+    assert.equal(continuityCalls.at(-1).correction_present, true);
+    assert.equal(continuityCalls.at(-1).draft_present, false);
+    console.log('TITAN V: latest correction reached the adapter while the long answer stayed out');
+
     await send('Interrupted stream fixture');
     const interrupted = `${ready} && ${answer}?.querySelector('.message-status.chat-error')?.textContent==='incomplete stream'`;
     await until(interrupted);
