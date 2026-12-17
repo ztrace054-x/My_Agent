@@ -91,6 +91,11 @@ def public_lookup_intent(query):
             if source == "github-repo":
                 supplied = re.sub(r"^metadata for ", "", supplied, count=1, flags=re.I)
             values = arguments.fullmatch(supplied)
+            if (source == "npm" and supplied and values is None and re.match(r"npm\s", text, re.I)
+                    and not re.match(r"npm (?:package|metadata|version)(?:\s|$)", text, re.I)):
+                # Bare shorthand accepts only a package identifier. Ordinary
+                # npm-prefixed explanations must not be intercepted by preview.
+                return None
             if source == "npm" and text.lower() in {"npm package", "npm metadata", "npm version"}:
                 values = None
             return source, dict(zip(fields, values.groups())) if values else None, help_text
@@ -344,6 +349,17 @@ ADVISORY_ACTION = re.compile(
     r"\b(?:review|analy[sz]e|interpret|assess) (?:an? |the |this |that )?security advisory\b"
 )
 
+# A narrowly bounded conceptual comparison is not a request to review a
+# particular advisory. A trailing clause, identifier or named artifact cannot
+# match this production and keeps the grounded path.
+DEPENDENCY_AGE = r"(?:an? |the )?(?:old|outdated|deprecated) (?:package|dependency)"
+ADVISORY_CONCEPT = r"(?:an? |the )?(?:one with (?:an? |the )?)?(?:documented |published )?(?:security advisory|known vulnerability)"
+CONCEPT_COMPARISON = re.compile(
+    r"(?:(?:please|could you|can you) )?(?:explain|describe) the difference between "
+    rf"(?:{DEPENDENCY_AGE} and {ADVISORY_CONCEPT}|{ADVISORY_CONCEPT} and {DEPENDENCY_AGE})"
+)
+
+
 # Match a whole planning request, never just the presence of "plan". Only
 # nominal review topics can be checklist items. Extra factual clauses,
 # identifiers and requests to perform a review keep their existing route.
@@ -436,6 +452,8 @@ def classify(query, *, prior=()):
     domain = next(engagement_domains(text), None)
     skill, ambiguous = chat_selection(query, text, bengali)
     if (skill or ambiguous or domain) and editorial_request(text, bengali):
+        return RequestPlan("direct", "conversation", isolated=True)
+    if CONCEPT_COMPARISON.fullmatch(text.rstrip(".?")):
         return RequestPlan("direct", "conversation", isolated=True)
     if (ambiguous or (skill and SKILLS.entries[skill].get("grounded"))) and planning_only(text):
         return RequestPlan("multi-step", "security analysis", (
