@@ -248,3 +248,9 @@ tail names another known project. The first 64 tokens remain the bounded
 phrase selection window. A project inventory over 64 fails closed for
 this tail check. Explicit scope still takes precedence. No schema change.
 No permission for live evaluation, publication, merge or installation.
+
+NOVA III narrows static grammar, recognizes Bengali project scope conflicts,
+recovers a bounded immediate owner correction after oversized history, and
+supports optional owner-approved source IDs on uploaded code. Metadata is
+additive and never grants sharing. Keep NOVA II as an exact comparison and
+rollback rehearsal input. No live Gemini calls are authorized or validated.

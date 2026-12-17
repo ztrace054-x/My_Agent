@@ -100,3 +100,15 @@ A matching source declaration cannot establish runtime module resolution.
 Unsupported cases retain the ordinary evidence and carry an unresolved
 notice when space permits. Naming both identifiers still requests the
 separate explicit-name lookup. Missing evidence never authorizes guessing.
+
+### Optional identity for separately uploaded code
+
+After indexing a Python, JavaScript or TypeScript file, open its optional
+source association in Knowledge Base. Assign a project ID, edition and exact
+project-relative path. Related files must use the same chosen project ID and
+edition. The path is an index label, never a filesystem location. Uploads are
+unbound by default. Association edits require approval and the current revision;
+duplicate identities are rejected. Deletion removes the association. An
+association does not change sharing. Only currently shared indexed bytes can
+provide a companion. Project, edition and path labels are not sent to models.
+A static match is not proof of runtime resolution; unsupported syntax abstains.
