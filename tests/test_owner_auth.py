@@ -304,3 +304,31 @@ def test_invalid_origin_and_corrupt_auth_database(tmp_path):
     auth_path(path).write_text("invalid sqlite fixture")
     with pytest.raises(sqlite3.DatabaseError):
         make_server(path, GeminiFixture(), 0)
+
+
+def test_source_association_owner_approval_without_sharing_change(service):
+    server, provider, req = service()
+    status, cookie, _ = req("POST", "auth/login", {"password": PASSWORD})
+    assert status == 200
+    code = b"def exported(n):\n    return n\n"
+    upload = {"name": "script.py", "content": base64.b64encode(code).decode(), "approve": True}
+    status, _, data = req("POST", "kb/upload", upload, cookie)
+    assert status == 201
+    ident = json.loads(data)["id"]
+    route = f"kb/{ident}/source-binding"
+    binding = {"project": "testing", "edition": "v1", "path": "src/library.py"}
+    body = {"approve": True, "binding": binding, "expected": None}
+    assert req("POST", route, body)[0] == 401
+    assert req("POST", route, body, cookie, {"Origin": "https://wrong.example"})[0] == 403
+    assert req("POST", route, body | {"approve": False}, cookie)[0] == 400
+    assert req("POST", route, body | {"share": True}, cookie)[0] == 400
+    status, _, data = req("POST", route, body, cookie)
+    assert status == 200
+    saved = json.loads(data)["source_binding"]
+    assert {k:saved[k] for k in binding} == binding
+    row, = json.loads(req("GET", "kb", cookie=cookie)[2])
+    assert row["share"] == 0 and row["source_binding"] == saved
+    assert req("POST", route, body | {"binding": None}, cookie)[0] == 400
+    assert req("POST", route, body | {"expected": saved["revision"], "binding": None}, cookie)[0] == 200
+    assert json.loads(req("GET", "kb", cookie=cookie)[2])[0]["source_binding"] is None
+    assert provider.calls == 0

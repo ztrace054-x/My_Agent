@@ -171,7 +171,7 @@ def evidence_answer(raw, knowledge, *, check_numeric_conflicts=False):
                         provenance += " · partial original source line at excerpt boundary"
                 provenance += f" · SHA-256 {source['source_sha256']}"
             if is_code and source.get("relation") in (
-                    source_links.UNRESOLVED, source_links.LOCAL, source_links.SIBLING):
+                    source_links.UNRESOLVED, source_links.LOCAL, source_links.SIBLING, source_links.BOUND_SIBLING):
                 provenance += " · " + source["relation"]
             if web:
                 provenance = name

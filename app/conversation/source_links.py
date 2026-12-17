@@ -8,6 +8,24 @@ NAME = r"[a-zA-Z_][a-zA-Z_0-9]{0,79}"
 UNRESOLVED = "Source relationship unresolved"
 LOCAL = "Same-file direct reference; runtime behavior unverified"
 SIBLING = "Relative import matches shared sibling and edition; runtime resolution unverified"
+BOUND_SIBLING = "Relative import matches an owner-bound shared source and edition; runtime resolution unverified"
+PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+EDITION = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}")
+PATH_PART = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9._-]{0,63}")
+
+
+def validate_binding(value, suffix):
+    if (type(value) is not dict or set(value) != {"project", "edition", "path"}
+            or any(type(v) is not str for v in value.values())
+            or suffix not in {".py", ".js", ".ts"}):
+        raise ValueError("Invalid source association")
+    project, edition, path = (value[k] for k in ("project", "edition", "path"))
+    if (not PROJECT.fullmatch(project) or not EDITION.fullmatch(edition)
+            or not 1 <= len(path) <= 240 or not path.endswith(suffix)
+            or not 1 <= len(path.split("/")) <= 8
+            or any(not PATH_PART.fullmatch(part) for part in path.split("/"))):
+        raise ValueError("Invalid source association")
+    return project, edition, path
 
 # Accept complete tiny modules only. In particular there is no skipped preamble,
 # arbitrary function body, JS automatic semicolon insertion or comment stripping.
@@ -107,13 +125,16 @@ def module(text, suffix):
 
 
 def indexed(db, field, value):
-    # 'field' is one of two internal column names. Reject gaps, clipped lines,
-    # old edge metadata, normalized or incomplete source, and larger modules.
-    rows = db.execute(f"""SELECT d.source,d.id AS document,d.name,d.url,d.version,d.updated,
+    # Internal fixed query choices only; all identity values are bound params.
+    where = {"id": "d.id=?", "source": "d.source=?",
+             "bound": "b.project=? AND b.edition=? AND b.logical_path=? AND d.source GLOB 'upload:*'"}[field]
+    params = value if field == "bound" else (value,)
+    rows = db.execute("""SELECT d.source,d.id AS document,d.name,d.url,d.version,d.updated,
         c.id AS chunk_id,c.ordinal,c.heading,c.body,c.source_line_start,c.source_line_edges,
-        d.digest AS source_sha256 FROM knowledge_documents d JOIN knowledge_chunks c
-        ON c.document=d.id WHERE d.{field}=? AND d.share=1 AND d.source NOT GLOB 'sora-pack:*'
-        LIMIT 3""", (value,)).fetchall()
+        d.digest AS source_sha256,b.project,b.edition,b.logical_path FROM knowledge_documents d
+        JOIN knowledge_chunks c ON c.document=d.id
+        LEFT JOIN knowledge_source_bindings b ON b.document=d.id AND b.digest=d.digest
+        WHERE d.share=1 AND d.source NOT GLOB 'sora-pack:*' AND """ + where + " LIMIT 3", params).fetchall()
     if not rows or len(rows) > 2:
         return None
     text = ""
@@ -146,26 +167,39 @@ def resolve(db, anchor, caller):
         return None
     relation = LOCAL
     if binding:
-        path = PurePosixPath(rows[0]["source"])
+        anchor_row = rows[0]
         stem, original, alias = binding
-        version = anchor["version"]
-        if (not path.is_absolute() or path.name != anchor["name"] or not version or not version.strip()
-                or rows[0]["version"] != version or alias != target or len(functions) != 1
-                or text.strip() not in anchor["body"]):
+        if alias != target or len(functions) != 1 or text.strip() not in anchor["body"]:
             return None
-        sibling = path.with_name(stem + suffix)
-        if sibling == path:
-            return None
-        candidate = indexed(db, "source", str(sibling))
+        if anchor_row["source"].startswith("upload:"):
+            if not anchor_row["logical_path"]:
+                return None
+            path = PurePosixPath(anchor_row["logical_path"])
+            sibling = path.with_name(stem + suffix)
+            if path == sibling:
+                return None
+            candidate = indexed(db, "bound", (anchor_row["project"], anchor_row["edition"], str(sibling)))
+            relation = BOUND_SIBLING
+        else:
+            path = PurePosixPath(anchor_row["source"])
+            version = anchor["version"]
+            if (not path.is_absolute() or path.name != anchor["name"] or not version or not version.strip()
+                    or anchor_row["version"] != version):
+                return None
+            sibling = path.with_name(stem + suffix)
+            if path == sibling:
+                return None
+            candidate = indexed(db, "source", str(sibling))
+            relation = SIBLING
         if not candidate:
             return None
         rows, text = candidate
-        if rows[0]["version"] != version or rows[0]["name"] != sibling.name:
+        if relation == SIBLING and (rows[0]["version"] != version or rows[0]["name"] != sibling.name):
             return None
         parsed = module(text, suffix)
         if not parsed or parsed[0] or len(parsed[1]) != 1:
             return None
-        functions, target, relation = parsed[1], original, SIBLING
+        functions, target = parsed[1], original
     if target not in functions or len(functions) > 2:
         return None
     nested, definition, exported = functions[target]
@@ -173,7 +207,7 @@ def resolve(db, anchor, caller):
         return None
     for row in rows:
         if definition in row["body"] and len(row["body"]) <= 720:
-            item = dict(row)
-            del item["source"]
+            item = {key: row[key] for key in row.keys()
+                    if key not in {"source", "project", "edition", "logical_path"}}
             return item | {"format": anchor["format"], "match": "static", "relation": relation}
     return None

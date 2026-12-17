@@ -26,7 +26,7 @@ from .instructions import SKILLS
 from .reasoning import DEFENSIVE_REVIEW_SKILLS, public_lookup_intent
 from .knowledge import GUIDES
 from . import capabilities, knowledge_packs, memory_ui, productivity
-from .documents import MAX_TEXT
+from .documents import LINE_MAPPED_CODE, MAX_TEXT
 from .providers import configured_provider, configured_provider_options, ProviderRouter
 from .routing import CLOUD_PROVIDERS
 from .operations import configure, event
@@ -292,7 +292,10 @@ class Handler(BaseHTTPRequestHandler):
                     ({key: row[key] for key in ("id", "name", "share", "updated")}
                      | ({"lifecycle": row["lifecycle"], "version": row["version"],
                          "share": row["share"] if row["lifecycle"] == "current" else 0}
-                        if "lifecycle" in row else {}))
+                        if "lifecycle" in row else {})
+                     | ({"source_binding": row.get("source_binding")}
+                        if row["source"].startswith("upload:")
+                        and Path(row["name"]).suffix.lower() in LINE_MAPPED_CODE else {}))
                     for row in engine.knowledge.list()
                 ])
             if path=="provider":
@@ -361,6 +364,14 @@ class Handler(BaseHTTPRequestHandler):
                     raise Problem(400, "invalid_knowledge_query")
                 rows = engine.knowledge.search(text, limit)
                 return self.reply(200, [dict(row, citation=f"K{i}") for i, row in enumerate(rows, 1)])
+            if m := re.fullmatch("kb/(" + ID + ")/source-binding", path):
+                if set(obj) != {"approve", "binding", "expected"} or obj["approve"] is not True:
+                    raise Problem(400, "knowledge_approval_required")
+                try:
+                    binding = engine.knowledge.bind_source(m[1], obj["binding"], obj["expected"], approve=True)
+                except ValueError:
+                    raise Problem(400, "source_binding_rejected") from None
+                return self.reply(200, {"source_binding": binding})
             if m:=re.fullmatch("kb/("+ID+")/delete",path):
                 if set(obj) != {"approve"} or obj["approve"] is not True:
                     raise Problem(400, "knowledge_approval_required")

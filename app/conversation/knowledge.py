@@ -99,6 +99,11 @@ SCHEMA = (
       ON DELETE CASCADE, ordinal INTEGER NOT NULL, heading TEXT, body TEXT NOT NULL,
       source_line_start INTEGER CHECK(source_line_start >= 1),
       source_line_edges INTEGER CHECK(source_line_edges BETWEEN 0 AND 3))""",
+    """CREATE TABLE IF NOT EXISTS knowledge_source_bindings (
+      document TEXT PRIMARY KEY NOT NULL REFERENCES knowledge_documents(id) ON DELETE CASCADE,
+      digest TEXT NOT NULL, project TEXT NOT NULL, edition TEXT NOT NULL,
+      logical_path TEXT NOT NULL, revision TEXT NOT NULL,
+      UNIQUE(project, edition, logical_path))""",
     """CREATE TABLE IF NOT EXISTS knowledge_pack_retirements (
       document TEXT NOT NULL PRIMARY KEY REFERENCES knowledge_documents(id) ON DELETE CASCADE,
       retired_at TEXT NOT NULL)""",
@@ -396,11 +401,47 @@ class Knowledge:
             raise ValueError("Document contains no indexable text")
         return data
 
+    def bind_source(self, ident, binding, expected, *, approve=False):
+        """Change only caller-selected identity; sharing is never modified."""
+        if approve is not True or (expected is not None and
+                (type(expected) is not str or not re.fullmatch(r"[0-9a-f-]{36}", expected))):
+            raise ValueError("Source association requires explicit approval and a revision")
+        with self.tx() as db:
+            row = db.execute("""SELECT d.name,d.digest,b.revision FROM knowledge_documents d
+                LEFT JOIN knowledge_source_bindings b ON b.document=d.id AND b.digest=d.digest
+                WHERE d.id=? AND d.source GLOB 'upload:*'""",(ident,)).fetchone()
+            if not row or row["revision"] != expected:
+                raise ValueError("Missing document or changed source association")
+            if binding is None:
+                db.execute("DELETE FROM knowledge_source_bindings WHERE document=?", (ident,))
+                return None
+            suffix = Path(row["name"]).suffix.lower()
+            project, edition, path = source_links.validate_binding(binding, suffix)
+            if SECRET.search(project + "\n" + edition + "\n" + path):
+                raise ValueError("Invalid source association")
+            revision = str(uuid.uuid4())
+            try:
+                db.execute("""INSERT INTO knowledge_source_bindings VALUES(?,?,?,?,?,?)
+                    ON CONFLICT(document) DO UPDATE SET digest=excluded.digest,project=excluded.project,
+                    edition=excluded.edition,logical_path=excluded.logical_path,revision=excluded.revision""",
+                    (ident, row["digest"], project, edition, path, revision))
+            except sqlite3.IntegrityError:
+                raise ValueError("Conflicting source identity") from None
+            return {"project": project, "edition": edition, "path": path, "revision": revision}
+
     def list(self):
         with self.tx(False) as db:
-            rows = [dict(row) for row in db.execute("""SELECT d.*, r.retired_at
+            rows = [dict(row) for row in db.execute("""SELECT d.*, r.retired_at,
+                b.project,b.edition,b.logical_path,b.revision AS binding_revision
                 FROM knowledge_documents d LEFT JOIN knowledge_pack_retirements r ON r.document=d.id
+                LEFT JOIN knowledge_source_bindings b ON b.document=d.id AND b.digest=d.digest
                 ORDER BY d.name,d.id""")]
+        for row in rows:
+            binding = {key: row.pop(column) for key, column in (
+                ("project", "project"), ("edition", "edition"), ("path", "logical_path"),
+                ("revision", "binding_revision"))}
+            if binding["revision"] is not None:
+                row["source_binding"] = binding
         catalog = pack_catalog() if any(row["source"].startswith(PACK_SOURCE) for row in rows) else {}
         for row in rows:
             if row["source"].startswith(PACK_SOURCE):
