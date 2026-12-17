@@ -14,7 +14,7 @@ from .memory import PROJECT_SCOPE, prompt_scope
 from .routing import local_reply
 from .skill_execution import ExecutionError, execute, operation_id
 from .task_language import bengali_hints, fold_intent
-from .tokenizer import contains_phrase
+from .tokenizer import contains_phrase, word_tokens
 from .workspace_tools import ARTIFACT_NAMES, metadata, valid_output
 
 PROMPT_VERSION = "sora.turn.v1"
@@ -580,8 +580,21 @@ def assemble(history, plan, *, memory="", knowledge="", references=(), budget):
                       memory, knowledge, references, tuple(records))
 
 
+OVERFLOW_CORRECTION = re.compile(r"^(?:correction\s*:|actually\s*[,\s]|সংশোধন\s*:)", re.I)
+
+
+def overflow_correction(row, query):
+    text = row["text"].strip()
+    if (not OVERFLOW_CORRECTION.match(text) or redact_evidence(text) != text
+            or message_bytes({"role": "user", "content": text}) > WORKING_LIMIT):
+        return False
+    words = lambda value: {word for word in word_tokens(value.casefold()) if len(word) >= 3}
+    generic = {"code", "write", "the", "for", "use", "debug", "project", "please", "correction"}
+    return len((words(text) & words(query)) - generic) >= 2
+
+
 def prepare(history, plan, memory, knowledge, *, history_chars, budget, memory_limit,
-            memory_budget, knowledge_limit, artifact=None) -> TurnPrompt | None:
+            memory_budget, knowledge_limit, artifact=None, overflow=()) -> TurnPrompt | None:
     query = history[-1]["text"]
     if plan.isolated:
         # Text transforms and planning must not broaden advisory context.
@@ -596,7 +609,12 @@ def prepare(history, plan, memory, knowledge, *, history_chars, budget, memory_l
     referential = reference_only(query)
     follow_up = referential or engagement_reference(fold_intent(query))
     scope = memory.recall_scope(query) if memory_limit and memory_budget else prompt_scope(query)
-    prior = history_for(query, history[:-1], follow_up=follow_up, inferred_scope=scope)
+    prior = history[:-1]
+    if (not prior and overflow and not follow_up and not plan.skill
+            and plan.kind in {"coding", "debugging"} and plan.domain == "software-engineering"
+            and overflow_correction(overflow[0], query)):
+        prior = overflow
+    prior = history_for(query, prior, follow_up=follow_up, inferred_scope=scope)
     # A benign current route must not unmask retained history from an older
     # security turn. Redact saved excerpts without changing stored messages.
     prior = [dict(row, text=redact_evidence(row["text"])) for row in prior]

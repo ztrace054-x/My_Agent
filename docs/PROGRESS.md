@@ -416,3 +416,7 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
   pass and append at most one explicitly named, shared declaration candidate
   if it fits. Never infer the source relationship. Preserve source identity
   and leave the release sequence gated on earlier TITAN work.
+
+- NOVA II local candidate · Restrict direct source references to complete
+  shared modules, guard late project conflicts, tighten the offline Gemini
+  fixture gate and exercise a synthetic native ledger. Review remains pending.

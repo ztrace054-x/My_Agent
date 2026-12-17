@@ -2367,6 +2367,7 @@ async function showFinding(project       ,id       ) {
 
 
 
+
 let knowledgeVersion = 0;
 
 function encodeFile(file     )                 {
@@ -2607,6 +2608,39 @@ function mcpPanel(project       ) {
   return panel;
 }
 
+function sourceBindingPanel(doc                  ) {
+  const prior = doc.source_binding;
+  const panel = node('details');
+  panel.append(node('summary',prior ? 'Review source association' : 'Set optional source association'));
+  panel.append(node('p','Use the same project ID and edition for related files. The relative path is an index label, not a filesystem location. Sharing stays unchanged.'));
+  const form = makeForm('Source identity',[
+    {name:'project',label:'Project ID (e.g. billing-tools)',max:64},
+    {name:'edition',label:'Edition (e.g. v2)',max:64},
+    {name:'path',label:'Exact relative path (e.g. src/round.py)',max:240},
+    check('approve','Approve this source association',true)
+  ],'Save association',async data=>{
+    const binding = {project:String(data.get('project') ?? '').trim(),
+      edition:String(data.get('edition') ?? '').trim(),path:String(data.get('path') ?? '').trim()};
+    await api('kb/'+doc.id+'/source-binding',{approve:true,binding,expected:prior?.revision ?? null});
+    await refreshKnowledge();
+  });
+  if (prior) {
+    for (const field of ['project','edition','path']         ) {
+      form.querySelector                  ('[name='+field+']') .value = prior[field];
+    }
+    panel.append(node('p',[prior.project,prior.edition,prior.path].join(' · ')));
+  }
+  panel.append(form);
+  if (prior) panel.append(button('Remove association',async ()=>{
+    if (!confirm('Remove the source association for '+doc.name+'? The document and its sharing setting will stay unchanged.')) return;
+    try {
+      await api('kb/'+doc.id+'/source-binding',{approve:true,binding:null,expected:prior.revision});
+      await refreshKnowledge();
+    } catch(error) { notice(describe(error)); }
+  },'btn ghost'));
+  return panel;
+}
+
 async function refreshKnowledge() {
   const host = $('knowledge-body');
   const version = ++knowledgeVersion;
@@ -2623,7 +2657,7 @@ async function refreshKnowledge() {
       if (!rows.length) matches.append(node('p','No matching excerpts.','empty'));
     });
     const upload = makeForm('Upload document',[
-      {name:'file',label:'Text, Markdown, JSON, HTML, DOCX or PDF',type:'file'},
+      {name:'file',label:'Documents or Python, JavaScript and TypeScript source',type:'file',accept:'.txt,.md,.json,.html,.htm,.docx,.pdf,.py,.js,.ts'},
       check('approve','Approve indexing on this device',true),
       check('share','Allow quoted excerpts in model context')
     ],'Upload',async data=>{
@@ -2640,6 +2674,7 @@ async function refreshKnowledge() {
         ...(doc.lifecycle ? ['Indexed pack · '+label(doc.lifecycle),doc.version || ''] : []),
         doc.lifecycle && doc.lifecycle !== 'current' ? 'Excluded from retrieval' : doc.share ? 'Shared with SORA' : 'Local search only'
       ].filter(Boolean).join('\n'));
+      if (doc.source_binding !== undefined) row.append(sourceBindingPanel(doc));
       row.append(button('Delete',async ()=>{
         if (!confirm('Delete '+doc.name+' from the Knowledge Base?')) return;
         try {

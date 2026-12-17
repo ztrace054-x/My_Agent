@@ -229,3 +229,35 @@ the scripted dispatch scenarios. This candidate is not the original,
 unrecovered TITAN III commit. Review and publication are separate gates.
 
 TITAN IV adds a narrowly bounded [explicit companion definition](PHASE5_KNOWLEDGE.md#explicit-companion-definitions) lookup for compact `/kb`. Its review follows the merged continuity replacement; use the combined offline and exact-archive checks before publication.
+
+NOVA I's isolated research candidate retains the complete, indented mapped-code
+quote instruction, but removes redundant synthesis wording. Under the same
+synthetic dense research budget, the packed evidence restored the #120 reference
+order (28 to 29 records with frozen fixture identities), without additional
+dispatches or changes to validation, consent, or configured budgets. Do not
+infer live answer quality from the scripted fixture. Gemini live evaluation
+remains fail-closed: the compatibility endpoint has no verified conservative
+offline accounting method for the supported request, and a wire alias alone
+does not identify the serving model. Confirm serving identity and accounting
+before proposing a separately authorized live pilot.
+
+NOVA II is a local review candidate on NOVA I. Verify the source-link,
+memory relevance and Gemini accounting tests with the full offline release
+gates. Long natural-language queries can veto Memory selection when the
+tail names another known project. The first 64 tokens remain the bounded
+phrase selection window. A project inventory over 64 fails closed for
+this tail check. Explicit scope still takes precedence. No schema change.
+No permission for live evaluation, publication, merge or installation.
+
+NOVA III narrows static grammar, recognizes Bengali project scope conflicts,
+recovers a bounded immediate owner correction after oversized history, and
+supports optional owner-approved source IDs on uploaded code. Metadata is
+additive and never grants sharing. Keep NOVA II as an exact comparison and
+rollback rehearsal input. No live Gemini calls are authorized or validated.
+
+NOVA IV verifies the integrated release directly against TITAN. Evidence
+validation now rejects clipped plain scalar facts when currently supplied local sources
+disagree on a recognized subject and unit, so a quote cannot evade conflict
+detection by dropping its subject. Nonconflicting scalar quotes still work.
+Preserve the original failed multi-section research holdout and full-quote
+controls. This is extraction validation, not live-provider evaluation.

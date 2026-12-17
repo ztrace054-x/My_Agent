@@ -312,7 +312,8 @@ class Engine:
         ordinary_chat = False
         try:
             length=0
-            history = self.store.context(cid,request)
+            overflow = []
+            history = self.store.context(cid,request, overflow=overflow)
             # Keep slash-command routing and prior-turn fences independent of
             # surrounding whitespace, without changing the stored transcript.
             for row in history:
@@ -383,7 +384,7 @@ class Engine:
             prompt = prepare(history, plan, self.memory, self.knowledge,
                              history_chars=self.context_chars, budget=self.prompt_bytes,
                              memory_limit=self.memory_limit, memory_budget=self.memory_budget,
-                             knowledge_limit=self.knowledge_limit, artifact=artifact)
+                             knowledge_limit=self.knowledge_limit, artifact=artifact, overflow=overflow)
             if prompt is None:
                 terminal_text = CLARIFY
                 return

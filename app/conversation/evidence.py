@@ -4,6 +4,7 @@ import re
 import unicodedata
 from decimal import Decimal
 
+from . import source_links
 from .documents import LINE_MAPPED_CODE
 from .retrieval import SOURCE_PREFIX, SOURCE_SUFFIX, applicability_spans
 
@@ -34,7 +35,7 @@ def numeric_value(value):
     return Decimal(value.replace("−", "-"))
 
 
-def contains_excerpt(body, quote, *, whole_ranges=False, whole_code_lines=False):
+def contains_excerpt(body, quote, *, whole_ranges=False, whole_code_lines=False, whole_fact_keys=()):
     if not quote:
         return False
 
@@ -45,6 +46,20 @@ def contains_excerpt(body, quote, *, whole_ranges=False, whole_code_lines=False)
     end_word = word_character(quote[-1])
     spans = NUMERIC_SPAN.finditer(body) if whole_ranges and any(c.isdecimal() for c in quote) else iter(())
     span = next(spans, None)
+    # A bare scalar fragment ("52 crates") omits the subject needed to
+    # detect another approved source asserting a different value.
+    fact_spans = ()
+    if whole_fact_keys and any(c.isdecimal() for c in quote):
+        offset, bounds = 0, []
+        for part in body.split("\n\n"):
+            text = part.strip()
+            fact = NUMERIC_FACT.fullmatch(text)
+            if (fact and text.endswith(".")
+                    and (fact[1].casefold(), fact[3].casefold()) in whole_fact_keys):
+                mark = offset + len(part) - len(part.lstrip())
+                bounds.append((mark, mark + len(text)))
+            offset += len(part) + 2
+        fact_spans = tuple(bounds)
     start = body.find(quote)
     while start != -1:
         end = start + len(quote)
@@ -56,7 +71,11 @@ def contains_excerpt(body, quote, *, whole_ranges=False, whole_code_lines=False)
             line_aligned = (start == 0 or body[start - 1] == "\n") and not body[
                 end:newline if newline != -1 else len(body)
             ].strip()
-        if (line_aligned and (not start_word or start == 0 or not word_character(body[start - 1]))
+        complete_facts = not any(
+            left < end and start < right and not (start <= left and right <= end)
+            for left, right in fact_spans
+        )
+        if (line_aligned and complete_facts and (not start_word or start == 0 or not word_character(body[start - 1]))
                 and (not end_word or end == len(body) or not word_character(body[end]))):
             # Reject a clipped range endpoint or a quote that drops a sign.
             # A separate intact occurrence can still support this quotation.
@@ -96,6 +115,15 @@ def unrepresented_numeric_conflict(sources, quoted):
         for doc, key, value, _ in facts)
 
 
+def conflicting_scalar_keys(sources):
+    by_key = {}
+    for source in sources.values():
+        for _, key, value in standalone_numeric(source):
+            by_key.setdefault(key, set()).add((source["document"], value))
+    return {key for key, rows in by_key.items()
+            if len({doc for doc, _ in rows}) > 1 and len({value for _, value in rows}) > 1}
+
+
 def knowledge_answer(raw, knowledge):
     """Validate a local /kb answer and abstain on unaddressed numeric conflicts."""
     return evidence_answer(raw, knowledge, check_numeric_conflicts=True)
@@ -117,6 +145,7 @@ def evidence_answer(raw, knowledge, *, check_numeric_conflicts=False):
         numeric = {}
         quoted = set()
         applicability, selected_excerpts = {}, {}
+        conflict_keys = conflicting_scalar_keys(sources) if check_numeric_conflicts else ()
         for item in passages:
             citation = item["citation"]
             source = sources[citation]
@@ -127,7 +156,9 @@ def evidence_answer(raw, knowledge, *, check_numeric_conflicts=False):
             quote = item["quote"].strip("\r\n") if is_code else item["quote"].strip()
             if not quote.strip() or not contains_excerpt(
                     source["body"], quote, whole_ranges=True,
-                    whole_code_lines=is_code and "source_line_start" in source):
+                    whole_code_lines=is_code and "source_line_start" in source,
+                    whole_fact_keys=conflict_keys if not (external or is_code)
+                    and "excerpt_start" not in source else ()):
                 return INSUFFICIENT
             cites_external |= external
             conditions = ()
@@ -169,6 +200,9 @@ def evidence_answer(raw, knowledge, *, check_numeric_conflicts=False):
                           or (edges & SOURCE_SUFFIX and "\n" not in source["body"][start + len(quote):])):
                         provenance += " · partial original source line at excerpt boundary"
                 provenance += f" · SHA-256 {source['source_sha256']}"
+            if is_code and source.get("relation") in (
+                    source_links.UNRESOLVED, source_links.LOCAL, source_links.SIBLING, source_links.BOUND_SIBLING):
+                provenance += " · " + source["relation"]
             if web:
                 provenance = name
             if source["url"]:

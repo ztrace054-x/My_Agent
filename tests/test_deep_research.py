@@ -410,3 +410,22 @@ def test_research_does_not_treat_documents_as_independent_corroboration():
     assert quote in shown and copied in shown
     assert "edition 4" in shown and "revision 2" in shown
     assert "Source independence is not verified" in shown
+
+
+def test_dense_research_preserves_reference_evidence_under_same_wire_budget(monkeypatch):
+    import random
+    import uuid
+
+    from app.conversation import knowledge
+    from scripts.research_resource_eval import benchmark
+
+    # Freeze generated IDs and timestamps so tie-breaks are the same as the
+    # verified #120 comparison. This fixture has synthetic Markdown, not code.
+    random_ids = random.Random(1)
+    monkeypatch.setattr(uuid, "uuid4", lambda: uuid.UUID(int=random_ids.getrandbits(128), version=4))
+    monkeypatch.setattr(knowledge, "stamp", lambda: "2026-01-01T00:00:00Z")
+    dense = benchmark(1)["research_dense"]
+    assert dense["model_calls"] == 2
+    assert dense["selected_evidence_count"] == 29
+    assert dense["evidence_order_sha256"] == "ddd2a6874f934ffef2a3990df084aea980b533f08e88f66eeb25d78e8d7ea0c9"
+    assert dense["prompt_bytes"] <= 24000

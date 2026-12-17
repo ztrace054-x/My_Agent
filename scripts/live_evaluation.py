@@ -181,15 +181,22 @@ class EvaluationBudget:
             raise ProviderFailure("evaluation_request_budget")
         if destination != GEMINI_BASE:
             raise ProviderFailure("evaluation_payload_not_approved")
-        payload = object_response(body)
+        try:
+            payload = json.loads(body.decode("utf-8"), object_pairs_hook=unique_object, parse_constant=reject_constant)
+        except (ValueError, AttributeError, RecursionError):
+            raise ProviderFailure("evaluation_payload_not_approved") from None
+        if not isinstance(payload, dict):
+            raise ProviderFailure("evaluation_payload_not_approved")
         messages = payload.get("messages")
         if (payload.keys() != {"model", "messages", "stream", "max_tokens", "stream_options"}
                 or payload["model"] != GEMINI_MODEL or payload["stream"] is not True
                 or payload["stream_options"] != {"include_usage": True}
+                or payload["stream_options"]["include_usage"] is not True
                 or not isinstance(messages, list) or not messages
                 or any(not isinstance(row, dict) or row.keys() != {"role", "content"}
                        or row["role"] not in ("system", "user", "assistant")
-                       or not isinstance(row["content"], str) for row in messages)):
+                       or not isinstance(row["content"], str) or not row["content"].strip() for row in messages)
+                or messages[-1]["role"] != "user"):
             raise ProviderFailure("evaluation_payload_not_approved")
         # The first research request has the fixed planner instruction on the wire.
         plan = any(row["role"] == "user" and row["content"].startswith(PLAN + "\n")

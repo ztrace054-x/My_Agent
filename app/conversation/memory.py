@@ -40,6 +40,7 @@ AUDIT_METADATA = {
     "source": "TEXT",
 }
 PROJECT_SCOPE = r"(?<!\w)@project:([a-z0-9_-]+)"
+PROJECT_MARKERS_BN = frozenset(("প্রজেক্ট", "প্রজেক্টের", "প্রকল্প", "প্রকল্পের"))
 IDENT = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
 WORKSPACE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 SECRET = re.compile(r"password|passwd|passphrase|api[ _-]?key|access[ _-]?token|secret|private key|bearer\s|authorization:|://[^\s/]+:[^\s/]+@|AIza[\w-]{20}|\b(?:sk-|gh[pousr]_|github_pat_|AKIA|xox[baprs]-)|[A-Za-z0-9_+/=-]{32,}", re.I)
@@ -193,15 +194,28 @@ class Memory:
             return scope
         # Match exact natural names of known projects against bounded spans
         # from the owner request. A single generic word needs "project".
-        tokens = list(word_tokens(query.casefold()))[:64]
+        all_tokens = list(word_tokens(query.casefold()))
+        tokens = all_tokens[:64]
         names = {"-".join(tokens[i:i + width]) for i in range(len(tokens))
                  for width in range(2, min(5, len(tokens) - i) + 1)}
-        names.update(tokens[i + 1] for i, token in enumerate(tokens[:-1]) if token == "project")
+        def marked(tokens):
+            names = set()
+            for i, token in enumerate(tokens):
+                if token == "project" or token in PROJECT_MARKERS_BN:
+                    if i + 1 < len(tokens):
+                        names.add(tokens[i + 1])
+                    if i and token in PROJECT_MARKERS_BN:
+                        names.add(tokens[i - 1])
+                elif i and token in {"এর", "র"}:
+                    names.add(tokens[i - 1])
+            return names
+
+        names.update(marked(tokens))
         if len(tokens) == 1:
             names.update(tokens)
         names.update(re.findall(r"\b([a-z0-9]+)[’']s\b", query.casefold()))
         names = sorted(name for name in names if IDENT.fullmatch(name))
-        if not names:
+        if not names and len(all_tokens) <= 64:
             return ""
         marks = ",".join("?" for _ in names)
         with self.tx(False) as db:
@@ -209,6 +223,25 @@ class Memory:
                 f"SELECT DISTINCT project FROM owner_memories WHERE owner=? AND project IN ({marks})",
                 (self.owner, *names),
             )}
+            if len(all_tokens) > len(tokens):
+                # Keep the original admission window. Later mentions can veto
+                # selection, never grant access to additional project records.
+                known = db.execute(
+                    "SELECT DISTINCT project FROM owner_memories WHERE owner=? AND project!='' LIMIT 65",
+                    (self.owner,),
+                ).fetchall()
+                if len(known) > 64:
+                    return None
+                tail_tokens = all_tokens[60:]
+                tail = " " + " ".join(tail_tokens) + " "
+                tail_marked = marked(tail_tokens)
+                for (project,) in known:
+                    parts = project.split("-")
+                    if project in scopes or len(parts) > 5:
+                        continue
+                    phrase = " ".join(parts) if len(parts) > 1 else "project " + project
+                    if project in tail_marked or " " + phrase + " " in tail:
+                        return None
         return next(iter(scopes)) if len(scopes) == 1 else None if scopes else ""
 
     def list(self):

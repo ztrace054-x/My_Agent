@@ -51,3 +51,18 @@ def test_only_packed_matches_can_suppress_singletons(tmp_path):
     memory.save("personal", "", "brief", fallback, confirmed=True, share=True)
     rows = json.loads(memory.context("Ridge cabinet renewal", [], 3, 450))
     assert [row["content"] for row in rows] == [fallback]
+
+
+@pytest.mark.parametrize("term", ["renewal", "তারিখ"])
+def test_tail_can_veto_but_never_admit_project_memory(tmp_path, term):
+    memory = Memory(Store(tmp_path / "toy.db").tx, embedder=None)
+    for project in ("cedar", "maple", "summer-bay"):
+        memory.save("decision", project, "date", project + " renewal তারিখ 2030", confirmed=True, share=True)
+    for n in (60, 61, 65):
+        prefix = "project cedar " + term + " " + "detail " * n
+        assert "cedar" in memory.context(prefix, [], 4, 2400)
+        for suffix in ("project maple", "summer bay"):
+            assert memory.recall_scope(prefix + suffix) is None
+            assert not memory.context(prefix + suffix, [], 4, 2400)
+    assert not memory.context(term + " " + "detail " * 66 + "project maple", [], 4, 2400)
+    assert "cedar" in memory.context(prefix + "@project:cedar", [], 4, 2400)
