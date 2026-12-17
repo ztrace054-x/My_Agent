@@ -75,6 +75,8 @@ const voice = new ChatVoice({
 sessionSignal.addEventListener('abort',()=>voice.cancel());
 
 function describe(error        ) {
+  if (error instanceof ApiError && error.message === 'offline_mode') return 'Local mode is active. Select a configured provider in Models for this request.';
+  if (error instanceof ApiError && error.message === 'model_approval_required') return 'Approve the selected model before sending this paid request.';
   return (error instanceof Error ? error.message : 'Service unavailable').replaceAll('_',' ');
 }
 
@@ -518,7 +520,10 @@ function renderProvider(selection        ) {
   select.disabled = switching || !choices.length;
   $('modelName').textContent = provider?.model || 'Provider unavailable';
   if (provider?.state && provider.state !== 'LIVE') $('modelName').append(' · '+provider.state);
-  const hint = provider ? ' · '+providerExplanation(provider.state) : '';
+  const budget = provider?.paid_budget;
+  const allowance = budget ? ` · Paid attempts left: ${budget.daily_remaining} today / ${budget.monthly_remaining} this month`
+    : provider?.paid ? ' · Paid request budget not available' : '';
+  const hint = provider ? ' · '+providerExplanation(provider.state)+allowance : '';
   $('model-control').title = 'Models: '+$('modelName').textContent+hint;
   $('model-control').setAttribute('aria-label','Models, '+$('modelName').textContent+hint);
   syncChat();
@@ -1056,7 +1061,9 @@ async function send() {
   }
   if (!provider) return;
   const selected = provider.provider;
-  const cloud = ['Gemini', 'GroqCloud', 'OpenAI'].includes(selected);
+  const model = provider.model;
+  const paid = Boolean(provider.paid);
+  const cloud = ['Gemini', 'GroqCloud', 'OpenAI', 'Anthropic'].includes(selected);
   voice.cancel();
   busy = true;
   sending = true;
@@ -1074,7 +1081,7 @@ async function send() {
       setOrb('idle');
       return;
     }
-    if (cloud && !confirm('Approve sending this request and applicable conversation context to '+selected+'? Deep Research may also search Wikipedia if enabled on the server.')) {
+    if (cloud && !confirm('Approve sending this request and applicable conversation context to '+selected+(paid ? ' ('+model+', billed request)' : '')+'? Deep Research may also search Wikipedia if enabled on the server.')) {
       setOrb('idle');
       return;
     }
@@ -1084,7 +1091,7 @@ async function send() {
       request = {chat:current.id,text,id:requestId()};
     }
     const result = await api('conversations/'+current.id+'/messages',{
-      text,request_id:request.id,approved_provider:selected,...(cloud?{approved_context:true}:{})
+      text,request_id:request.id,approved_provider:selected,...(cloud?{approved_context:true}:{}),...(paid?{approved_model:model}:{})
     });
     request = null;
     input.value = '';

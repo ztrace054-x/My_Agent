@@ -30,6 +30,12 @@ from .public_intelligence import PublicIntelligence
 from .context import context_budget
 
 CHAT_FAILURE_MESSAGES = {
+    "paid_request_budget": "The selected provider's local paid request limit is exhausted.",
+    "paid_budget_unavailable": "SORA could not reserve a paid request. No request was sent.",
+    "provider_request_rejected": "The provider rejected this request. Check model availability, parameters and input limits.",
+    "provider_declined": "The selected provider declined to complete the request.",
+    "provider_unavailable": "The selected provider is temporarily unavailable.",
+    "provider_unsupported_capability": "The selected provider does not support this input in SORA.",
     "provider_timeout": "The request timed out. This does not establish a quota issue; "
                         "the provider may have received the request.",
     "provider_quota": "The provider reported a rate or quota limit (HTTP 429). "
@@ -108,6 +114,7 @@ class Engine:
             if new:
                 timeout = min(p.timeout, self.research_limits.seconds) if is_research_request(command) else p.timeout
                 control = Control(timeout)
+                control.reserve_paid = self.reserve_paid
                 def observe_attempt(attempt, index):
                     try:
                         self.store.begin_attempt(mid, attempt, index)
@@ -143,6 +150,23 @@ class Engine:
             with self.lock:
                 self.active.pop(ident)
 
+    def provider_status(self):
+        # The caller holds the engine lock to pair the provider with its limits.
+        result = self.router.status(include_options=True)
+        caps = getattr(self.router.provider, "paid_caps", None)
+        if caps is not None:
+            try:
+                result["paid_budget"] = self.store.paid_budget_status(result["provider"], caps)
+            except sqlite3.Error:
+                result["paid_budget"] = None
+        return result
+
+    def reserve_paid(self, provider, caps):
+        try:
+            return self.store.reserve_paid_request(provider, caps)
+        except sqlite3.Error:
+            raise ProviderFailure("paid_budget_unavailable") from None
+
     def review_image(self, image, approval, authorize, policy):
         # This path never assembles chat history, Memory, RAG, or workspace records.
         with self.lock:
@@ -159,6 +183,7 @@ class Engine:
             if len(self.active) >= self.max_workers:
                 raise Problem(429, "capacity")
             control = Control(min(provider.timeout, 8))
+            control.reserve_paid = self.reserve_paid
             control.category = "image review"
             control.prompt = TurnPrompt("image-review-v1", RequestPlan("direct", control.category),
                                         (), provider.image_messages(image, policy), "", "", ())
@@ -186,9 +211,10 @@ class Engine:
             self.router.record(provider, True)
             return "".join(chunks)
         except (ProviderFailure, UnicodeError) as exc:
-            self.router.record(provider, False)
             code = str(exc)
-            if code in {"server_shutdown", "provider_timeout", "provider_auth", "provider_quota"}:
+            self.router.record(provider, False, code)
+            if code in {"server_shutdown", "provider_timeout", "provider_auth", "provider_quota",
+                        "paid_request_budget", "paid_budget_unavailable", "provider_unavailable"}:
                 raise Problem(503, code) from None
             raise Problem(502, "visual_provider_failed") from None
         finally:
@@ -440,7 +466,7 @@ class Engine:
                 terminal_text = answer
             provider_outcome = True
         except Exception as exc:
-            allowed={"provider_network","provider_budget_exceeded","provider_quota","provider_quota_budget","confirm_free_plan","groq_quota_stop","provider_timeout","provider_auth","provider_http_error","incomplete_response","invalid_stream","incomplete_stream","empty_response","output_limit","provider_dns_capacity","research_quota","research_input_limit","provider_not_configured","invalid_provider_configuration"}
+            allowed = set(CHAT_FAILURE_MESSAGES) | {"provider_network","provider_budget_exceeded","provider_quota","provider_quota_budget","confirm_free_plan","groq_quota_stop","provider_timeout","provider_auth","provider_http_error","incomplete_response","invalid_stream","incomplete_stream","empty_response","output_limit","provider_dns_capacity","research_quota","research_input_limit","provider_not_configured","invalid_provider_configuration"}
             if isinstance(exc, sqlite3.Error):
                 code = "storage_error"
             else:
@@ -475,7 +501,7 @@ class Engine:
             timer.join()
             try:
                 if provider_outcome is not None:
-                    self.router.record(p, provider_outcome)
+                    self.router.record(p, provider_outcome, code)
                 if self.persist(mid, state, code, correlation, terminal_text):
                     event("turn_finished", "engine", turn_id=mid, request_id=correlation,
                           reason=code or state, duration_ms=round(elapsed_ms, 1),

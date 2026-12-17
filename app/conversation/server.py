@@ -299,7 +299,9 @@ class Handler(BaseHTTPRequestHandler):
                     for row in engine.knowledge.list()
                 ])
             if path=="provider":
-                return self.reply(200,engine.router.status(include_options=True))
+                with engine.lock:
+                    status = engine.provider_status()
+                return self.reply(200, status)
             if path=="conversations":
                 return self.reply(200,store.list(limit=PAGE_SIZE, offset=page or 0))
             if m:=re.fullmatch("conversations/("+ID+")",path):
@@ -402,7 +404,7 @@ class Handler(BaseHTTPRequestHandler):
                         event("provider_switched", "http", request_id=self.correlation,
                               from_profile=engine.router.profile(previous),
                               to_profile=engine.router.profile(target))
-                    status = engine.router.status(include_options=True)
+                    status = engine.provider_status()
                 return self.reply(200, status)
             if path=="conversations" and not obj:
                 return self.reply(201,store.create())
@@ -422,6 +424,11 @@ class Handler(BaseHTTPRequestHandler):
                             raise Problem(403, "context_approval_required")
                         if not has_provider:
                             raise Problem(403, "provider_approval_required")
+                        if getattr(engine.router.provider, "paid_caps", None) is not None:
+                            if "approved_model" not in obj:
+                                raise Problem(403, "model_approval_required")
+                            if obj.pop("approved_model") != engine.router.provider.model:
+                                raise Problem(409, "provider_changed")
                     text=obj.get("text")
                     request=obj.get("request_id")
                     if type(text) is str and len(text) > 4000:

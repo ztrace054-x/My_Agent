@@ -8,7 +8,7 @@ from .task_language import fold_intent
 
 CAPABILITIES = {"chat", "structured", "grounded"}
 VISION_CAPABILITY = "vision"
-CLOUD_PROVIDERS = frozenset({"Gemini", "GroqCloud", "OpenAI"})
+CLOUD_PROVIDERS = frozenset({"Gemini", "GroqCloud", "OpenAI", "Anthropic"})
 LOCAL_REPLIES = {
     "thanks": "You're welcome.",
     "thank you": "You're welcome.",

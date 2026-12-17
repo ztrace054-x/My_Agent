@@ -51,6 +51,13 @@ class Store:
                 total_tokens INTEGER, external_calls INTEGER NOT NULL DEFAULT 0)""")
             if "task_category" not in {row[1] for row in db.execute("PRAGMA table_info(model_usage)")}:
                 db.execute("ALTER TABLE model_usage ADD COLUMN task_category TEXT")
+            for column in ("cached_input_tokens", "cache_creation_input_tokens"):
+                if column not in {row[1] for row in db.execute("PRAGMA table_info(model_usage)")}:
+                    db.execute(f"ALTER TABLE model_usage ADD COLUMN {column} INTEGER")
+            db.execute("""CREATE TABLE IF NOT EXISTS paid_request_budget(
+                provider TEXT PRIMARY KEY CHECK(provider IN ('OpenAI','Anthropic')),
+                day TEXT NOT NULL, day_count INTEGER NOT NULL CHECK(day_count >= 0),
+                month_count INTEGER NOT NULL CHECK(month_count >= day_count))""")
             for statement in (*MEMORY_SCHEMA, *KNOWLEDGE_SCHEMA, *WORKSPACE_SCHEMA):
                 db.execute(statement)
             source_columns = {row[1] for row in db.execute("PRAGMA table_info(knowledge_chunks)")}
@@ -77,6 +84,36 @@ class Store:
         finally:
             db.close()
 
+    def reserve_paid_request(self, provider, caps, *, day=None):
+        # Count reservations, not final responses: canceled and failed requests
+        # can still be billed. This ledger is independent of chat deletions.
+        day = now()[:10] if day is None else day
+        daily_limit, monthly_limit = caps
+        with self.tx() as db:
+            record = db.execute("SELECT day,day_count,month_count FROM paid_request_budget WHERE provider=?",
+                                (provider,)).fetchone()
+            if record is not None and day < record["day"]:
+                return False  # A backwards clock cannot reopen a spent window.
+            daily = record["day_count"] if record and day == record["day"] else 0
+            monthly = record["month_count"] if record and day[:7] == record["day"][:7] else 0
+            if daily >= daily_limit or monthly >= monthly_limit:
+                return False
+            db.execute("""INSERT INTO paid_request_budget VALUES(?,?,?,?)
+                ON CONFLICT(provider) DO UPDATE SET day=excluded.day,day_count=excluded.day_count,
+                month_count=excluded.month_count""", (provider, day, daily + 1, monthly + 1))
+            return True
+
+    def paid_budget_status(self, provider, caps):
+        day = now()[:10]
+        with self.tx(False) as db:
+            row = db.execute("SELECT day,day_count,month_count FROM paid_request_budget WHERE provider=?",
+                             (provider,)).fetchone()
+        if row and day < row["day"]:
+            return {"daily_remaining": 0, "monthly_remaining": 0}
+        daily = row["day_count"] if row and day == row["day"] else 0
+        monthly = row["month_count"] if row and day[:7] == row["day"][:7] else 0
+        return {"daily_remaining": max(0, caps[0] - daily), "monthly_remaining": max(0, caps[1] - monthly)}
+
     def begin_attempt(self, mid, attempt, index):
         with self.tx() as db:
             db.execute("""INSERT INTO model_usage
@@ -93,16 +130,19 @@ class Store:
                 db.execute("""INSERT INTO model_usage
                     (id,message,attempt_index,started,finished,provider_ms,first_ms,app_ms,
                      success,context_messages,context_chars,prompt_tokens,completion_tokens,
-                     thinking_tokens,total_tokens) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                     thinking_tokens,total_tokens,cached_input_tokens,cache_creation_input_tokens)
+                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     ON CONFLICT(id) DO UPDATE SET finished=excluded.finished,
                     provider_ms=excluded.provider_ms,first_ms=excluded.first_ms,app_ms=excluded.app_ms,
                     success=excluded.success,prompt_tokens=excluded.prompt_tokens,
                     completion_tokens=excluded.completion_tokens,thinking_tokens=excluded.thinking_tokens,
-                    total_tokens=excluded.total_tokens""",
+                    total_tokens=excluded.total_tokens,cached_input_tokens=excluded.cached_input_tokens,
+                    cache_creation_input_tokens=excluded.cache_creation_input_tokens""",
                     (attempt.id, mid, index, attempt.started, attempt.finished,
                      attempt.provider_ms, attempt.first_ms, app_ms, attempt.success,
                      attempt.context_messages, attempt.context_chars, tokens.get("prompt_tokens"),
-                     tokens.get("completion_tokens"), tokens.get("thinking_tokens"), tokens.get("total_tokens")))
+                     tokens.get("completion_tokens"), tokens.get("thinking_tokens"), tokens.get("total_tokens"),
+                     tokens.get("cached_input_tokens"), tokens.get("cache_creation_input_tokens")))
 
     def create(self):
         chat = dict(id=uid(), title="New conversation", created=now())

@@ -23,6 +23,8 @@ class ProviderFailure(Exception):
     pass
 
 def configuration_failure(provider):
+    if getattr(provider, "offline", False):
+        return "offline_mode"
     if getattr(provider, "configuration_error", False):
         return "invalid_provider_configuration"
     return None if provider.configured else "provider_not_configured"
@@ -255,7 +257,7 @@ class Config:
         except ValueError:
             raise ValueError("invalid_provider_configuration") from None
 
-def completion_packet(data):
+def stream_object(data):
     try:
         packet = json.loads(data.decode("utf-8"), object_pairs_hook=unique_object,
                             parse_constant=reject_constant)
@@ -263,6 +265,11 @@ def completion_packet(data):
         raise ProviderFailure("invalid_stream") from None
     if not isinstance(packet, dict):
         raise ProviderFailure("invalid_stream")
+    return packet
+
+
+def completion_packet(data):
+    packet = stream_object(data)
     if "error" in packet:
         raise ProviderFailure("provider_error")
     if not isinstance(packet.get("choices"), list):
@@ -272,6 +279,16 @@ def completion_packet(data):
 
 class ChatCompletions:
     demo=False
+    endpoint = "/chat/completions"
+    paid_caps = None
+
+    def request_headers(self):
+        return {"Authorization": "Bearer " + self.config.key, "Content-Type": "application/json",
+                "Accept": "text/event-stream"}
+
+    def stream_decoder(self):
+        return None
+
     def __init__(self, config):
         self.config=config
         self.name,self.model,self.timeout=config.name,config.model,config.timeout
@@ -313,6 +330,13 @@ class ChatCompletions:
             if preflight := getattr(control, "preflight_payload", None):
                 preflight(self.config.base, body)
                 control.check()
+            if self.paid_caps is not None:
+                reserve = getattr(control, "reserve_paid", None)
+                if reserve is None:
+                    raise ProviderFailure("paid_budget_unavailable")
+                if not reserve(self.name, self.paid_caps):
+                    raise ProviderFailure("paid_request_budget")
+                control.check()
             conn = transport(u.hostname, u.port, timeout=self.timeout)
             conn._create_connection = control.connect
             attempt = Attempt(context_messages=len(assembled),
@@ -344,9 +368,7 @@ class ChatCompletions:
                 conn.sock.settimeout(min(HEADER_SECONDS, control.remaining()))
             phase = "headers"
             watchdog.set(phase, HEADER_SECONDS)
-            conn.request("POST",u.path.rstrip("/")+"/chat/completions",
-                         body,
-                         {"Authorization":"Bearer "+self.config.key,"Content-Type":"application/json","Accept":"text/event-stream"})
+            conn.request("POST",u.path.rstrip("/") + self.endpoint, body, self.request_headers())
             response = conn.getresponse()
             watchdog.set()
             control.check()
@@ -357,11 +379,17 @@ class ChatCompletions:
             if response.status == 429:
                 self._quota_retry_after = monotonic() + 30
                 raise ProviderFailure("research_quota" if control.category == "deep research" else "provider_quota")
+            if self.paid_caps is not None:
+                if response.status in (500, 502, 503, 504, 529):
+                    raise ProviderFailure("provider_unavailable")
+                if response.status in (400, 404, 413, 422):
+                    raise ProviderFailure("provider_request_rejected")
             if response.status!=200:
                 raise ProviderFailure("provider_auth" if response.status in (401,403) else "provider_http_error")
             if response.headers.get_content_type()!="text/event-stream":
                 raise ProviderFailure("invalid_stream")
             finished=False
+            decoder = self.stream_decoder()
             total=0
             fields = bytearray()
             phase = "first_byte"
@@ -396,14 +424,17 @@ class ChatCompletions:
                 fields.clear()
                 if not data:
                     continue
-                if data==b"[DONE]":
+                packet = decoder(data) if decoder is not None else None
+                if decoder is not None and packet is None:
+                    continue
+                if data == b"[DONE]" or packet == b"[DONE]":
                     if not finished:
                         raise ProviderFailure("incomplete_stream")
                     if attempt.first_ms is None:
                         raise ProviderFailure("empty_response")
                     attempt.success = True
                     return
-                packet = completion_packet(data)
+                packet = completion_packet(data) if decoder is None else packet
                 attempt.observe(packet)
                 if hasattr(self,"observe_usage"):
                     self.observe_usage(packet)
@@ -416,8 +447,12 @@ class ChatCompletions:
                     if finished or not isinstance(delta, dict):
                         raise ProviderFailure("invalid_stream")
                     reason = choice.get("finish_reason")
+                    if reason in ("content_filter", "refusal") and self.paid_caps is not None:
+                        raise ProviderFailure("provider_declined")
                     if reason not in (None, "stop", "length"):
                         raise ProviderFailure("incomplete_response")
+                    if self.paid_caps is not None and delta.get("refusal"):
+                        raise ProviderFailure("provider_declined")
                     text = delta.get("content")
                     if text is not None and not isinstance(text, str):
                         raise ProviderFailure("invalid_stream")
@@ -524,6 +559,29 @@ class Gemini(ChatCompletions):
             "https://generativelanguage.googleapis.com/v1beta/openai", key, timeout))
 
 
+def fixed_provider_config(name, base, timeout, *, legacy_free=False):
+    prefix = "SORA_" + name.upper() + "_"
+    paid, free = os.getenv(prefix + "PAID_CONFIRMED"), os.getenv(prefix + "FREE_CONFIRMED")
+    if paid not in (None, "", "no", "yes") or (legacy_free and paid == free == "yes"):
+        raise ValueError("invalid_provider_configuration")
+    if paid != "yes" and not (legacy_free and free == "yes"):
+        return Config(name, "", base, "", timeout), None
+    model, key = os.getenv(prefix + "MODEL", ""), os.getenv(name.upper() + "_API_KEY", "")
+    if (model and (not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}", model)
+                   or model.lower().startswith("sk-") or model == key)
+            or len(key) > 1024 or any(not 33 <= ord(c) <= 126 for c in key)):
+        raise ValueError("invalid_provider_configuration")
+    caps = None
+    if paid == "yes":
+        raw = (os.getenv(prefix + "REQUESTS_PER_DAY", ""), os.getenv(prefix + "REQUESTS_PER_MONTH", ""))
+        if any(not re.fullmatch(r"[1-9][0-9]{0,4}", value) for value in raw):
+            raise ValueError("invalid_provider_configuration")
+        caps = tuple(map(int, raw))
+        if not 1 <= caps[0] <= caps[1] <= 10000:
+            raise ValueError("invalid_provider_configuration")
+    return Config(name, model, base, key, timeout), caps
+
+
 class OpenAI(ChatCompletions):
     """Opt-in Chat Completions at the fixed OpenAI API origin."""
 
@@ -531,19 +589,17 @@ class OpenAI(ChatCompletions):
     default_profile = Profile(frozenset(CAPABILITIES), 65536, 2048, 131072, 2, 100)
 
     def __init__(self, timeout):
-        model = key = ""
-        if os.getenv("SORA_OPENAI_FREE_CONFIRMED") == "yes":
-            model = os.getenv("SORA_OPENAI_MODEL", "")
-            key = os.getenv("OPENAI_API_KEY", "")
-            if (model and (not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}", model)
-                           or model.lower().startswith("sk-") or model == key)
-                    or any(not 33 <= ord(c) <= 126 for c in key)):
-                raise ValueError("invalid_provider_configuration")
-        super().__init__(Config("OpenAI", model, "https://api.openai.com/v1", key, timeout))
+        cfg, self.paid_caps = fixed_provider_config("OpenAI", "https://api.openai.com/v1", timeout,
+                                                    legacy_free=True)
+        self.chat_schema = os.getenv("SORA_OPENAI_CHAT_SCHEMA", "developer")
+        if cfg.model and self.chat_schema not in {"developer", "legacy-system"}:
+            raise ValueError("invalid_provider_configuration")
+        super().__init__(cfg)
 
-    @staticmethod
-    def prompt_size(prompt):
+    def prompt_size(self, prompt):
         # The serialized role changes by exactly three ASCII bytes per system row.
+        if getattr(self, "chat_schema", "developer") == "legacy-system":
+            return prompt_size(prompt)
         return prompt_size(prompt) + sum(len("developer") - len("system")
                                          for row in prompt.messages if row["role"] == "system")
 
@@ -558,17 +614,171 @@ class OpenAI(ChatCompletions):
                 ]})
 
     def request_payload(self, messages, output_tokens):
-        # Retain SORA's reviewed instructions in the modern OpenAI instruction role.
-        messages = [dict(row, role="developer") if row["role"] == "system" else row for row in messages]
-        return dict(model=self.model, messages=messages, stream=True, store=False,
-                    max_completion_tokens=(self.default_profile.output_tokens if output_tokens is None
-                                           else output_tokens),
-                    stream_options={"include_usage": True})
+        legacy = getattr(self, "chat_schema", "developer") == "legacy-system"
+        if not legacy:
+            messages = [dict(row, role="developer") if row["role"] == "system" else row for row in messages]
+        cap = self.default_profile.output_tokens if output_tokens is None else output_tokens
+        return {"model": self.model, "messages": messages, "stream": True, "store": False,
+                "max_tokens" if legacy else "max_completion_tokens": cap,
+                "stream_options": {"include_usage": True}}
 
     def stream(self, messages, control):
         if reason := configuration_failure(self):
             raise ProviderFailure(reason)
         yield from super().stream(messages, control)
+
+
+class AnthropicEvents:
+    """Convert the documented native text-event subset to internal stream packets."""
+
+    def __init__(self):
+        self.started = False
+        self.final = False
+        self.block = None
+        self.next_index = 0
+        self.usage = {}
+        self.normalized = {}
+
+    def tokens(self, value, *, final=False):
+        if not isinstance(value, dict):
+            return
+        for name in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"):
+            if name == "output_tokens" and not final:
+                continue
+            token = value.get(name)
+            if type(token) is int and 0 <= token < 2**61:
+                self.usage[name] = token
+        values = self.usage
+        if "input_tokens" in values:
+            self.normalized["prompt_tokens"] = sum(values.get(name, 0) for name in
+                                                   ("input_tokens", "cache_read_input_tokens",
+                                                    "cache_creation_input_tokens"))
+        for source, target in (("output_tokens", "completion_tokens"),
+                               ("cache_read_input_tokens", "cached_input_tokens"),
+                               ("cache_creation_input_tokens", "cache_creation_input_tokens")):
+            if source in values:
+                self.normalized[target] = values[source]
+        if "prompt_tokens" in self.normalized and "completion_tokens" in self.normalized:
+            self.normalized["total_tokens"] = self.normalized["prompt_tokens"] + self.normalized["completion_tokens"]
+
+    def __call__(self, data):
+        packet = stream_object(data)
+        kind = packet.get("type")
+        if not isinstance(kind, str):
+            raise ProviderFailure("invalid_stream")
+        if kind == "error":
+            detail = packet.get("error")
+            code = detail.get("type") if isinstance(detail, dict) else None
+            raise ProviderFailure("provider_unavailable" if code == "overloaded_error" else "provider_error")
+        if kind == "ping":
+            return None
+        if kind == "message_start":
+            msg = packet.get("message")
+            if self.started or not isinstance(msg, dict):
+                raise ProviderFailure("invalid_stream")
+            self.started = True
+            self.tokens(msg.get("usage"))
+            return {"choices": [], "usage": dict(self.normalized)}
+        if not self.started:
+            raise ProviderFailure("invalid_stream")
+        if kind == "message_stop":
+            if not self.final or self.block is not None:
+                raise ProviderFailure("incomplete_stream")
+            return b"[DONE]"
+        if self.final:
+            raise ProviderFailure("invalid_stream")
+        index = packet.get("index")
+        text, reason = "", None
+        if kind == "content_block_start":
+            content = packet.get("content_block")
+            if (type(index) is not int or index != self.next_index or self.block is not None
+                    or not isinstance(content, dict) or content.get("type") != "text"):
+                raise ProviderFailure("invalid_stream")
+            self.block = index
+            text = content.get("text")
+        elif kind == "content_block_delta":
+            delta = packet.get("delta")
+            if (type(index) is not int or self.block != index or not isinstance(delta, dict)
+                    or delta.get("type") != "text_delta"):
+                raise ProviderFailure("invalid_stream")
+            text = delta.get("text")
+        elif kind == "content_block_stop":
+            if type(index) is not int or self.block != index:
+                raise ProviderFailure("invalid_stream")
+            self.block = None
+            self.next_index += 1
+            return None
+        elif kind == "message_delta":
+            delta = packet.get("delta")
+            if self.block is not None or not isinstance(delta, dict):
+                raise ProviderFailure("invalid_stream")
+            stop = delta.get("stop_reason")
+            if not isinstance(stop, str):
+                raise ProviderFailure("invalid_stream")
+            reason = {"end_turn": "stop", "stop_sequence": "stop", "max_tokens": "length",
+                      "model_context_window_exceeded": "length", "refusal": "refusal"}.get(stop)
+            if reason is None:
+                raise ProviderFailure("incomplete_response")
+            self.final = True
+            self.tokens(packet.get("usage"), final=True)
+        else:
+            # Unknown event types do not supply a terminal signal or any output.
+            return None
+        if not isinstance(text, str):
+            raise ProviderFailure("invalid_stream")
+        return {"choices": [{"index": 0, "delta": {"content": text}, "finish_reason": reason}],
+                "usage": dict(self.normalized)}
+
+
+class Anthropic(ChatCompletions):
+    endpoint = "/messages"
+    default_profile = Profile(frozenset(CAPABILITIES), 65536, 2048, 131072, 2, 100)
+
+    def __init__(self, timeout):
+        cfg, self.paid_caps = fixed_provider_config("Anthropic", "https://api.anthropic.com/v1", timeout)
+        super().__init__(cfg)
+
+    def request_headers(self):
+        return {"x-api-key": self.config.key, "anthropic-version": "2023-06-01",
+                "Content-Type": "application/json", "Accept": "text/event-stream"}
+
+    def request_payload(self, messages, output_tokens):
+        system, turns = [], []
+        for row in messages:
+            role, content = row["role"], row["content"]
+            if not isinstance(content, str) or role not in {"system", "user", "assistant"}:
+                raise ProviderFailure("provider_unsupported_capability")
+            if role == "system":
+                system.append(content)
+            else:
+                turns.append({"role": role, "content": content})
+        if not turns or turns[0]["role"] != "user":
+            raise ProviderFailure("provider_request_rejected")
+        payload = {"model": self.model, "messages": turns, "stream": True,
+                   "max_tokens": self.default_profile.output_tokens if output_tokens is None else output_tokens}
+        if system:
+            payload["system"] = "\n\n".join(system)
+        return payload
+
+    def stream_decoder(self):
+        return AnthropicEvents()
+
+    def stream(self, messages, control):
+        if reason := configuration_failure(self):
+            raise ProviderFailure(reason)
+        yield from super().stream(messages, control)
+
+
+class LocalOnly:
+    name = "Offline"
+    model = "Local only"
+    timeout = 30
+    demo = False
+    configured = False
+    offline = True
+
+    def stream(self, messages, control):
+        raise ProviderFailure("offline_mode")
 
 
 class InvalidProfile:
@@ -592,6 +802,10 @@ def configured_provider():
             return GroqFree(timeout)
         if selected == "openai":
             return OpenAI(timeout)
+        if selected == "anthropic":
+            return Anthropic(timeout)
+        if selected == "offline":
+            return LocalOnly()
         raise ValueError("invalid_provider_configuration")
     except ValueError:
         return InvalidProfile()
@@ -603,26 +817,28 @@ def configured_provider_options(active):
     except ValueError:
         return ()
     options = []
-    for factory in (Gemini, GroqFree, OpenAI):
+    for factory in (Gemini, GroqFree, OpenAI, Anthropic):
         try:
             provider = active if isinstance(active, factory) else factory(timeout)
         except ValueError:
             continue
         if provider.configured:
             options.append(provider)
-    return options
+    return (*options, active if isinstance(active, LocalOnly) else LocalOnly())
 
 
 class ProviderRouter:
     def __init__(self, provider, options=()):
         self.provider = provider
-        self.options = {option.name: option for option in options if option.configured}
+        self.options = {option.name: option for option in options if option.configured or isinstance(option, LocalOnly)}
         self.state = self.initial_state(provider)
         self.profiles = load_profiles()
         self.lock = threading.Lock()
 
     @staticmethod
     def initial_state(provider):
+        if isinstance(provider, LocalOnly):
+            return "LOCAL ONLY"
         if getattr(provider, "configuration_error", False):
             return "ERROR"
         if provider.demo:
@@ -645,6 +861,8 @@ class ProviderRouter:
     def status(self, *, include_options=False):
         with self.lock:
             result = dict(self.profile(self.provider), state=self.state)
+            if getattr(self.provider, "paid_caps", None) is not None:
+                result["paid"] = True
             if include_options:
                 result["available"] = [self.profile(provider) for provider in self.options.values()]
                 result["vision_available"] = (self.vision_profile(self.provider) is not None
@@ -655,7 +873,7 @@ class ProviderRouter:
 
     def model_profile(self, provider):
         profile = self.profiles.get((provider.name, provider.model))
-        if profile is None and isinstance(provider, OpenAI) and provider.configured:
+        if profile is None and isinstance(provider, (OpenAI, Anthropic)) and provider.configured:
             return provider.default_profile
         return profile
 
@@ -667,6 +885,8 @@ class ProviderRouter:
 
     @staticmethod
     def availability(provider):
+        if isinstance(provider, LocalOnly):
+            return "local_only"
         if not provider.configured or getattr(provider, "configuration_error", False):
             return "not_configured"
         if isinstance(provider, GroqFree):
@@ -720,7 +940,21 @@ class ProviderRouter:
                 "recommended": self.profile(options[selected["provider"]]) if selected else None,
                 "decision": "local" if not calls else "recommend" if selected else "no_eligible_profile"}
 
-    def record(self, provider, success):
+    def record(self, provider, success, reason=None):
         with self.lock:
             if self.provider is provider and not provider.demo:
-                self.state="CONNECTED" if success else "ERROR"
+                if success:
+                    self.state = "CONNECTED"
+                elif getattr(provider, "paid_caps", None) is not None:
+                    self.state = {
+                        "provider_auth": "AUTHENTICATION FAILED",
+                        "provider_quota": "RATE OR QUOTA LIMITED",
+                        "research_quota": "RATE OR QUOTA LIMITED",
+                        "provider_unavailable": "TEMPORARILY UNAVAILABLE",
+                        "paid_request_budget": "REQUEST BUDGET EXHAUSTED",
+                        "provider_declined": "REQUEST DECLINED",
+                        "provider_unsupported_capability": "UNSUPPORTED INPUT",
+                        "provider_request_rejected": "REQUEST REJECTED",
+                    }.get(reason, "ERROR")
+                else:
+                    self.state = "ERROR"

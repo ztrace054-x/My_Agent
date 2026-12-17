@@ -1,5 +1,7 @@
 """QA only: localhost fixture and temporary SQLite database."""
 from base64 import b64encode
+from email.message import Message
+import io
 from hashlib import sha1, sha256
 from ipaddress import ip_address
 import json
@@ -31,7 +33,8 @@ if stage:
 
 from app.conversation import server as backend
 from app.conversation.auth import auth_path, initialize
-from app.conversation.providers import ChatCompletions, Config, OpenAI, ProviderFailure
+from app.conversation import providers
+from app.conversation.providers import Anthropic, ChatCompletions, Config, OpenAI, ProviderFailure
 from test_conversation_engine import Fixture
 
 OPERATION = "cc4601a9-3658-4ca3-9e5f-96aae36e7500"
@@ -133,13 +136,65 @@ class ConsentProvider(ReleaseProvider):
     serializer = ChatCompletions(Config(name, model, "https://fixture.invalid/v1", "synthetic"))
 
 
+def native_paid_fixture():
+    # Let the extracted production adapter build and consume actual provider
+    # protocol bytes, but never allow this fixture to open a provider socket.
+    os.environ.update(SORA_ANTHROPIC_PAID_CONFIRMED="yes", SORA_ANTHROPIC_MODEL="fixture-orbit",
+                      ANTHROPIC_API_KEY="local-browser-fixture-placeholder",
+                      SORA_ANTHROPIC_REQUESTS_PER_DAY="1", SORA_ANTHROPIC_REQUESTS_PER_MONTH="2")
+    events = [
+        {"type": "message_start", "message": {"usage": {"input_tokens": 10}}},
+        {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+        {"type": "content_block_delta", "index": 0, "delta": {
+            "type": "text_delta", "text": "ORBIT scripted বাংলা response."}},
+        {"type": "content_block_stop", "index": 0},
+        {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 6}},
+        {"type": "message_stop"},
+    ]
+
+    class Response(io.BytesIO):
+        status = 200
+        def __init__(self):
+            super().__init__(b"".join(b"data: " + json.dumps(row).encode() + b"\n\n" for row in events))
+            self.headers = Message()
+            self.headers["Content-Type"] = "text/event-stream"
+
+    class Transport:
+        sock = None
+        def __init__(self, host, port, *, timeout):
+            assert host == "api.anthropic.com" and port is None
+
+        def connect(self):
+            pass
+
+        def request(self, method, path, body, headers):
+            packet = json.loads(body)
+            assert (method, path) == ("POST", "/v1/messages")
+            assert headers["anthropic-version"] == "2023-06-01" and "Authorization" not in headers
+            assert packet["model"] == "fixture-orbit" and packet["system"]
+            assert packet["messages"][-1]["content"] == "একটা Python variable বুঝিয়ে বলো।"
+            assert all(row["role"] != "system" for row in packet["messages"])
+            assert "CUSTARD-PRIVATE-731" not in body.decode()
+            with (stage / "attempts.jsonl").open("a") as output:
+                output.write(json.dumps({"provider": "Anthropic", "native": True, "wire_bytes": len(body)}) + "\n")
+
+        def getresponse(self):
+            return Response()
+
+        def close(self):
+            pass
+
+    providers.http.client.HTTPSConnection = Transport
+    return Anthropic(8)
+
+
 def release_fixture():
     db = stage / "state" / "fixture.sqlite3"
     db.parent.mkdir(mode=0o700)
     initialize(auth_path(db), "synthetic browser fixture password")
     active = ReleaseProvider()
     server = backend.make_server(db, active, 0,
-                                 provider_options=(active, DisconnectedProvider(), ConsentProvider()))
+                                 provider_options=(active, DisconnectedProvider(), ConsentProvider(), native_paid_fixture()))
     server.engine.prompt_bytes = 32768
     server.engine.knowledge.ingest_upload(
         "fixture_parcel.py", (("  # " + "z" * 36 + "\n") * 7 + PROVENANCE_QUOTE
