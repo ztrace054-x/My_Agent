@@ -48,7 +48,9 @@ def js_module(text, suffix):
                 return None
         else:
             # A terminal helper may only return a simple literal or transformation.
-            atom = r'(?:[0-9]+(?:\.[0-9]+)?|"[ a-zA-Z0-9]{0,80}")'
+            # ES modules are strict: legacy leading-zero integers aren't
+            # decimal literals. Keep the existing decimal-only subset.
+            atom = r'(?:(?:0|[1-9][0-9]*)(?:\.[0-9]+)?|"[ a-zA-Z0-9]{0,80}")'
             if arg:
                 atom = rf'(?:{atom}|{arg}|\[{arg}, *{arg}\])'
             if not re.fullmatch(rf'{atom}(?: *[+*-] *{atom})?', value):
@@ -59,7 +61,11 @@ def js_module(text, suffix):
 
 def python_module(text):
     try:
-        nodes = ast.parse(text).body
+        tree = ast.parse(text)
+        # Parsing alone accepts constructs that fail contextual syntax checks
+        # (e.g. await inside a normal function). Compile only; never execute.
+        compile(tree, "<indexed source>", "exec", dont_inherit=True)
+        nodes = tree.body
     except (ValueError, SyntaxError, RecursionError, OverflowError):
         return None
     binding = None
