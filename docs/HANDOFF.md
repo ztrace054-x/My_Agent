@@ -229,3 +229,14 @@ the scripted dispatch scenarios. This candidate is not the original,
 unrecovered TITAN III commit. Review and publication are separate gates.
 
 TITAN IV adds a narrowly bounded [explicit companion definition](PHASE5_KNOWLEDGE.md#explicit-companion-definitions) lookup for compact `/kb`. Its review follows the merged continuity replacement; use the combined offline and exact-archive checks before publication.
+
+NOVA I's isolated research candidate retains the complete, indented mapped-code
+quote instruction, but removes redundant synthesis wording. Under the same
+synthetic dense research budget, the packed evidence restored the #120 reference
+order (28 to 29 records with frozen fixture identities), without additional
+dispatches or changes to validation, consent, or configured budgets. Do not
+infer live answer quality from the scripted fixture. Gemini live evaluation
+remains fail-closed: the compatibility endpoint has no verified conservative
+offline accounting method for the supported request, and a wire alias alone
+does not identify the serving model. Confirm serving identity and accounting
+before proposing a separately authorized live pilot.
