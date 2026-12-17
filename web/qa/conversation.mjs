@@ -551,6 +551,28 @@ async function run() {
     assert.equal((await release.attempts()).length, paidCalls+1);
     await js('window.confirm=window.qaSavedConfirm; delete window.qaSavedConfirm');
     console.log('ORBIT paid model selection, explicit consent, native Bengali streaming, budget recovery; one scripted dispatch');
+    await js("window.qaSavedCalcConfirm=window.confirm; window.qaCalcPrompts=0; window.confirm=()=>{window.qaCalcPrompts++; return true;}");
+    const afterNative = (await release.attempts()).length;
+    await send('হিসাব করো ১২ + ৩ × ২');
+    await until("document.querySelector('#stream').textContent.includes('Local calculation: 18.') && !document.querySelector('#new').disabled");
+    assert.equal(await js('window.qaCalcPrompts'),0);
+    assert.deepEqual(lastPost.body.local_only,true);
+    assert.equal(lastPost.body.approved_context,undefined);
+    assert.equal((await release.attempts()).length,afterNative);
+    await navigate('models');
+    await fill('#provider-select','OpenAI');
+    await click('#mSave');
+    await until("document.querySelector('#modelName').textContent.includes('fixture-openai-calc')");
+    await navigate('chat');
+    await send('/verify-calc ৯ * (৩ + ১)');
+    await until("document.querySelector('#stream').textContent.includes('OpenAI tool request verified. Local calculation: 36.') && !document.querySelector('#new').disabled");
+    assert.equal(await js('window.qaCalcPrompts'),1);
+    assert.equal(lastPost.body.approved_model,'fixture-openai-calc');
+    assert((await release.attempts()).at(-1).native_calculator);
+    assert.equal((await release.attempts()).length,afterNative+1);
+    await js('window.confirm=window.qaSavedCalcConfirm; delete window.qaSavedCalcConfirm');
+    console.log('ORBIT II: deterministic Bengali calculation without approval or dispatch; one approved OpenAI tool attempt with exact local result');
+
 
     verifyLocalRequests();
     console.log('PASS release-bound offline browser acceptance (zero off-loopback page requests)');

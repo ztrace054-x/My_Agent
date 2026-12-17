@@ -4,6 +4,7 @@ import json
 import os
 import re
 
+from .calculator import local_calculation
 from .task_language import fold_intent
 
 CAPABILITIES = {"chat", "structured", "grounded"}
@@ -20,7 +21,7 @@ def local_reply(query):
     normalized = fold_intent(query).rstrip(".!।")
     if normalized.rstrip("?") in {"who are you", "what is your name", "who created you"}:
         return "I'm SORA, Saad’s personal engineering assistant. Saad created me."
-    return LOCAL_REPLIES.get(normalized)
+    return LOCAL_REPLIES.get(normalized) or local_calculation(query)
 
 
 @dataclass(frozen=True)

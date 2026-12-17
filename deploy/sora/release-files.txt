@@ -23,6 +23,7 @@ app/conversation/assessment_lessons.py
 app/conversation/assessment_reporting.py
 app/conversation/auth.py
 app/conversation/backup.py
+app/conversation/calculator.py
 app/conversation/capabilities.py
 app/conversation/context.py
 app/conversation/deep_research.py
@@ -203,6 +204,7 @@ docs/SECURITY_ARCHITECTURE.md
 docs/SORA_24_7_OPERATIONS.md
 docs/SORA_BACKEND.md
 docs/SORA_BACKUP_RESTORE.md
+docs/SORA_CALCULATOR.md
 docs/SORA_DEEP_RESEARCH.md
 docs/SORA_FINAL_ACCEPTANCE.md
 docs/SORA_KNOWLEDGE_PACKS.md

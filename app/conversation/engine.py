@@ -15,13 +15,14 @@ import logging
 import sqlite3
 from time import monotonic
 from app.security.redaction import redact_evidence
-from .providers import Control, ProviderFailure, configuration_failure
+from .providers import Control, LocalOnly, ProviderFailure, configuration_failure
 from .operations import event
 from .reasoning import (
     CLARIFY, CLARIFY_SKILL, ArtifactReview, RequestPlan, TurnPrompt, classify, command_text, is_research_request,
     is_skill_request, prepare, prompt_budget, skill_answer,
 )
 from .skill_execution import Journal
+from .calculator import compute, native_expression
 from .routing import TurnBudget, local_reply, prompt_size, requirements
 from .store import Problem, uid
 from .tool_policy import ToolPolicy
@@ -30,6 +31,7 @@ from .public_intelligence import PublicIntelligence
 from .context import context_budget
 
 CHAT_FAILURE_MESSAGES = {
+    "invalid_tool_call": "OpenAI returned an unverified calculator request. SORA did not execute it.",
     "paid_request_budget": "The selected provider's local paid request limit is exhausted.",
     "paid_budget_unavailable": "SORA could not reserve a paid request. No request was sent.",
     "provider_request_rejected": "The provider rejected this request. Check model availability, parameters and input limits.",
@@ -88,11 +90,18 @@ class Engine:
         self.draining = False
         self.recovery_lock = threading.Lock()
 
-    def submit(self, cid, request, text, started=None, correlation=None):
+    def submit(self, cid, request, text, started=None, correlation=None, *, local_only=False):
         started = monotonic() if started is None else started
         with self.lock:
             p = self.router.provider
+            command = command_text(text)
+            if local_only:
+                if local_reply(command) is None:
+                    raise Problem(409, "local_only_unsupported")
+                p = LocalOnly()
             if mid := self.store.lookup(cid, request, text):
+                if local_only and self.store.message(mid)['provider'] != LocalOnly.name:
+                    raise Problem(409, 'request_locality_changed')
                 return mid
             if self.local_memory_capture and memory_request(text) is not None:
                 raise Problem(409, "memory_requires_local_route")
@@ -100,7 +109,16 @@ class Engine:
                 raise Problem(503, "draining")
             if self.pending:
                 raise Problem(503, "storage_recovery")
-            command = command_text(text)
+            native = native_expression(command)
+            if native is not None:
+                try:
+                    compute(native)
+                except ValueError:
+                    raise Problem(400, "invalid_calculator_expression") from None
+                profile = self.router.model_profile(p)
+                if (not getattr(p, "native_calculator", False) or not p.configured
+                        or profile is None or "structured" not in profile.capabilities):
+                    raise Problem(409, "openai_calculator_not_available")
             parts = command.replace("\ufeff", " ").split(maxsplit=1)
             if parts and parts[0].lower().split(":", 1)[0] in {
                     "/local-search", "/local-compare", "/local-check", "/tools"}:
@@ -115,6 +133,7 @@ class Engine:
                 timeout = min(p.timeout, self.research_limits.seconds) if is_research_request(command) else p.timeout
                 control = Control(timeout)
                 control.reserve_paid = self.reserve_paid
+                control.native_calculation = native
                 def observe_attempt(attempt, index):
                     try:
                         self.store.begin_attempt(mid, attempt, index)
@@ -339,7 +358,9 @@ class Engine:
         try:
             length=0
             overflow = []
-            history = self.store.context(cid,request, overflow=overflow)
+            native = getattr(control, "native_calculation", None)
+            history = (self.store.context(cid, request, overflow=overflow) if native is None else
+                       [{"role": "user", "text": "Calculate."}])
             # Keep slash-command routing and prior-turn fences independent of
             # surrounding whitespace, without changing the stored transcript.
             for row in history:
@@ -353,9 +374,9 @@ class Engine:
                 terminal_text = "Use /kb followed by a question about your approved knowledge base."
                 return
             plan = classify(query, prior=history[:-1])
-            control.category = plan.category
+            control.category = "openai calculator" if native is not None else plan.category
             control.check()
-            if self.local_memory_capture and not plan.isolated and plan.kind == "direct":
+            if native is None and self.local_memory_capture and not plan.isolated and plan.kind == "direct":
                 try:
                     capture(self.memory, query)
                 except sqlite3.Error:
@@ -407,10 +428,17 @@ class Engine:
                 defensive_skill = f"{plan.skill}@{SKILLS.entries[plan.skill]['version']}"
                 event("defensive_skill_selected", "engine", turn_id=mid, request_id=correlation,
                       stage=defensive_skill)
-            prompt = prepare(history, plan, self.memory, self.knowledge,
-                             history_chars=self.context_chars, budget=self.prompt_bytes,
-                             memory_limit=self.memory_limit, memory_budget=self.memory_budget,
-                             knowledge_limit=self.knowledge_limit, artifact=artifact, overflow=overflow)
+            if native is not None:
+                control.max_output_tokens = min(256, profile.output_tokens) if profile else 256
+                # Do not assemble prior turns, Memory, RAG, or unrelated instructions.
+                # The owner's expression appears once, in the closed enum on the wire.
+                prompt = TurnPrompt("native-calculator-v1", plan, tuple(history),
+                                    ({"role": "user", "content": history[0]["text"]},), "", "", ())
+            else:
+                prompt = prepare(history, plan, self.memory, self.knowledge,
+                                 history_chars=self.context_chars, budget=self.prompt_bytes,
+                                 memory_limit=self.memory_limit, memory_budget=self.memory_budget,
+                                 knowledge_limit=self.knowledge_limit, artifact=artifact, overflow=overflow)
             if prompt is None:
                 terminal_text = CLARIFY
                 return

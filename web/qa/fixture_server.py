@@ -141,7 +141,10 @@ def native_paid_fixture():
     # protocol bytes, but never allow this fixture to open a provider socket.
     os.environ.update(SORA_ANTHROPIC_PAID_CONFIRMED="yes", SORA_ANTHROPIC_MODEL="fixture-orbit",
                       ANTHROPIC_API_KEY="local-browser-fixture-placeholder",
-                      SORA_ANTHROPIC_REQUESTS_PER_DAY="1", SORA_ANTHROPIC_REQUESTS_PER_MONTH="2")
+                      SORA_ANTHROPIC_REQUESTS_PER_DAY="1", SORA_ANTHROPIC_REQUESTS_PER_MONTH="2",
+                      SORA_OPENAI_PAID_CONFIRMED="yes", SORA_OPENAI_MODEL="fixture-openai-calc",
+                      OPENAI_API_KEY="local-calculator-fixture-placeholder", SORA_OPENAI_CALCULATOR_TOOL="yes",
+                      SORA_OPENAI_REQUESTS_PER_DAY="1", SORA_OPENAI_REQUESTS_PER_MONTH="2")
     events = [
         {"type": "message_start", "message": {"usage": {"input_tokens": 10}}},
         {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
@@ -154,38 +157,59 @@ def native_paid_fixture():
 
     class Response(io.BytesIO):
         status = 200
-        def __init__(self):
-            super().__init__(b"".join(b"data: " + json.dumps(row).encode() + b"\n\n" for row in events))
+        def __init__(self, payload):
+            super().__init__(payload)
             self.headers = Message()
             self.headers["Content-Type"] = "text/event-stream"
 
     class Transport:
         sock = None
         def __init__(self, host, port, *, timeout):
-            assert host == "api.anthropic.com" and port is None
+            assert host in {"api.anthropic.com", "api.openai.com"} and port is None
+            self.host = host
 
         def connect(self):
             pass
 
         def request(self, method, path, body, headers):
             packet = json.loads(body)
+            if self.host == "api.openai.com":
+                requested = "9 * (3 + 1)"
+                assert (method, path) == ("POST", "/v1/chat/completions")
+                assert packet["model"] == "fixture-openai-calc" and len(body) < 550
+                assert packet["messages"] == [{"role": "user", "content": "Calculate."}]
+                assert packet["tools"][0]["function"]["parameters"]["properties"]["expression"]["enum"] == [requested]
+                args = json.dumps({"expression": requested})
+                packets = [
+                    {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "type": "function",
+                      "id": "call_browser", "function": {"name": "calculate", "arguments": args}}]},
+                                  "finish_reason": None}]},
+                    {"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]},
+                    {"choices": [], "usage": {"prompt_tokens": 70, "completion_tokens": 12, "total_tokens": 82}},
+                ]
+                self.payload = b"".join(b"data: " + json.dumps(row).encode() + b"\n\n" for row in packets) + b"data: [DONE]\n\n"
+                with (stage / "attempts.jsonl").open("a") as output:
+                    output.write(json.dumps({"provider": "OpenAI", "native_calculator": True,
+                                             "wire_bytes": len(body)}) + "\n")
+                return
             assert (method, path) == ("POST", "/v1/messages")
             assert headers["anthropic-version"] == "2023-06-01" and "Authorization" not in headers
             assert packet["model"] == "fixture-orbit" and packet["system"]
             assert packet["messages"][-1]["content"] == "একটা Python variable বুঝিয়ে বলো।"
             assert all(row["role"] != "system" for row in packet["messages"])
             assert "CUSTARD-PRIVATE-731" not in body.decode()
+            self.payload = b"".join(b"data: " + json.dumps(row).encode() + b"\n\n" for row in events)
             with (stage / "attempts.jsonl").open("a") as output:
                 output.write(json.dumps({"provider": "Anthropic", "native": True, "wire_bytes": len(body)}) + "\n")
 
         def getresponse(self):
-            return Response()
+            return Response(self.payload)
 
         def close(self):
             pass
 
     providers.http.client.HTTPSConnection = Transport
-    return Anthropic(8)
+    return Anthropic(8), OpenAI(8)
 
 
 def release_fixture():
@@ -194,7 +218,7 @@ def release_fixture():
     initialize(auth_path(db), "synthetic browser fixture password")
     active = ReleaseProvider()
     server = backend.make_server(db, active, 0,
-                                 provider_options=(active, DisconnectedProvider(), ConsentProvider(), native_paid_fixture()))
+                                 provider_options=(active, DisconnectedProvider(), ConsentProvider(), *native_paid_fixture()))
     server.engine.prompt_bytes = 32768
     server.engine.knowledge.ingest_upload(
         "fixture_parcel.py", (("  # " + "z" * 36 + "\n") * 7 + PROVENANCE_QUOTE

@@ -268,3 +268,9 @@ in a synthetic state and secret-free process. The practical corpus tests
 admission, model envelope, cited output and storage; its answer references are
 not a live model-quality score. Deployment, owner installation, live usage and
 managed startup changes remain separate gates.
+
+### ORBIT II (local candidate)
+[Local arithmetic and isolated OpenAI protocol testing](SORA_CALCULATOR.md)
+reuse authenticated chat, paid request reservations and exact-model consent.
+The calculator does not add general tool authority. Run the `test_orbit_ii_*`
+contracts and exact archived Chromium gate with no real credentials.

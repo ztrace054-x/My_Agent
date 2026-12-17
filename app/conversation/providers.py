@@ -15,6 +15,7 @@ from typing import Protocol, Iterator
 from urllib.parse import urlsplit
 
 from app.core.config import reject_constant, unique_object
+from .calculator import MAX_EXPRESSION, compute
 from .instructions import wire_messages
 from .usage import Attempt, monotonic, utc
 from .routing import CAPABILITIES, VISION_CAPABILITY, Profile, load_profiles, prompt_size
@@ -286,8 +287,11 @@ class ChatCompletions:
         return {"Authorization": "Bearer " + self.config.key, "Content-Type": "application/json",
                 "Accept": "text/event-stream"}
 
-    def stream_decoder(self):
+    def stream_decoder(self, control):
         return None
+
+    def prepare_payload(self, assembled, control):
+        return self.request_payload(assembled, control.max_output_tokens)
 
     def __init__(self, config):
         self.config=config
@@ -323,7 +327,7 @@ class ChatCompletions:
             assembled = control.prompt.messages if control.prompt is not None else wire_messages(
                 messages, control.memory, control.knowledge, references=control.skill_references
             )
-            payload = self.request_payload(assembled, control.max_output_tokens)
+            payload = self.prepare_payload(assembled, control)
             body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
             # Evaluation-only preflight receives the exact serialized body.
             # Denial precedes DNS, opening a socket, and attempt telemetry.
@@ -389,7 +393,7 @@ class ChatCompletions:
             if response.headers.get_content_type()!="text/event-stream":
                 raise ProviderFailure("invalid_stream")
             finished=False
-            decoder = self.stream_decoder()
+            decoder = self.stream_decoder(control)
             total=0
             fields = bytearray()
             phase = "first_byte"
@@ -430,6 +434,16 @@ class ChatCompletions:
                 if data == b"[DONE]" or packet == b"[DONE]":
                     if not finished:
                         raise ProviderFailure("incomplete_stream")
+                    if verified := getattr(decoder, "verified_output", None):
+                        control.check()
+                        attempt.first_ms = (monotonic() - attempt.clock) * 1000
+                        output = verified()
+                        paused = monotonic()
+                        try:
+                            yield output
+                        finally:
+                            consumer_seconds += monotonic() - paused
+                        control.check()
                     if attempt.first_ms is None:
                         raise ProviderFailure("empty_response")
                     attempt.success = True
@@ -582,6 +596,77 @@ def fixed_provider_config(name, base, timeout, *, legacy_free=False):
     return Config(name, model, base, key, timeout), caps
 
 
+class OpenAICalculatorStream:
+    """Exactly one permitted function; never print model/tool arguments or prose."""
+
+    def __init__(self, expression):
+        self.expression = expression
+        self.arguments = ""
+        self.ident = None
+        self.verified = False
+
+    def __call__(self, data):
+        if data == b"[DONE]":
+            return b"[DONE]"
+        packet = completion_packet(data)
+        choices = packet["choices"]
+        if not choices:
+            return packet  # The standard usage trailer remains request-local.
+        if self.verified or len(choices) != 1 or not isinstance(choices[0], dict):
+            raise ProviderFailure("invalid_tool_call")
+        choice = choices[0]
+        if type(choice.get("index")) is not int or choice["index"] != 0:
+            raise ProviderFailure("invalid_tool_call")
+        delta = choice.get("delta")
+        if not isinstance(delta, dict):
+            raise ProviderFailure("invalid_tool_call")
+        reason = choice.get("finish_reason")
+        if delta.get("refusal") or reason == "content_filter":
+            raise ProviderFailure("provider_declined")
+        if delta.get("content") not in (None, "") or "function_call" in delta:
+            raise ProviderFailure("invalid_tool_call")
+        if "tool_calls" in delta:
+            calls = delta["tool_calls"]
+            if (not isinstance(calls, list) or len(calls) != 1 or not isinstance(calls[0], dict)
+                    or type(calls[0].get("index")) is not int or calls[0]["index"] != 0):
+                raise ProviderFailure("invalid_tool_call")
+            call = calls[0]
+            function = call.get("function")
+            if not isinstance(function, dict) or set(function) - {"name", "arguments"}:
+                raise ProviderFailure("invalid_tool_call")
+            if self.ident is None:
+                ident = call.get("id")
+                if (not isinstance(ident, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", ident)
+                        or call.get("type") != "function" or function.get("name") != "calculate"):
+                    raise ProviderFailure("invalid_tool_call")
+                self.ident = ident
+            elif any(key in call for key in ("id", "type")) or "name" in function:
+                raise ProviderFailure("invalid_tool_call")
+            part = function.get("arguments", "")
+            if not isinstance(part, str) or len(self.arguments) + len(part) > 4 * MAX_EXPRESSION:
+                raise ProviderFailure("invalid_tool_call")
+            self.arguments += part
+        if reason is None:
+            return {"choices": [], "usage": packet.get("usage")}
+        if reason == "length":
+            raise ProviderFailure("incomplete_response")
+        if reason != "tool_calls" or not self.ident:
+            raise ProviderFailure("invalid_tool_call")
+        try:
+            args = json.loads(self.arguments, object_pairs_hook=unique_object, parse_constant=reject_constant)
+        except (ValueError, RecursionError):
+            raise ProviderFailure("invalid_tool_call") from None
+        if type(args) is not dict or args != {"expression": self.expression}:
+            raise ProviderFailure("invalid_tool_call")
+        self.verified = True
+        return {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "usage": packet.get("usage")}
+
+    def verified_output(self):
+        if not self.verified:
+            raise ProviderFailure("incomplete_stream")
+        return f"OpenAI tool request verified. Local calculation: {compute(self.expression)}."
+
+
 class OpenAI(ChatCompletions):
     """Opt-in Chat Completions at the fixed OpenAI API origin."""
 
@@ -594,6 +679,8 @@ class OpenAI(ChatCompletions):
         self.chat_schema = os.getenv("SORA_OPENAI_CHAT_SCHEMA", "developer")
         if cfg.model and self.chat_schema not in {"developer", "legacy-system"}:
             raise ValueError("invalid_provider_configuration")
+        self.native_calculator = (self.paid_caps is not None and self.chat_schema == "developer"
+                                  and os.getenv("SORA_OPENAI_CALCULATOR_TOOL") == "yes")
         super().__init__(cfg)
 
     def prompt_size(self, prompt):
@@ -621,6 +708,25 @@ class OpenAI(ChatCompletions):
         return {"model": self.model, "messages": messages, "stream": True, "store": False,
                 "max_tokens" if legacy else "max_completion_tokens": cap,
                 "stream_options": {"include_usage": True}}
+
+    def prepare_payload(self, assembled, control):
+        payload = super().prepare_payload(assembled, control)
+        expression = getattr(control, "native_calculation", None)
+        if expression is not None:
+            if not self.native_calculator:
+                raise ProviderFailure("provider_unsupported_capability")
+            payload.update(tools=[{"type": "function", "function": {
+                "name": "calculate", "description": "Exact arithmetic.",
+                "strict": True, "parameters": {"type": "object", "additionalProperties": False,
+                    "required": ["expression"], "properties": {"expression": {"type": "string",
+                                                                             "enum": [expression]}}},
+            }}], tool_choice={"type": "function", "function": {"name": "calculate"}},
+                           parallel_tool_calls=False)
+        return payload
+
+    def stream_decoder(self, control):
+        expression = getattr(control, "native_calculation", None)
+        return OpenAICalculatorStream(expression) if expression is not None else None
 
     def stream(self, messages, control):
         if reason := configuration_failure(self):
@@ -760,7 +866,7 @@ class Anthropic(ChatCompletions):
             payload["system"] = "\n\n".join(system)
         return payload
 
-    def stream_decoder(self):
+    def stream_decoder(self, control):
         return AnthropicEvents()
 
     def stream(self, messages, control):
@@ -863,6 +969,10 @@ class ProviderRouter:
             result = dict(self.profile(self.provider), state=self.state)
             if getattr(self.provider, "paid_caps", None) is not None:
                 result["paid"] = True
+            if getattr(self.provider, "native_calculator", False):
+                profile = self.model_profile(self.provider)
+                if profile is not None and "structured" in profile.capabilities:
+                    result["openai_calculator_tool"] = True
             if include_options:
                 result["available"] = [self.profile(provider) for provider in self.options.values()]
                 result["vision_available"] = (self.vision_profile(self.provider) is not None

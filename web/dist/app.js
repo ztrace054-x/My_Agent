@@ -75,6 +75,10 @@ const voice = new ChatVoice({
 sessionSignal.addEventListener('abort',()=>voice.cancel());
 
 function describe(error        ) {
+  if (error instanceof ApiError && error.message === 'openai_calculator_not_available') return 'OpenAI calculator testing is not enabled for this configuration. Use /calc for a free local result.';
+  if (error instanceof ApiError && error.message === 'local_only_unsupported') return 'This draft no longer matches a local operation. Nothing was sent to a provider.';
+  if (error instanceof ApiError && error.message === 'request_locality_changed') return 'This request already belongs to an earlier provider turn. Its result is unchanged.';
+  if (error instanceof ApiError && error.message === 'invalid_calculator_expression') return 'Use a valid short arithmetic expression. Nothing was sent.';
   if (error instanceof ApiError && error.message === 'offline_mode') return 'Local mode is active. Select a configured provider in Models for this request.';
   if (error instanceof ApiError && error.message === 'model_approval_required') return 'Approve the selected model before sending this paid request.';
   return (error instanceof Error ? error.message : 'Service unavailable').replaceAll('_',' ');
@@ -523,7 +527,8 @@ function renderProvider(selection        ) {
   const budget = provider?.paid_budget;
   const allowance = budget ? ` · Paid attempts left: ${budget.daily_remaining} today / ${budget.monthly_remaining} this month`
     : provider?.paid ? ' · Paid request budget not available' : '';
-  const hint = provider ? ' · '+providerExplanation(provider.state)+allowance : '';
+  const calculator = provider?.openai_calculator_tool ? ' · OpenAI calculator protocol enabled for /verify-calc; live status unverified' : '';
+  const hint = provider ? ' · '+providerExplanation(provider.state)+allowance+calculator : '';
   $('model-control').title = 'Models: '+$('modelName').textContent+hint;
   $('model-control').setAttribute('aria-label','Models, '+$('modelName').textContent+hint);
   syncChat();
@@ -837,7 +842,7 @@ async function executeLookup(turn          ) {
   }
 }
 
-async function previewLookup(text       , form                                          ) {
+async function previewLookup(text       , form                                          , setLocalOnly          ) {
   // The runtime is a local comparison input. Only the package enters the approval.
   const check = text.match(/^(?:(?:please|can you|could you) )?check npm (\S+) against node(?:\.js)? v?(\d{1,9}\.\d{1,9}\.\d{1,9})\??$/i);
   if (!check && /^(?:(?:please|can you|could you) )?check npm \S+ against node\b/i.test(text)) {
@@ -855,7 +860,10 @@ async function previewLookup(text       , form                                  
   if (check && (response.source!=='npm' && response.status!=='clarify' ||
       response.status==='approval_required' && response.parameters.package!==check[1]))
     throw new Error('Unverified package preview');
-  if (response.status === 'no_match') return false;
+  if (response.status === 'no_match') {
+    if (response.local_only === true) setLocalOnly?.();
+    return false;
+  }
   const turn           = {after:current?.messages.at(-1)?.id ?? null, question:text, answer:''};
   if (response.status === 'approval_required') {
     const preview               = response;
@@ -1026,7 +1034,7 @@ function slashCommand(text       ) {
 
 function chatText(text       ) {
   const command = slashCommand(text);
-  if (command === '/kb' || command === '/skill' || command === '/research') return text;
+  if (command === '/kb' || command === '/skill' || command === '/research' || ['/calc','/verify-calc'].includes(command?.toLowerCase() ?? '')) return text;
   if (document.querySelector('[data-mode=research][aria-pressed=true]')) {
     return '/research '+text;
   }
@@ -1073,15 +1081,17 @@ async function send() {
   let watching = false;
   let submittingChat = false;
   let localLookup = false;
+  let localOnly = false;
   try {
     // Classify standalone input before the Reasoning prefix changes its grammar.
     // Explicit slash commands and Research mode still use the model path.
-    if (!slashCommand(text) && await previewLookup(raw)) {
+    if ((!slashCommand(text) || slashCommand(text)?.toLowerCase() === '/calc') &&
+        await previewLookup(raw, undefined, () => { localOnly = text.trim() === raw; })) {
       localLookup = true;
       setOrb('idle');
       return;
     }
-    if (cloud && !confirm('Approve sending this request and applicable conversation context to '+selected+(paid ? ' ('+model+', billed request)' : '')+'? Deep Research may also search Wikipedia if enabled on the server.')) {
+    if (!localOnly && cloud && !confirm('Approve sending this request and applicable conversation context to '+selected+(paid ? ' ('+model+', billed request)' : '')+'? Deep Research may also search Wikipedia if enabled on the server.')) {
       setOrb('idle');
       return;
     }
@@ -1091,7 +1101,8 @@ async function send() {
       request = {chat:current.id,text,id:requestId()};
     }
     const result = await api('conversations/'+current.id+'/messages',{
-      text,request_id:request.id,approved_provider:selected,...(cloud?{approved_context:true}:{}),...(paid?{approved_model:model}:{})
+      text,request_id:request.id,...(localOnly ? {local_only:true} :
+        {approved_provider:selected,...(cloud?{approved_context:true}:{}),...(paid?{approved_model:model}:{})})
     });
     request = null;
     input.value = '';
