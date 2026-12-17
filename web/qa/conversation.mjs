@@ -503,6 +503,33 @@ async function run() {
     await release.providerIsolation();
     await release.publicLookups();
     await release.projectProgress();
+    const sourceSeed = await cmd('Runtime.evaluate',{expression:`(async()=>{
+      const result = await fetch('/api/v1/kb/upload',{method:'POST',headers:{
+        'Content-Type':'application/json','X-MY-Agent':'1'
+      },body:JSON.stringify({name:'association-fixture.py',content:btoa('def receipt(x):\\n    return x + 19\\n'),approve:true,share:false})});
+      return result.status;
+    })()`,awaitPromise:true,returnByValue:true});
+    assert.equal(sourceSeed.result.value,201);
+    await navigate('chat');
+    await navigate('knowledge');
+    await until("document.querySelector('#knowledge-body').textContent.includes('association-fixture.py')");
+    await expand('Set optional source association','#knowledge-body');
+    const bindingForm='#knowledge-body form:has([name=edition])';
+    await submit(bindingForm,{project:'workshop-fixture',edition:'edition-one',path:'src/fixture.py'});
+    assert(await js("document.querySelector('#knowledge-body form:has([name=edition]) [name=approve]').validity.valueMissing"));
+    await submit(bindingForm,{approve:true});
+    await until("document.querySelector('#knowledge-body').textContent.includes('workshop-fixture · edition-one · src/fixture.py')");
+    await expand('Review source association','#knowledge-body');
+    await submit(bindingForm,{edition:'edition-two',approve:true});
+    await until("document.querySelector('#knowledge-body').textContent.includes('workshop-fixture · edition-two · src/fixture.py')");
+    await expand('Review source association','#knowledge-body');
+    const oldConfirm = await js('window.qaOriginalConfirm = window.confirm; window.confirm=()=>true; true');
+    assert.equal(oldConfirm,true);
+    await action('Remove association','#knowledge-body');
+    await js('window.confirm=window.qaOriginalConfirm; delete window.qaOriginalConfirm; true');
+    await until("document.querySelector('#knowledge-body').textContent.includes('Set optional source association')");
+    assert(await js("[...document.querySelectorAll('#knowledge-body article')].some(el=>el.textContent.includes('association-fixture.py') && el.textContent.includes('Local search only'))"));
+    console.log('NOVA-III source association UI: explicit approval, create, review, correct and remove; local-only preserved');
     verifyLocalRequests();
     console.log('PASS release-bound offline browser acceptance (zero off-loopback page requests)');
     return;
@@ -541,35 +568,6 @@ async function run() {
   await cmd('DOM.setFileInputFiles',{nodeId,files:[fileURLToPath(new URL('./demo-note.txt',import.meta.url))]});
   await js("document.querySelector('#knowledge-body [name=approve]').checked=true;document.querySelector('#knowledge-body form:has([type=file])').requestSubmit()");
   await until("document.querySelector('#knowledge-body').textContent.includes('demo-note.txt')");
-  const sourceSeed = await cmd('Runtime.evaluate',{expression:`(async()=>{
-    const result = await fetch('/api/v1/kb/upload',{method:'POST',headers:{
-      'Content-Type':'application/json','X-MY-Agent':'1'
-    },body:JSON.stringify({name:'association-fixture.py',content:btoa('def receipt(x):\\n    return x + 19\\n'),approve:true,share:false})});
-    return result.status;
-  })()`,awaitPromise:true,returnByValue:true});
-  assert.equal(sourceSeed.result.value,201);
-  await navigate('chat');
-  await navigate('knowledge');
-  await until("document.querySelector('#knowledge-body').textContent.includes('association-fixture.py')");
-  await expand('Set optional source association','#knowledge-body');
-  const bindingForm='#knowledge-body form:has([name=edition])';
-  await submit(bindingForm,{project:'workshop-fixture',edition:'edition-one',path:'src/fixture.py'});
-  assert(await js("document.querySelector('#knowledge-body form:has([name=edition]) [name=approve]').validity.valueMissing"));
-  await submit(bindingForm,{approve:true});
-  await until("document.querySelector('#knowledge-body').textContent.includes('workshop-fixture · edition-one · src/fixture.py')");
-  await expand('Review source association','#knowledge-body');
-  await submit(bindingForm,{edition:'edition-two',approve:true});
-  await until("document.querySelector('#knowledge-body').textContent.includes('workshop-fixture · edition-two · src/fixture.py')");
-  await expand('Review source association','#knowledge-body');
-  const oldConfirm = await js('window.qaOriginalConfirm = window.confirm; window.confirm=()=>true; true');
-  assert.equal(oldConfirm,true);
-  await action('Remove association','#knowledge-body');
-  await js('window.confirm=window.qaOriginalConfirm; delete window.qaOriginalConfirm; true');
-  await until("document.querySelector('#knowledge-body').textContent.includes('Set optional source association')");
-  assert(await js("[...document.querySelectorAll('#knowledge-body article')].some(el=>el.textContent.includes('association-fixture.py') && el.textContent.includes('Local search only'))"));
-  console.log('NOVA-III source association UI: explicit approval, create, review, correct and remove; local-only preserved');
-
-
   await expand('Technical and security knowledge packs','#knowledge-body');
   await until("!!document.querySelector('#knowledge-body [name=pack]')");
   await submit('#knowledge-body form:has([name=pack])',{pack:'api-resource-limits'});
