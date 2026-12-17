@@ -69,7 +69,7 @@ TITAN II tracks original mapped code line edges separately from line numbers and
 
 Gemini is the server default when `MY_AGENT_PROVIDER` is unset. Set `MY_AGENT_PROVIDER=Gemini` to select it explicitly. The owner supplies `GEMINI_API_KEY` privately to the backend process. `MY_AGENT_MODEL` defaults to `gemini-2.5-flash` for Gemini. Restart after changing server configuration. See [Gemini setup](GEMINI.md).
 
-OpenAI is separately opt-in; see the [adapter contract](SORA_PROVIDER_ROUTING.md#optional-openai-adapter). No API key is needed for offline verification.
+OpenAI and Anthropic are separately opt-in. See the [controlled paid-provider activation guide](SORA_PAID_PROVIDER_ACTIVATION.md). No API key or live call is needed for offline verification. The managed VPS preflight remains Gemini-only. Select **Offline** for local commands without provider transmission.
 
 The chat header lets the owner switch between configured providers and models. The selection is held in memory and resets to the server configuration on restart. See [provider recommendations and budgets](SORA_PROVIDER_ROUTING.md) for the optional local preview and model profile limits.
 
@@ -261,3 +261,10 @@ disagree on a recognized subject and unit, so a quote cannot evade conflict
 detection by dropping its subject. Nonconflicting scalar quotes still work.
 Preserve the original failed multi-section research holdout and full-quote
 controls. This is extraction validation, not live-provider evaluation.
+
+### ORBIT offline verification
+Run `python -m pytest -q tests/test_orbit_provider.py tests/test_orbit_routes.py tests/test_orbit_workflows.py tests/test_orbit_cost.py`
+in a synthetic state and secret-free process. The practical corpus tests
+admission, model envelope, cited output and storage; its answer references are
+not a live model-quality score. Deployment, owner installation, live usage and
+managed startup changes remain separate gates.

@@ -47,26 +47,17 @@ budget; the numbers do **not** describe Gemini’s published limits or free tier
 
 ## Optional OpenAI adapter
 
-OpenAI is disabled by default, even if an OpenAI credential is present. For a
-later owner-approved setup, enable it only after verifying no-cost API usage
-for the chosen project. All three process settings are required:
-
-| Setting | Purpose |
-| --- | --- |
-| `SORA_OPENAI_FREE_CONFIRMED=yes` | Explicit opt-in and owner confirmation of no-cost usage. SORA cannot verify account-wide spend or remaining credits. |
-| `SORA_OPENAI_MODEL` | An exact Chat Completions model ID compatible with text streaming and developer messages. There is no default model. |
-| `OPENAI_API_KEY` | Owner-managed credential supplied through the private process environment, never the browser, chat, logs, or Git. |
-
-Restart the ordinary SORA server after configuration. Choose OpenAI manually
-in the existing provider picker, or set `MY_AGENT_PROVIDER=OpenAI` to make it
-the startup selection. Gemini and Groq settings remain independent. If OpenAI
-is selected but incomplete or disabled, local workflows still work; SORA does
-not select another provider. The supplied managed VPS preflight remains
-Gemini-only. This change does not deploy or reconfigure that service.
+OpenAI is disabled by default, even if a credential is present. A later
+owner-approved setup can use explicit paid mode, or the pre-existing
+owner-confirmed no-cost configuration, but not both together. See
+[ORBIT provider activation](SORA_PAID_PROVIDER_ACTIVATION.md#openai) for
+confirmation, exact model, server-only key, supported schema, local request
+caps and activation gates. NO provider selection, setup or readiness check
+automatically sends a request. Gemini and Groq remain independent.
 
 The adapter posts only to `https://api.openai.com/v1/chat/completions` and
-ignores endpoint overrides. It uses text SSE, developer messages for SORA's
-system instructions, `store: false`, `max_completion_tokens`, and the final
+ignores endpoint overrides. It uses text SSE, the configured instruction role and output-cap field,
+`store: false`, and the final
 usage chunk when available. It does not send tools, follow redirects, or
 require the OpenAI SDK. `store: false` is not a claim of zero provider
 retention. Review applicable OpenAI data controls before sharing context.
@@ -88,9 +79,9 @@ streams is unknown, not zero.
 Vision is disabled even when OpenAI text chat works. Add `"vision"` to the
 capabilities of an exact OpenAI model profile only after confirming that the
 model supports [Chat Completions image input and low-detail mode](https://developers.openai.com/api/docs/guides/images-vision?api-mode=chat)
-and that the approved project can use it without cost. Never add this capability
+and that the owner has approved the exact project and any applicable spending. Never add this capability
 for Gemini or GroqCloud. It is not a general chat attachment or automatic routing
-option. The existing free-use opt-in and explicit manual selection still apply.
+option. Explicit configuration and manual selection still apply.
 
 The [artifact endpoint](SORA_BACKEND.md#controlled-artifact-review-owner-api)
 requires new workspace-, digest-, provider- and model-bound approval on every

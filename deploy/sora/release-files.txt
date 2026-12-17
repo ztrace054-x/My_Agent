@@ -209,6 +209,7 @@ docs/SORA_KNOWLEDGE_PACKS.md
 docs/SORA_OPERATIONS.md
 docs/SORA_OWNER_AUTH.md
 docs/SORA_PRODUCTION_ACCEPTANCE.md
+docs/SORA_PAID_PROVIDER_ACTIVATION.md
 docs/SORA_PROVIDER_ROUTING.md
 docs/SORA_PUBLIC_INTELLIGENCE.md
 docs/SORA_RELEASE_ACCEPTANCE.md
@@ -223,6 +224,7 @@ docs/SORA_VULNERABILITY_INTELLIGENCE.md
 requirements-linux-cp312.lock
 requirements.txt
 scripts/check_committed_secrets.py
+scripts/orbit_cost_estimate.py
 web/build.mjs
 web/dist/app.js
 web/dist/hind-siliguri-400.woff2.b64
