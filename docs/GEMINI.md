@@ -67,3 +67,14 @@ use one synthetic request in a fresh chat and record HTTP status, elapsed
 time, finish reason, whether usage and the final marker arrived, and any
 storage error. Keep bodies, headers, credentials and private history out of
 the record. Stop after that attempt.
+
+### Restricted evaluation
+
+The Gemini live evaluation stays blocked. The offline compatibility gate
+rejects duplicate keys, blank message text and non-Boolean usage flags.
+The [model deprecation notice](https://aistudio.google.com/docs/deprecations#gemini-2.5-flash-models)
+documents redirection of the default alias starting December 1, 2026.
+No serving revision or billable bound follows from a model string.
+`scripts/gemini_accounting.py` is a sequential mock rehearsal with a
+fictional native model. It has no registered route, network implementation,
+credentials or CLI. Native counts cannot authorize compatibility calls.

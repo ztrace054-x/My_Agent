@@ -193,7 +193,8 @@ class Memory:
             return scope
         # Match exact natural names of known projects against bounded spans
         # from the owner request. A single generic word needs "project".
-        tokens = list(word_tokens(query.casefold()))[:64]
+        all_tokens = list(word_tokens(query.casefold()))
+        tokens = all_tokens[:64]
         names = {"-".join(tokens[i:i + width]) for i in range(len(tokens))
                  for width in range(2, min(5, len(tokens) - i) + 1)}
         names.update(tokens[i + 1] for i, token in enumerate(tokens[:-1]) if token == "project")
@@ -201,7 +202,7 @@ class Memory:
             names.update(tokens)
         names.update(re.findall(r"\b([a-z0-9]+)[’']s\b", query.casefold()))
         names = sorted(name for name in names if IDENT.fullmatch(name))
-        if not names:
+        if not names and len(all_tokens) <= 64:
             return ""
         marks = ",".join("?" for _ in names)
         with self.tx(False) as db:
@@ -209,6 +210,23 @@ class Memory:
                 f"SELECT DISTINCT project FROM owner_memories WHERE owner=? AND project IN ({marks})",
                 (self.owner, *names),
             )}
+            if len(all_tokens) > len(tokens):
+                # Keep the original admission window. Later mentions can veto
+                # selection, never grant access to additional project records.
+                known = db.execute(
+                    "SELECT DISTINCT project FROM owner_memories WHERE owner=? AND project!='' LIMIT 65",
+                    (self.owner,),
+                ).fetchall()
+                if len(known) > 64:
+                    return None
+                tail = " " + " ".join(all_tokens[60:]) + " "
+                for (project,) in known:
+                    parts = project.split("-")
+                    if project in scopes or len(parts) > 5:
+                        continue
+                    phrase = " ".join(parts) if len(parts) > 1 else "project " + project
+                    if " " + phrase + " " in tail:
+                        return None
         return next(iter(scopes)) if len(scopes) == 1 else None if scopes else ""
 
     def list(self):

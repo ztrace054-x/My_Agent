@@ -52,6 +52,7 @@ app/conversation/security_workspaces.py
 app/conversation/server.py
 app/conversation/skill_execution.py
 app/conversation/skills.py
+app/conversation/source_links.py
 app/conversation/store.py
 app/conversation/task_language.py
 app/conversation/task_planner.py

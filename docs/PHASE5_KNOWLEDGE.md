@@ -80,3 +80,23 @@ dependencies. The evidence is labeled as an explicit name match with
 unverified linkage. If it is missing or ambiguous, look up the exact
 helper separately. Local search and general relevance thresholds do not
 change; no new data is shared.
+
+### Caller-only source lookup
+
+Compact `/kb invoice` can add one static reference when one primary source
+survives packing. The caller must directly return the result of a single
+named call. A separate file requires an explicit relative import, the
+exact indexed sibling path and a matching nonempty version supplied at
+approved ingestion. Use `from .maths import twice` in Python or a named
+import from `"./maths.js"` or `"./maths.ts"` with the matching suffix.
+Aliases are supported. Both records must already be shared. Same-file
+calls can use an upload. Separate uploads have no shared project binding.
+
+Only complete ASCII modules of at most two intact indexed chunks are
+considered. The Python subset uses the AST. JS and TS accept a small
+whole-module grammar with single-line functions and explicit semicolons.
+There is no loader, path discovery, recursion into imports or execution.
+A matching source declaration cannot establish runtime module resolution.
+Unsupported cases retain the ordinary evidence and carry an unresolved
+notice when space permits. Naming both identifiers still requests the
+separate explicit-name lookup. Missing evidence never authorizes guessing.

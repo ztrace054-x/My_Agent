@@ -10,7 +10,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import knowledge_packs
+from . import knowledge_packs, source_links
 from .memory import stamp, words
 from .documents import FORMATS, LINE_MAPPED_CODE, MAX_TEXT, extract
 from .retrieval import (CANDIDATES, SOURCE_PREFIX, SOURCE_SUFFIX, applicability_spans, compact_evidence, compact_span, configured,
@@ -669,6 +669,21 @@ class Knowledge:
                                    "relation": "Explicit name match; linkage not verified"}
                     if json_bytes([*data, extra]) <= budget:
                         data.append(extra)
+        if (compact and not bundled_only and len(data) == 1 and re.fullmatch(IDENTIFIER, query.strip())
+                and "." + data[0]["format"] in DECLARATION and "source_line_start" in data[0]):
+            anchor = data[0]
+            with self.tx(False) as db:
+                match = source_links.resolve(db, anchor, query.strip())
+            status = source_links.UNRESOLVED
+            if match and match["chunk_id"] == anchor["chunk_id"]:
+                if match["body"] == anchor["body"]:
+                    status = match["relation"]
+            elif match and len(data) < limit:
+                extra = match | {"citation": "K2"}
+                if json_bytes([anchor, extra]) <= budget:
+                    data.append(extra)
+            if len(data) == 1 and json_bytes([anchor | {"relation": status}]) <= budget:
+                anchor["relation"] = status
         payload = json.dumps(data, ensure_ascii=False)
         logging.getLogger(__name__).info("Knowledge lookup chunks=%d bytes=%d elapsed_ms=%.3f",
                                         len(data), len(payload.encode("utf-8")),

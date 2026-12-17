@@ -240,3 +240,11 @@ remains fail-closed: the compatibility endpoint has no verified conservative
 offline accounting method for the supported request, and a wire alias alone
 does not identify the serving model. Confirm serving identity and accounting
 before proposing a separately authorized live pilot.
+
+NOVA II is a local review candidate on NOVA I. Verify the source-link,
+memory relevance and Gemini accounting tests with the full offline release
+gates. Long natural-language queries can veto Memory selection when the
+tail names another known project. The first 64 tokens remain the bounded
+phrase selection window. A project inventory over 64 fails closed for
+this tail check. Explicit scope still takes precedence. No schema change.
+No permission for live evaluation, publication, merge or installation.

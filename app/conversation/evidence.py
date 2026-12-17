@@ -4,6 +4,7 @@ import re
 import unicodedata
 from decimal import Decimal
 
+from . import source_links
 from .documents import LINE_MAPPED_CODE
 from .retrieval import SOURCE_PREFIX, SOURCE_SUFFIX, applicability_spans
 
@@ -169,6 +170,9 @@ def evidence_answer(raw, knowledge, *, check_numeric_conflicts=False):
                           or (edges & SOURCE_SUFFIX and "\n" not in source["body"][start + len(quote):])):
                         provenance += " · partial original source line at excerpt boundary"
                 provenance += f" · SHA-256 {source['source_sha256']}"
+            if is_code and source.get("relation") in (
+                    source_links.UNRESOLVED, source_links.LOCAL, source_links.SIBLING):
+                provenance += " · " + source["relation"]
             if web:
                 provenance = name
             if source["url"]:
