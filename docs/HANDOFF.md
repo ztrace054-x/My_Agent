@@ -254,3 +254,9 @@ recovers a bounded immediate owner correction after oversized history, and
 supports optional owner-approved source IDs on uploaded code. Metadata is
 additive and never grants sharing. Keep NOVA II as an exact comparison and
 rollback rehearsal input. No live Gemini calls are authorized or validated.
+
+NOVA IV verifies the integrated release directly against TITAN. Evidence
+validation now rejects clipped plain scalar facts in local conflict-checked
+answers so a quote cannot evade conflict detection by dropping its subject.
+Preserve the original failed multi-section research holdout and full-quote
+controls. This is extraction validation, not live-provider evaluation.

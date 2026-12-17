@@ -35,7 +35,7 @@ def numeric_value(value):
     return Decimal(value.replace("−", "-"))
 
 
-def contains_excerpt(body, quote, *, whole_ranges=False, whole_code_lines=False):
+def contains_excerpt(body, quote, *, whole_ranges=False, whole_code_lines=False, whole_facts=False):
     if not quote:
         return False
 
@@ -46,6 +46,18 @@ def contains_excerpt(body, quote, *, whole_ranges=False, whole_code_lines=False)
     end_word = word_character(quote[-1])
     spans = NUMERIC_SPAN.finditer(body) if whole_ranges and any(c.isdecimal() for c in quote) else iter(())
     span = next(spans, None)
+    # A bare scalar fragment ("52 crates") omits the subject needed to
+    # detect another approved source asserting a different value.
+    fact_spans = ()
+    if whole_facts and any(c.isdecimal() for c in quote):
+        offset, bounds = 0, []
+        for part in body.split("\n\n"):
+            text = part.strip()
+            if text.endswith(".") and NUMERIC_FACT.fullmatch(text):
+                mark = offset + len(part) - len(part.lstrip())
+                bounds.append((mark, mark + len(text)))
+            offset += len(part) + 2
+        fact_spans = tuple(bounds)
     start = body.find(quote)
     while start != -1:
         end = start + len(quote)
@@ -57,7 +69,11 @@ def contains_excerpt(body, quote, *, whole_ranges=False, whole_code_lines=False)
             line_aligned = (start == 0 or body[start - 1] == "\n") and not body[
                 end:newline if newline != -1 else len(body)
             ].strip()
-        if (line_aligned and (not start_word or start == 0 or not word_character(body[start - 1]))
+        complete_facts = not any(
+            left < end and start < right and not (start <= left and right <= end)
+            for left, right in fact_spans
+        )
+        if (line_aligned and complete_facts and (not start_word or start == 0 or not word_character(body[start - 1]))
                 and (not end_word or end == len(body) or not word_character(body[end]))):
             # Reject a clipped range endpoint or a quote that drops a sign.
             # A separate intact occurrence can still support this quotation.
@@ -128,7 +144,9 @@ def evidence_answer(raw, knowledge, *, check_numeric_conflicts=False):
             quote = item["quote"].strip("\r\n") if is_code else item["quote"].strip()
             if not quote.strip() or not contains_excerpt(
                     source["body"], quote, whole_ranges=True,
-                    whole_code_lines=is_code and "source_line_start" in source):
+                    whole_code_lines=is_code and "source_line_start" in source,
+                    whole_facts=check_numeric_conflicts and not (external or is_code)
+                    and "excerpt_start" not in source):
                 return INSUFFICIENT
             cites_external |= external
             conditions = ()
