@@ -188,9 +188,9 @@ class Store:
             db.execute("INSERT INTO events(message,event,time) VALUES(?,?,?)",(mid,"started",now()))
             return mid, True
 
-    def context(self,cid,request):
+    def context(self,cid,request, *, overflow=None):
         with self.tx(False) as db:
-            rows = db.execute("""SELECT m.id,m.time,m.role,m.text FROM messages m WHERE m.chat=? AND m.state='completed'
+            rows = db.execute("""SELECT m.id,m.time,m.role,m.text,m.request FROM messages m WHERE m.chat=? AND m.state='completed'
                 AND (m.request=? OR EXISTS (SELECT 1 FROM messages a WHERE a.chat=m.chat AND
                 a.request=m.request AND a.role='assistant' AND a.state='completed'))
                 ORDER BY seq DESC LIMIT 31""",(cid,request))
@@ -199,8 +199,19 @@ class Store:
             for r in rows:
                 size += len(r["text"])
                 if size > 48000:
+                    # Only the directly preceding completed turn can supply a
+                    # repair. Keep it separate from normal routing and history.
+                    if overflow is not None and len(history) in {1, 2}:
+                        owner = next(rows, None) if r["role"] == "assistant" and len(history) == 1 else r
+                        if (owner is not None and owner["role"] == "user"
+                                and owner["request"] == (r["request"] if len(history) == 1 else prior_request)
+                                and owner["request"] != request and len(owner["text"]) <= 280
+                                and (len(history) == 1 and r["role"] == "assistant"
+                                     or len(history) == 2 and history[-1]["role"] == "assistant")):
+                            overflow.append({k: owner[k] for k in ("id", "time", "role", "text")})
                     break
-                history.append(dict(r))
+                prior_request = r["request"]
+                history.append({k: r[k] for k in ("id", "time", "role", "text")})
             history.reverse()
             if history and history[0]["role"] == "assistant":
                 history.pop(0)
