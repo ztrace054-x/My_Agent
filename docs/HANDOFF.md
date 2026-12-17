@@ -256,7 +256,8 @@ additive and never grants sharing. Keep NOVA II as an exact comparison and
 rollback rehearsal input. No live Gemini calls are authorized or validated.
 
 NOVA IV verifies the integrated release directly against TITAN. Evidence
-validation now rejects clipped plain scalar facts in local conflict-checked
-answers so a quote cannot evade conflict detection by dropping its subject.
+validation now rejects clipped plain scalar facts when currently supplied local sources
+disagree on a recognized subject and unit, so a quote cannot evade conflict
+detection by dropping its subject. Nonconflicting scalar quotes still work.
 Preserve the original failed multi-section research holdout and full-quote
 controls. This is extraction validation, not live-provider evaluation.

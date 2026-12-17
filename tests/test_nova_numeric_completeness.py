@@ -25,3 +25,7 @@ def test_full_numeric_conflict_arbitrates_only_with_both_sources():
 
 def test_complete_uncontested_paragraph_still_renders():
     assert FIRST in build(FIRST)
+
+
+def test_uncontested_numeric_fragment_retains_existing_behavior():
+    assert "> 52 crates." in build("52 crates.")

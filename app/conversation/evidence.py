@@ -35,7 +35,7 @@ def numeric_value(value):
     return Decimal(value.replace("−", "-"))
 
 
-def contains_excerpt(body, quote, *, whole_ranges=False, whole_code_lines=False, whole_facts=False):
+def contains_excerpt(body, quote, *, whole_ranges=False, whole_code_lines=False, whole_fact_keys=()):
     if not quote:
         return False
 
@@ -49,11 +49,13 @@ def contains_excerpt(body, quote, *, whole_ranges=False, whole_code_lines=False,
     # A bare scalar fragment ("52 crates") omits the subject needed to
     # detect another approved source asserting a different value.
     fact_spans = ()
-    if whole_facts and any(c.isdecimal() for c in quote):
+    if whole_fact_keys and any(c.isdecimal() for c in quote):
         offset, bounds = 0, []
         for part in body.split("\n\n"):
             text = part.strip()
-            if text.endswith(".") and NUMERIC_FACT.fullmatch(text):
+            fact = NUMERIC_FACT.fullmatch(text)
+            if (fact and text.endswith(".")
+                    and (fact[1].casefold(), fact[3].casefold()) in whole_fact_keys):
                 mark = offset + len(part) - len(part.lstrip())
                 bounds.append((mark, mark + len(text)))
             offset += len(part) + 2
@@ -113,6 +115,15 @@ def unrepresented_numeric_conflict(sources, quoted):
         for doc, key, value, _ in facts)
 
 
+def conflicting_scalar_keys(sources):
+    by_key = {}
+    for source in sources.values():
+        for _, key, value in standalone_numeric(source):
+            by_key.setdefault(key, set()).add((source["document"], value))
+    return {key for key, rows in by_key.items()
+            if len({doc for doc, _ in rows}) > 1 and len({value for _, value in rows}) > 1}
+
+
 def knowledge_answer(raw, knowledge):
     """Validate a local /kb answer and abstain on unaddressed numeric conflicts."""
     return evidence_answer(raw, knowledge, check_numeric_conflicts=True)
@@ -134,6 +145,7 @@ def evidence_answer(raw, knowledge, *, check_numeric_conflicts=False):
         numeric = {}
         quoted = set()
         applicability, selected_excerpts = {}, {}
+        conflict_keys = conflicting_scalar_keys(sources) if check_numeric_conflicts else ()
         for item in passages:
             citation = item["citation"]
             source = sources[citation]
@@ -145,8 +157,8 @@ def evidence_answer(raw, knowledge, *, check_numeric_conflicts=False):
             if not quote.strip() or not contains_excerpt(
                     source["body"], quote, whole_ranges=True,
                     whole_code_lines=is_code and "source_line_start" in source,
-                    whole_facts=check_numeric_conflicts and not (external or is_code)
-                    and "excerpt_start" not in source):
+                    whole_fact_keys=conflict_keys if not (external or is_code)
+                    and "excerpt_start" not in source else ()):
                 return INSUFFICIENT
             cites_external |= external
             conditions = ()
