@@ -120,7 +120,9 @@ class Store:
     def _publish(self, timeout):
         if not self._publication.acquire(timeout=timeout):
             event("sqlite_contention", "storage", level=logging.WARNING, stage="publication")
-            raise sqlite3.OperationalError("database is locked")
+            error = sqlite3.OperationalError("database is locked")
+            error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+            raise error
         try:
             yield
         finally:
