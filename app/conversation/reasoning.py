@@ -539,6 +539,33 @@ def unique_records(packet):
     return json.dumps(list(unique.values()), ensure_ascii=False, separators=(",", ":"))
 
 
+def _compact_prose(text):
+    """Keep one verbatim copy of a plain sentence repeated at least three times.
+
+    Only a repeated suffix of an older answer is eligible. No code, markup,
+    numbers inside the repeated unit, citations, lists or multi-line evidence.
+    """
+    if (not 256 <= len(text) <= 32768
+            or not re.fullmatch(r"[A-Za-z0-9 ,।.\u0980-\u09ff]+", text)):
+        return text
+    body = text.rstrip(" ")
+    if not body.endswith((".", "।")):
+        return text
+    end = body[-1] + " "
+    sentence = body.rpartition(end)[2]
+    if not 48 <= len(sentence) <= 512 or any(c.isdigit() for c in sentence):
+        return text
+    unit = sentence + " "
+    # Match against the original boundary, including a distinct version prefix.
+    start = len(body) - len(sentence)
+    while start >= len(unit) and body.startswith(unit, start - len(unit)):
+        start -= len(unit)
+    if (len(body) - start + 1 < 3 * len(unit)
+            or (start and body[start - 1] != " ")):
+        return text
+    return body[:start] + sentence + text[len(body):]
+
+
 def assemble(history, plan, *, memory="", knowledge="", references=(), budget,
              estimated_token_budget=None):
     # Explicit planning estimate only. The byte budget remains independently binding.
@@ -594,6 +621,10 @@ def assemble(history, plan, *, memory="", knowledge="", references=(), budget,
         if (compact and age >= 2 and len(group) == 2 and len(identity[-1][1]) >= 256
                 and identity[-1] in retained_answers):
             group = group[:1]
+        elif (compact and age >= 2 and len(group) == 2 and plan.kind in {"coding", "debugging"}
+              and plan.domain == "software-engineering" and prior[group[1]]["role"] == "assistant"):
+            answer = prior[group[1]]
+            prior[group[1]] = dict(answer, content=_compact_prose(answer["content"]))
         size = sum(message_bytes(prior[i]) for i in group)
         if used + size > budget:
             # A self-contained engineering request can reuse a short,

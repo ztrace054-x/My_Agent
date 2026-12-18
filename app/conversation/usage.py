@@ -73,7 +73,11 @@ class Attempt:
 
     def observe(self, packet):
         usage = packet.get("usage")
-        if self._usage_invalid or not isinstance(usage, dict):
+        if self._usage_invalid or usage is None:
+            return
+        if not isinstance(usage, dict):
+            self._usage_invalid = bool(self.tokens)
+            self.tokens.clear()
             return
         values = {key: usage[key] for key in _COUNTS if usage.get(key) is not None}
         for group, names in (
@@ -82,8 +86,12 @@ class Attempt:
             ("completion_tokens_details", (("reasoning_tokens", "thinking_tokens"),)),
         ):
             details = usage.get(group)
-            if not isinstance(details, dict):
+            if details is None:
                 continue
+            if not isinstance(details, dict):
+                self._usage_invalid = bool(self.tokens)
+                self.tokens.clear()
+                return
             for source, target in names:
                 new = details.get(source)
                 if new is not None:

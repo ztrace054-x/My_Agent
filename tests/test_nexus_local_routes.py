@@ -46,6 +46,7 @@ def test_approved_local_flow_and_reuse(service):
     assert post(req, cookie, "execute", request | {"approve": False})[0] == 400
     status, replay = post(req, cookie, "execute", request | {"approve": "reuse"})
     assert status == 200 and replay["authorization_reused"] and replay["outputs"] == {}
+    assert replay["state"] == "completed" and replay["result_available"] is False
     assert set(replay["reused"]) == set(result["receipts"]) and replay["receipts"] == result["receipts"]
     assert post(req, cookie, "revoke", identity)[0] == 200
     assert post(req, cookie, "execute", request | {"approve": True})[0] == 403

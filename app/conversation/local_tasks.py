@@ -10,13 +10,15 @@ from dataclasses import dataclass, field
 from hashlib import sha256
 import json
 import re
+import sqlite3
 from time import time
 from types import MappingProxyType
 from typing import Callable
 
-from . import documents, public_intelligence as public, skill_execution, vulnerability_records
+from . import calculator, documents, public_intelligence as public, skill_execution, vulnerability_records
 from .artifact_adapters import json_document, parse_artifact, MAX_ARTIFACT_BYTES
 from .nexus_tools import calculator_scope, csv_scope, ToolRun, ToolRejected
+from .operations import event
 from .store import Problem
 from .workspace_tools import file_sha256, valid_path
 
@@ -139,6 +141,115 @@ def github_input(step):
     return public.github_target({"repository": step.resource, "commit": commit, "path": path})
 
 
+# A private caller supplies snapshots or exact document IDs. Only the request
+# selects operations. Neither an attachment nor a retrieved row is parsed as a plan.
+_SOURCE = re.compile(r"[\w-]{1,96}\.(?:md|csv|json)")
+_FIELD = r"([\w\u0980-\u09ff-]{1,120})"
+_READS = (
+    (r"(?:summarize csv|সিএসভি সারাংশ) " + _FIELD, "csv_statistics", ".csv"),
+    (r"(?:extract json|জেসন থেকে) " + _FIELD, "json", ".json"),
+    (r"compare documents|নথি তুলনা", "markdown", ".md"),
+    (r"review assessments|প্রতিবেদন পর্যালোচনা", "assessment", ".csv"),
+)
+
+
+def _plan_steps(request, sources, project, documents):
+    if (type(request) is not str or len(request) > 512 or not request.isprintable()
+            or type(sources) is not tuple or len(sources) > 7
+            or type(documents) is not tuple or len(documents) > 6):
+        raise ValueError("invalid_arguments")
+    goal, _, style = request.rpartition(" as ")
+    if style not in {"json", "markdown"}:
+        raise ValueError("unsupported_deliverable")
+    steps = []
+    brief = re.fullmatch(r"(?:compare memory and knowledge|স্মৃতি ও নথি তুলনা) (.{1,120})", goal)
+    if brief:
+        if (sources or not documents or any(type(d) is not str or not NAME.fullmatch(d)
+                                            for d in documents) or len(set(documents)) != len(documents)):
+            raise ValueError("invalid_documents")
+        query = brief[1].strip()
+        steps.append(Step("owner", "memory", project, query))
+        steps.extend(Step(f"doc{i}", "knowledge", doc, query) for i, doc in enumerate(documents))
+    elif documents:
+        raise ValueError("unexpected_documents")
+    elif (expression := calculator.expression(goal)) and calculator.SCALAR.fullmatch(expression):
+        if sources:
+            raise ValueError("unexpected_sources")
+        steps.append(Step("answer", "calculate", "input", expression))
+    else:
+        for pattern, tool, suffix in _READS:
+            match = re.fullmatch(pattern, goal, re.I)
+            if match:
+                break
+        else:
+            raise ValueError("unsupported_deliverable")
+        if len(sources) < (2 if tool == "markdown" else 1):
+            raise ValueError("missing_sources")
+        names = set()
+        for i, source in enumerate(sources):
+            if type(source) is not tuple or len(source) != 2:
+                raise ValueError("invalid_source")
+            name, raw = source
+            if (type(name) is not str or not _SOURCE.fullmatch(name)
+                    or not name.endswith(suffix) or name.casefold() in names):
+                raise ValueError("invalid_source")
+            names.add(name.casefold())
+            steps.append(Step(f"read{i}", tool, name, match[1] if match.groups() else "", raw))
+    steps.append(Step("summary", "report", "local", style, needs=tuple(s.key for s in steps)))
+    return tuple(steps)
+
+
+# Compare only explicit, single-line scalar assignments. Keep the original
+# spellings in sources. Never infer equivalence of units or unrelated fields.
+_FACT = re.compile(r"(?:(correction|সংশোধন)[: ]+)?([\w\u0980-\u09ff-]{1,64})"
+                   r"\s*[:=]\s*([-+]?[0-9০-৯]{1,32}(?:\.[0-9০-৯]{1,18})?)", re.I)
+
+
+def _compare(sources):
+    facts = {}
+    evidence = set()
+    corrections = {}
+    for key, source in sources.items():
+        result, tool = source["result"], source["tool"]
+        if tool == "memory":
+            rows = ((r["content"], r["id"], r["updated"]) for r in result["records"])
+        elif tool == "knowledge":
+            rows = ((r["body"], r["chunk_id"], None) for r in result["chunks"])
+        elif tool in {"documentation", "markdown"}:
+            rows = [(result["text"], source["source"], None)]
+        else:
+            continue
+        evidence.add(key)
+        for text, ref, updated in rows:
+            for line in text.splitlines():
+                match = _FACT.fullmatch(line.strip())
+                if not match:
+                    continue
+                marker, field, number = match.groups()
+                number = number.translate(calculator.TRANSLATE)
+                integer, _, fraction = number.partition(".")
+                normalized = str(abs(int(integer))) + ("." + fraction.rstrip("0")).rstrip(".")
+                number = ("-" if integer.startswith("-") and normalized != "0" else "") + normalized
+                values = facts.setdefault(field, {})
+                values.setdefault(number, set()).add((key, ref))
+                if updated and marker:
+                    corrections.setdefault(field, {}).setdefault(updated, set()).add(number)
+    if len(evidence) < 2:
+        return {}
+    comparison = {}
+    for field, values in facts.items():
+        missing = evidence - {k for refs in values.values() for k, _ in refs}
+        item = {"status": "conflict" if len(values) > 1 else "incomplete" if missing else "agreement",
+                "values": {v: [list(ref) for ref in sorted(refs)] for v, refs in values.items()}, "missing": sorted(missing)}
+        if field in corrections:
+            by_date = corrections[field]
+            latest = by_date[max(by_date)]
+            if len(latest) == 1:
+                item["owner_correction"] = next(iter(latest))
+        comparison[field] = item
+    return comparison
+
+
 def report(inputs, style):
     observations = {}
     sources = {}
@@ -154,6 +265,8 @@ def report(inputs, style):
                  "remediation": "Owner review required. Confirm applicability and record remediation evidence."}
                 for row, refs in observations.items()]
     result = {"sources": sources, "findings": findings}
+    if scalars := _compare(sources):
+        result["facts"] = scalars
     if {"memory", "knowledge"} <= {v["tool"] for v in sources.values()}:
         result["review"] = ("Review possible conflicts. Apply current owner corrections first. "
                             "Document excerpts remain evidence of their cited revision.")
@@ -164,6 +277,11 @@ def report(inputs, style):
         shared = set.intersection(*lines)
         result["comparison"] = {url: sorted(set(text.splitlines()) - shared)
                                 for url, text in documents_by_url.items()}
+    markdown = {key: set(v["result"]["text"].splitlines()) for key, v in sources.items()
+                if v["tool"] == "markdown"}
+    if len(markdown) >= 2:
+        common = set.intersection(*markdown.values())
+        result["differences"] = {key: sorted(lines - common) for key, lines in markdown.items()}
     if style == "json":
         return result
     # Treat supplied text as inert data even if it includes Markdown fences.
@@ -171,10 +289,45 @@ def report(inputs, style):
         "    " + line for line in json.dumps(result, indent=2, ensure_ascii=False).splitlines())}
 
 
+# Explicit allowlist for one reconstruction per read on authorized resume.
+# Future tools, dynamic reads and side effects must never inherit this policy.
+_REBUILD = frozenset({"calculate", "csv_statistics", "json", "sha256", "markdown",
+                      "assessment", "kev", "documentation", "github-repo", "github-source", "report"})
+
+
+def _contention(exc):
+    return (getattr(exc, "sqlite_errorcode", 0) & 255) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+
+
+def _receipts(row, plan, fingerprint):
+    """A committed prefix is required even for a digest-only replay."""
+    try:
+        records = json.loads(row["receipts"])
+    except (ValueError, RecursionError):
+        raise ToolRejected("invalid_receipts") from None
+    if (type(records) is not dict or len(records) > len(plan.steps)
+            or (row["state"] == "completed" and len(records) != len(plan.steps))):
+        raise ToolRejected("invalid_receipts")
+    for step in plan.steps[:len(records)]:
+        entry = records.get(step.key)
+        if (type(entry) is not dict or set(entry) != {"tool", "operation", "digest"}
+                or entry["tool"] != step.tool or type(entry["digest"]) is not str
+                or not re.fullmatch("[a-f0-9]{64}", entry["digest"])
+                or entry["operation"] != digest(encode([fingerprint, step.key]))):
+            raise ToolRejected("invalid_receipts")
+    return records
+
+
 class LocalTasks:
     def __init__(self, store, memory, knowledge, *, workspace=None):
         self.store, self.memory, self.knowledge = store, memory, knowledge
         self.workspace = workspace
+
+    def plan_request(self, project, task, request, *, sources=(), documents=()):
+        """Compile a local deliverable without I/O, approval or provider fallback."""
+        plan = Plan(self.memory.owner, project, task, _plan_steps(request, sources, project, documents))
+        validate(plan)
+        return plan
 
     def _execute(self, plan, step, inputs, check):
         name, raw, arg, resource = step.tool, step.raw, step.parameter, step.resource
@@ -185,9 +338,15 @@ class LocalTasks:
         if name == "sha256":
             return file_sha256(raw, resource)
         if name == "json":
-            return {"field": arg, "value": json_document(raw.decode())[arg]}
+            obj = json_document(raw.decode())
+            if type(obj) is not dict or arg not in obj:
+                raise ToolRejected("missing_field")
+            return {"field": arg, "value": obj[arg]}
         if name in {"markdown", "documentation", "pdf"}:
-            return {"text": documents.extract(raw, ".pdf" if name == "pdf" else ".md")}
+            text = documents.extract(raw, ".pdf" if name == "pdf" else ".md")
+            if not text.strip():
+                raise ToolRejected("missing_evidence")
+            return {"text": text}
         if name in {"inspect-source", "file-sha256"}:
             if not self.workspace:
                 raise PermissionError("workspace_unavailable")
@@ -217,7 +376,15 @@ class LocalTasks:
         if name == "memory":
             if self.memory.owner != plan.owner:
                 raise PermissionError("owner_mismatch")
-            rows = self.memory.search(arg, plan.project, exclude_planning=True)
+            rows = self.memory.search(arg, plan.project, limit=20, exclude_planning=True)
+            if not rows:
+                raise ToolRejected("missing_evidence")
+            corrections = [r for r in rows if re.match(
+                r"^(?:correction|সংশোধন)[: ]", r["content"].strip(), re.I)]
+            if corrections:
+                latest = max(corrections, key=lambda row: row["updated"])
+                rows = [latest] + [row for row in rows if row is not latest]
+            rows = rows[:5]
             return {"records": [{k: row[k] for k in ("id", "content", "updated", "version")}
                                 for row in sorted(rows, key=lambda r: r["updated"], reverse=True)]}
         if name == "knowledge":
@@ -233,6 +400,8 @@ class LocalTasks:
                     WHERE document=? AND project=?""", (resource, plan.project)).fetchone()
             if current != binding or any(row["document"] != resource for row in rows):
                 raise PermissionError("document_mismatch")
+            if not rows:
+                raise ToolRejected("missing_evidence")
             return {"revision": binding[0], "digest": binding[1], "chunks": [
                 {k: row[k] for k in ("chunk_id", "heading", "body")} for row in rows]}
         if name == "report":
@@ -240,7 +409,17 @@ class LocalTasks:
         raise ValueError("unsupported_operation")
 
     def run(self, plan, grant, session, *, cancelled, previous=None):
-        """Resume only a matching plan. Callers retain private outputs, if desired."""
+        """Never retry a claim or a failed commit. Recovery needs a live grant."""
+        try:
+            return self._run(plan, grant, session, cancelled, previous)
+        except sqlite3.OperationalError as exc:
+            if not _contention(exc):
+                raise
+            raise Problem(503, "database_contention") from exc
+
+    def _run(self, plan, grant, session, cancelled, previous):
+        if previous is not None and type(previous) is not dict:
+            raise ValueError("invalid_previous")
         validate(plan)
         fingerprint = plan.fingerprint()
         task = digest(encode([plan.owner, plan.task]))
@@ -263,14 +442,14 @@ class LocalTasks:
         if saved and saved["state"] == "completed":
             if saved["plan"] != fingerprint:
                 raise ToolRejected("task_conflict")
-            receipts = json.loads(saved["receipts"])
+            receipts = _receipts(saved, plan, fingerprint)
             check()
             return self._replay(plan, task, previous, receipts, check)
         with self.store.tx() as db:
             row = db.execute("SELECT * FROM local_tasks WHERE id=?", (task,)).fetchone()
             if row and (row["plan"] != fingerprint or row["state"] in {"ready", "executing", "verifying", "completed"}):
                 raise ToolRejected("task_conflict")
-            receipts = json.loads(row["receipts"]) if row else {}
+            receipts = _receipts(row, plan, fingerprint) if row else {}
             if not row:
                 db.execute("INSERT INTO local_tasks VALUES(?,?,?,?)", (task, fingerprint, "planning", "{}"))
             db.execute("UPDATE local_tasks SET state='awaiting_authorization' WHERE id=?", (task,))
@@ -278,15 +457,20 @@ class LocalTasks:
         state = "ready"
         outputs = {}
         reused = []
+        rebuilt = []
+        needed = {key for step in plan.steps if step.tool == "report" for key in step.needs}
 
-        def transition(target):
-            nonlocal state
-            with self.store.tx() as db:
+        def transition(target, pending=None):
+            nonlocal state, receipts
+            updated = receipts if pending is None else pending
+            # On contention only attempt an immediate state cleanup. A persistent
+            # lock leaves the claim to the normal cold-start interruption sweep.
+            with self.store.tx(**({"timeout": 0} if target == "interrupted" else {})) as db:
                 if not db.execute("""UPDATE local_tasks SET state=?, receipts=?
                         WHERE id=? AND plan=? AND state=?""",
-                        (target, encode(receipts).decode(), task, fingerprint, state)).rowcount:
+                        (target, encode(updated).decode(), task, fingerprint, state)).rowcount:
                     raise ToolRejected("lost_task_claim")
-            state = target
+            state, receipts = target, updated
 
         error = None
         try:
@@ -297,21 +481,20 @@ class LocalTasks:
                 inputs = {key: outputs[key] for key in step.needs if key in outputs}
                 transition("executing")
                 check()
-                if step.key in receipts:
-                    # Dynamic resources are never served from an old snapshot.
-                    if step.tool in {"memory", "knowledge", "inspect-source", "file-sha256"}:
+                prior = receipts.get(step.key)
+                value = None
+                if prior is not None:
+                    if step.tool not in _REBUILD:
                         raise ToolRejected("fresh_task_required")
                     value = (previous or {}).get(step.key)
-                    if value is None:
-                        reused.append(step.key)
+                    if value is None and step.key not in needed and step.tool != "report":
                         transition("ready")
+                        reused.append(step.key)
                         continue
-                    raw = encode(value)
-                    if digest(raw) != receipts[step.key]["digest"]:
-                        raise ToolRejected("verified_result_required")
-                    value = json.loads(raw)
-                    reused.append(step.key)
-                else:
+                    if value is not None:
+                        value = json.loads(encode(value))
+                reconstructed = prior is not None and value is None
+                if value is None:
                     result = self._execute(plan, step, inputs, check)
                     value = {"tool": step.tool, "resource": step.resource, "result": result,
                              "source": digest(step.raw) if step.raw else op}
@@ -320,19 +503,37 @@ class LocalTasks:
                 if len(raw) > 65536:
                     raise ToolRejected("result_limit")
                 check()
-                receipts[step.key] = {"operation": op, "digest": digest(raw), "tool": step.tool}
+                receipt = {"operation": op, "digest": digest(raw), "tool": step.tool}
+                if prior is not None and prior != receipt:
+                    raise ToolRejected("verified_result_required")
+                transition("ready", receipts | {step.key: receipt})
                 outputs[step.key] = value
-                transition("ready")
+                if prior is not None:
+                    (rebuilt if reconstructed else reused).append(step.key)
             check()
             transition("completed")
+        except sqlite3.OperationalError as exc:
+            if not _contention(exc):
+                raise
+            error = "database_contention"
+            transition("interrupted")
+            outputs = {}
         except (PermissionError, ValueError, KeyError, RecursionError, OSError,
                 Problem, skill_execution.ExecutionError) as exc:
             error = ("denied" if isinstance(exc, PermissionError) else
-                     exc.code if isinstance(exc, ToolRejected) else "invalid_result")
+                     exc.code if isinstance(exc, ToolRejected) else
+                     "tool_failure" if isinstance(exc, (OSError, skill_execution.ExecutionError)) else
+                     "invalid_result")
             transition("cancelled" if error == "tool_cancelled" else "partial" if receipts else "failed")
             outputs = {}
+        except Exception:
+            # A programming error must stay visible without logging private data
+            # or leaving a ready/executing claim behind on a healthy database.
+            event("local_task_failed", "engine", reason="application_error", stage=state)
+            transition("partial" if receipts else "failed")
+            raise
         return {"task": task, "state": state, "error": error, "receipts": receipts,
-                "reused": reused, "outputs": outputs}
+                "reused": reused, "outputs": outputs, **({"rebuilt": rebuilt} if rebuilt else {})}
 
     @staticmethod
     def _replay(plan, task, previous, receipts, check):
@@ -348,8 +549,13 @@ class LocalTasks:
             return {"task": task, "state": "failed", "error": "verified_result_required",
                     "receipts": {}, "reused": [], "outputs": {}}
         check()
+        # A completed receipt proves execution, not delivery of the result.
+        # Intermediate outputs alone cannot satisfy the original deliverable.
+        dependencies = {key for step in plan.steps for key in step.needs}
+        deliverables = {step.key for step in plan.steps} - dependencies
         return {"task": task, "state": "completed", "error": None, "receipts": receipts,
-                "reused": list(receipts), "outputs": replay}
+                "reused": list(receipts), "outputs": replay,
+                "result_available": deliverables <= replay.keys()}
 
 
 class LocalApprovals:
