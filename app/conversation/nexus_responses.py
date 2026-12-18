@@ -76,6 +76,7 @@ class ResponsesStream:
         self.text_bytes = 0
         self.call_id = None
         self._continuation = ()
+        self.partial = None
 
     def _invalid(self):
         raise self.failure("invalid_stream")
@@ -275,6 +276,14 @@ class ResponsesStream:
                 raise self.failure("provider_error")
             if typ == "response.incomplete":
                 detail = response.get("incomplete_details")
+                if (self.scope is None and isinstance(detail, dict)
+                        and detail.get("reason") == "max_output_tokens"):
+                    # Retain only in this decoder. Never return provisional text
+                    # through the success channel or include it in logs.
+                    text = "".join(p["text"] for r in self.items if r["type"] == "message"
+                                   for p in r["parts"].values())
+                    if text:
+                        self.partial = {"state": "partial", "text": text}
                 reason = detail.get("reason") if isinstance(detail, dict) else None
                 raise self.failure(_REASONS.get(reason, "incomplete_response") if isinstance(reason, str)
                                    else "incomplete_response")

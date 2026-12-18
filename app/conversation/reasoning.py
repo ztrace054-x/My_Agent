@@ -521,11 +521,38 @@ class TurnPrompt:
     working: tuple[dict, ...] = ()
 
 
-def assemble(history, plan, *, memory="", knowledge="", references=(), budget):
+def unique_records(packet):
+    """Remove exact repeated records only. Distinct citations and revisions survive."""
+    if not packet or len(packet) < 256:
+        return packet
+    try:
+        rows = json.loads(packet)
+    except (ValueError, RecursionError):
+        return packet
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        return packet
+    unique = {}
+    for row in rows:
+        unique.setdefault(json.dumps(row, sort_keys=True, ensure_ascii=False), row)
+    if len(unique) == len(rows):
+        return packet
+    return json.dumps(list(unique.values()), ensure_ascii=False, separators=(",", ":"))
+
+
+def assemble(history, plan, *, memory="", knowledge="", references=(), budget,
+             estimated_token_budget=None):
+    # Explicit planning estimate only. The byte budget remains independently binding.
+    if estimated_token_budget is not None:
+        if type(estimated_token_budget) is not int or estimated_token_budget < 1:
+            raise ValueError("invalid estimated token budget")
+        budget = min(budget, 3 * estimated_token_budget)
     if not history or history[-1]["role"] != "user":
         raise ValueError("invalid current request")
     if knowledge:
         memory, references = "", ()
+        knowledge = unique_records(knowledge)
+    elif memory:
+        memory = unique_records(memory)
     hint, revision = response_style(history[-1]["text"]) if not knowledge else (None, False)
     if revision:
         hint += " Revise only that answer; preserve facts and uncertainty."

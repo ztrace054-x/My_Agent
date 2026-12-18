@@ -540,6 +540,8 @@ class ChatCompletions:
                     conn.close()
                 if owns_deadline:
                     control.deadline = None
+            if getattr(decoder, "partial", None):
+                control.partial_response = decoder.partial
             if attempt is not None:
                 if terminal_usage := getattr(decoder, "terminal_usage", None):
                     attempt.observe({"usage": terminal_usage})
@@ -837,6 +839,8 @@ class OpenAI(ChatCompletions):
             except ToolRejected:
                 raise ProviderFailure("invalid_tool_call") from None
             if self.api_mode == RESPONSES:
+                if getattr(control, "native_roundtrip", False):
+                    payload["include"] = ["reasoning.encrypted_content"]
                 tool = {"type": "function", **function}
                 choice = {"type": "function", "name": function["name"]}
             else:
