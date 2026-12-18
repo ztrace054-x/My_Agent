@@ -23,6 +23,7 @@ from .reasoning import (
     is_skill_request, prepare, prompt_budget, skill_answer,
 )
 from .skill_execution import Journal
+from .nexus_tools import mean_request, mean_scope, calculator_scope
 from .calculator import compute, native_expression, roundtrip_expression
 from .routing import TurnBudget, local_reply, prompt_size, requirements
 from .store import Problem, uid
@@ -117,13 +118,19 @@ class Engine:
                 raise Problem(503, "storage_recovery")
             roundtrip = roundtrip_expression(command)
             native = roundtrip if roundtrip is not None else native_expression(command)
-            if native is not None:
+            values = mean_request(command)
+            if native is not None or values is not None:
                 try:
-                    compute(native)
+                    if values is not None:
+                        native = mean_scope(values)
+                    else:
+                        compute(native)
+                        native = calculator_scope(native)
                 except ValueError:
                     raise Problem(400, "invalid_calculator_expression") from None
                 profile = self.router.model_profile(p)
-                if (not getattr(p, "native_calculator", False) or not p.configured
+                capability = "native_mean" if values is not None else "native_calculator"
+                if (not getattr(p, capability, False) or not p.configured
                         or profile is None or "structured" not in profile.capabilities):
                     raise Problem(409, "openai_calculator_not_available")
                 if roundtrip is not None:
@@ -145,7 +152,7 @@ class Engine:
                 timeout = min(p.timeout, self.research_limits.seconds) if is_research_request(command) else p.timeout
                 control = Control(timeout)
                 control.reserve_paid = self.reserve_paid
-                control.native_calculation = native
+                control.tool_scope = native
                 control.native_roundtrip = roundtrip is not None
                 control.tool_session_allowed = tool_session_allowed
                 def observe_attempt(attempt, index):
@@ -372,9 +379,11 @@ class Engine:
         try:
             length=0
             overflow = []
-            native = getattr(control, "native_calculation", None)
+            native = getattr(control, "tool_scope", None)
             calculation_instruction = ("Call calculate. After a tool result, reply with only its exact value."
                                        if getattr(control, "native_roundtrip", False) else "Calculate.")
+            if native and native.definition.name == "mean":
+                calculation_instruction = "Call mean."
             history = (self.store.context(cid, request, overflow=overflow) if native is None else
                        [{"role": "user", "text": calculation_instruction}])
             # Keep slash-command routing and prior-turn fences independent of
@@ -406,7 +415,7 @@ class Engine:
             def stream(selected, control):
                 control.check()
                 if budget is not None:
-                    if getattr(control, "calculator_continuation", None):
+                    if native is not None:
                         payload = p.prepare_payload(control.prompt.messages, control)
                         size = len(json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode())
                     else:
@@ -509,7 +518,7 @@ class Engine:
             if getattr(control, "native_roundtrip", False):
                 confirmation = "".join(stream(selected, control))
                 control.check()
-                if confirmation.strip() != control.calculator_value:
+                if confirmation.strip() != control.tool_value:
                     raise ProviderFailure("invalid_tool_confirmation")
                 terminal_text = "\n\nOpenAI confirmed the local result on its second response."
             if report_chunks is not None:

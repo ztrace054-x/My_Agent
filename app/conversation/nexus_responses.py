@@ -4,6 +4,7 @@ import json
 import re
 
 from app.core.config import reject_constant, unique_object
+from .nexus_tools import calculator_scope
 from .calculator import MAX_EXPRESSION, compute
 
 MAX_PACKET = 65_536  # shared SSE line/event bound
@@ -59,11 +60,12 @@ class ResponsesStream:
     Single request; no transport, continuation dispatch, credentials or arbitrary execution.
     """
 
-    def __init__(self, failure, expression=None, *, execute_calculator=None):
+    def __init__(self, failure, expression=None, *, execute_calculator=None, scope=None):
         self.failure = failure
         self.expression = expression
+        self.scope = scope or (calculator_scope(expression) if expression is not None else None)
         self.execute_calculator = execute_calculator
-        self.verified_output = self._calculator_output if expression is not None else None
+        self.verified_output = self._calculator_output if self.scope is not None else None
         self.completed = False
         self.terminal_usage = None
         self.response_id = None
@@ -103,7 +105,7 @@ class ResponsesStream:
         kind = item.get("type")
         record = {"id": item["id"], "type": kind, "done": False}
         if kind == "function_call":
-            if (self.expression is None or self.call_id is not None or item.get("name") != "calculate"
+            if (self.scope is None or self.call_id is not None or item.get("name") != self.scope.definition.name
                     or not _identifier(item.get("call_id")) or item.get("arguments") != ""):
                 raise self.failure("invalid_tool_call")
             self.call_id = item["call_id"]
@@ -139,7 +141,7 @@ class ResponsesStream:
                 arguments = _json(fragment)
             except (ValueError, RecursionError):
                 raise self.failure("invalid_tool_call") from None
-            if arguments != {"expression": self.expression}:
+            if arguments != dict(self.scope._arguments):
                 raise self.failure("invalid_tool_call")
             record["arguments_done"] = True
         else:
@@ -192,7 +194,7 @@ class ResponsesStream:
             self._invalid()
         kind = record["type"]
         if kind == "function_call":
-            if (not record["arguments_done"] or item.get("name") != "calculate"
+            if (not record["arguments_done"] or item.get("name") != self.scope.definition.name
                     or item.get("call_id") != self.call_id or item.get("arguments") != record["arguments"]
                     or item.get("status", "completed") != "completed"):
                 raise self.failure("invalid_tool_call")
@@ -223,12 +225,12 @@ class ResponsesStream:
             self._compare_item(item, record)
         text = "".join(part["text"] for record in self.items if record["type"] == "message"
                        for part in record["parts"].values())
-        if self.expression is not None and (
+        if self.scope is not None and (
                 self.call_id is None or any(record["type"] == "message" for record in self.items)):
             raise self.failure("invalid_tool_call")
-        if self.expression is not None:
+        if self.scope is not None:
             self._continuation = tuple(output)
-        if self.expression is None and not text:
+        if self.scope is None and not text:
             raise self.failure("empty_response")
         self.completed = True
         return {"choices": [{"index": 0, "delta": {"content": text} if text else {}, "finish_reason": "stop"}],

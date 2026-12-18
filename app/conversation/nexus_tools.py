@@ -60,6 +60,11 @@ REGISTRY = MappingProxyType({
         "120 characters; bounded evaluator; one invocation per task receipt.",
         "Only the owner-pinned expression is offerable; a result is not consent to transmit.",
     ),
+    "mean": ToolDefinition(
+        "mean", 1, "Exact arithmetic mean.", ("values",), ("value",), True,
+        "Owner-approved list of decimal integers.", "2 to 16 integers, 120 UTF-8 bytes.",
+        "Only the pinned list is offered. Result remains local.",
+    ),
     "csv_statistics": ToolDefinition(
         "csv_statistics", 1, "Exact single-column statistics over supplied CSV bytes.",
         ("source_ref", "column"), ("count", "mean", "min", "max", "range", "source_sha256"), False,
@@ -96,6 +101,18 @@ def calculator_scope(expression):
     if type(expression) is not str or not 0 < len(expression) <= MAX_EXPRESSION:
         raise ToolRejected("invalid_tool_arguments")
     return ToolScope(REGISTRY["calculate"], (("expression", expression),))
+
+
+def mean_request(text):
+    match = re.fullmatch(r"/verify-mean(?:\s+(.*))?", text.strip().lstrip("\ufeff").strip(), re.I | re.S)
+    return (match[1] or "") if match else None
+
+
+def mean_scope(values):
+    if (type(values) is not str or len(values.encode()) > 120
+            or not re.fullmatch(r"-?[0-9০-৯]{1,18}(?:,-?[0-9০-৯]{1,18}){1,15}", values)):
+        raise ToolRejected("invalid_tool_arguments")
+    return ToolScope(REGISTRY["mean"], (("values", values),))
 
 
 def csv_scope(source_ref, column, raw):
@@ -144,7 +161,7 @@ def _csv_statistics(raw, column):
 def _validate_output(definition, value):
     if type(value) is not dict or set(value) != set(definition.output):
         raise ToolRejected("invalid_tool_output")
-    number_keys = ("value",) if definition.name == "calculate" else ("min", "max", "mean", "range")
+    number_keys = ("value",) if definition.output == ("value",) else ("min", "max", "mean", "range")
     if any(type(value[key]) is not str or not _NUMBER_RESULT.fullmatch(value[key]) for key in number_keys):
         raise ToolRejected("invalid_tool_output")
     if definition.name == "csv_statistics" and (
@@ -218,6 +235,9 @@ class ToolRun:
                 except ValueError as error:
                     code = "division_by_zero" if str(error) == "division_by_zero" else "invalid_arithmetic"
                     raise ToolRejected(code) from None
+            elif name == "mean":
+                items = args["values"].translate(TRANSLATE).split(",")
+                value = {"value": str(Fraction(sum(map(int, items)), len(items)))}
             else:
                 value = _csv_statistics(self._scope._raw, args["column"])
             output = _validate_output(self._scope.definition, value)

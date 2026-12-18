@@ -381,6 +381,8 @@ class ChatCompletions:
                 conn.sock.settimeout(min(HEADER_SECONDS, control.remaining()))
             phase = "headers"
             watchdog.set(phase, HEADER_SECONDS)
+            check_tool_session(control)
+            control.check()
             conn.request("POST",u.path.rstrip("/") + self.endpoint, body, self.request_headers())
             response = conn.getresponse()
             watchdog.set()
@@ -627,7 +629,17 @@ def check_tool_session(control):
         raise ProviderFailure("tool_approval_revoked")
 
 
-def calculator_output(expression, ident, arguments, control):
+def native_scope(control):
+    scope = getattr(control, "tool_scope", None)
+    if scope is None and (expression := getattr(control, "native_calculation", None)) is not None:
+        try:
+            return calculator_scope(expression)
+        except ToolRejected:
+            raise ProviderFailure("invalid_tool_call") from None
+    return scope
+
+
+def tool_output(scope, ident, arguments, control):
     """Render only the local receipt; output authorization is not transferable."""
     def active():
         control.check()
@@ -635,20 +647,23 @@ def calculator_output(expression, ident, arguments, control):
         return True
 
     try:
-        runner = ToolRun(calculator_scope(expression), authorized=active, cancelled=lambda: False)
-        receipt = runner.execute("calculate", ident, arguments, terminal=True)
+        runner = ToolRun(scope, authorized=active, cancelled=lambda: False)
+        receipt = runner.execute(scope.definition.name, ident, arguments, terminal=True)
     except ToolRejected:
         raise ProviderFailure("invalid_tool_call") from None
     control.local_tool_count = getattr(control, "local_tool_count", 0) + 1
-    control.calculator_value = receipt.result()["value"]
-    return f"OpenAI tool request verified. Local calculation: {control.calculator_value}."
+    control.tool_value = receipt.result()["value"]
+    control.attempts[-1].tool_count = 1
+    if receipt.name == "mean":
+        return f"OpenAI tool request verified. Local mean: {control.tool_value}."
+    return f"OpenAI tool request verified. Local calculation: {control.tool_value}."
 
 
-class OpenAICalculatorStream:
+class OpenAIToolStream:
     """Exactly one permitted function; never print model/tool arguments or prose."""
 
-    def __init__(self, expression, control):
-        self.expression = expression
+    def __init__(self, scope, control):
+        self.scope = scope
         self.control = control
         self.arguments = ""
         self.ident = None
@@ -686,7 +701,7 @@ class OpenAICalculatorStream:
             if self.ident is None:
                 ident = call.get("id")
                 if (not isinstance(ident, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", ident)
-                        or call.get("type") != "function" or function.get("name") != "calculate"):
+                        or call.get("type") != "function" or function.get("name") != self.scope.definition.name):
                     raise ProviderFailure("invalid_tool_call")
                 self.ident = ident
             elif any(key in call for key in ("id", "type")) or "name" in function:
@@ -705,7 +720,7 @@ class OpenAICalculatorStream:
             args = json.loads(self.arguments, object_pairs_hook=unique_object, parse_constant=reject_constant)
         except (ValueError, RecursionError):
             raise ProviderFailure("invalid_tool_call") from None
-        if type(args) is not dict or args != {"expression": self.expression}:
+        if type(args) is not dict or args != dict(self.scope._arguments):
             raise ProviderFailure("invalid_tool_call")
         self.verified = True
         return {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "usage": packet.get("usage")}
@@ -713,7 +728,14 @@ class OpenAICalculatorStream:
     def verified_output(self):
         if not self.verified:
             raise ProviderFailure("incomplete_stream")
-        return calculator_output(self.expression, self.ident, self.arguments, self.control)
+        result = tool_output(self.scope, self.ident, self.arguments, self.control)
+        if getattr(self.control, "native_roundtrip", False):
+            call = {"type": "function", "id": self.ident, "function": {
+                "name": self.scope.definition.name, "arguments": self.arguments}}
+            self.control.tool_continuation = [
+                {"role": "assistant", "tool_calls": [call]},
+                {"role": "tool", "tool_call_id": self.ident, "content": self.control.tool_value}]
+        return result
 
 
 class OpenAI(ChatCompletions):
@@ -744,7 +766,10 @@ class OpenAI(ChatCompletions):
             self.wire_profile.responses_tools if self.api_mode == RESPONSES else self.wire_profile.chat_tools)
         self.native_calculator = bool(native and self.paid_caps is not None and self.chat_schema == "developer"
                                       and os.getenv("SORA_OPENAI_CALCULATOR_TOOL") == "yes")
-        self.native_roundtrip = (self.native_calculator and self.api_mode == RESPONSES
+        self.native_mean = bool(native and self.paid_caps is not None and self.chat_schema == "developer"
+                                and os.getenv("SORA_OPENAI_MEAN_TOOL") == "yes")
+        self.native_roundtrip = (self.native_calculator and (self.api_mode == RESPONSES
+                                 or os.getenv("SORA_OPENAI_CHAT_ROUNDTRIP") == "yes")
                                  and os.getenv("SORA_OPENAI_CALCULATOR_ROUNDTRIP") == "yes")
         super().__init__(cfg)
 
@@ -781,25 +806,29 @@ class OpenAI(ChatCompletions):
 
     def prepare_payload(self, assembled, control):
         payload = super().prepare_payload(assembled, control)
-        if continuation := getattr(control, "calculator_continuation", None):
+        if continuation := getattr(control, "tool_continuation", None):
             if not self.native_roundtrip or not getattr(control, "native_roundtrip", False):
                 raise ProviderFailure("provider_unsupported_capability")
-            payload["input"] = [*payload["input"], *continuation]
+            key = "input" if self.api_mode == RESPONSES else "messages"
+            payload[key] = [*payload[key], *continuation]
+            if self.api_mode == CHAT:
+                payload["reasoning_effort"] = self.wire_profile.chat_tools
             return payload
-        expression = getattr(control, "native_calculation", None)
-        if expression is not None:
-            if not self.native_calculator:
+        scope = native_scope(control)
+        if scope is not None:
+            enabled = {"calculate": self.native_calculator, "mean": self.native_mean}
+            if not enabled.get(scope.definition.name):
                 raise ProviderFailure("provider_unsupported_capability")
             try:
-                function = calculator_scope(expression).wire_function()
+                function = scope.wire_function()
             except ToolRejected:
                 raise ProviderFailure("invalid_tool_call") from None
             if self.api_mode == RESPONSES:
                 tool = {"type": "function", **function}
-                choice = {"type": "function", "name": "calculate"}
+                choice = {"type": "function", "name": function["name"]}
             else:
                 tool = {"type": "function", "function": function}
-                choice = {"type": "function", "function": {"name": "calculate"}}
+                choice = {"type": "function", "function": {"name": function["name"]}}
                 payload["reasoning_effort"] = self.wire_profile.chat_tools
             payload.update(tools=[tool], tool_choice=choice, parallel_tool_calls=False)
         return payload
@@ -826,22 +855,24 @@ class OpenAI(ChatCompletions):
         return None
 
     def stream_decoder(self, control):
-        expression = getattr(control, "native_calculation", None)
+        scope = native_scope(control)
         if getattr(self, "api_mode", CHAT) == RESPONSES:
             from .nexus_responses import ResponsesStream
-            if getattr(control, "calculator_continuation", None):
+            if getattr(control, "tool_continuation", None):
                 return ResponsesStream(ProviderFailure)
-            decoder = ResponsesStream(ProviderFailure, expression)
-            if expression is not None:
+            decoder = ResponsesStream(ProviderFailure, scope=scope)
+            if scope is not None:
                 def execute(call_id, args):
-                    result = calculator_output(expression, call_id, args, control)
+                    result = tool_output(scope, call_id, args, control)
                     if getattr(control, "native_roundtrip", False):
-                        control.calculator_continuation = decoder.continuation_items(control.calculator_value)
+                        control.tool_continuation = decoder.continuation_items(control.tool_value)
                     return result
 
                 decoder.execute_calculator = execute
             return decoder
-        return OpenAICalculatorStream(expression, control) if expression is not None else None
+        if getattr(control, "tool_continuation", None):
+            return None
+        return OpenAIToolStream(scope, control) if scope is not None else None
 
     def stream(self, messages, control):
         if reason := configuration_failure(self):

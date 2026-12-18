@@ -20,6 +20,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from .auth import OwnerAuth, auth_path, private_directory, private_file, session_cookie, session_token
 from app.core.config import unique_object, reject_constant
+from .nexus_tools import mean_request
 from .calculator import native_expression, roundtrip_expression
 from .store import Store, Problem
 from .engine import Engine
@@ -452,7 +453,9 @@ class Handler(BaseHTTPRequestHandler):
                         roundtrip = roundtrip_expression(text) is not None
                         if roundtrip and obj.pop("approved_tool_roundtrip", None) is not True:
                             raise Problem(403, "tool_roundtrip_approval_required")
-                        if roundtrip or native_expression(text) is not None:
+                        if mean_request(text) is not None and obj.pop("approved_mean", None) is not True:
+                            raise Problem(403, "mean_approval_required")
+                        if roundtrip or native_expression(text) is not None or mean_request(text) is not None:
                             session_auth, session_token = self.server.auth, self.token()
                             tool_session_allowed = lambda: session_auth.valid(session_token)
                     if set(obj)!={"text","request_id"} or type(text)!=str or not text.strip() or type(request)!=str:
