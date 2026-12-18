@@ -105,7 +105,7 @@ export function follow(id:string, update:(text:string,state:string,error:string|
         text+=data.delta;update(text,data.state,data.error ?? null);
         if(data.state!=='streaming'){
           close();
-          if(data.state==='completed'||data.state==='cancelled')resolve();
+          if(data.state==='completed'||data.state==='partial'||data.state==='cancelled')resolve();
           else reject(new Error(data.error||'provider_error'));
         }
       } catch {

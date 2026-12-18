@@ -195,7 +195,8 @@ def value_frames(value):
 @pytest.mark.parametrize(("mode", "expected_calls", "expected_state", "expected_reason"), [
     ("match", 2, "completed", None),
     ("mismatch", 2, "failed", "invalid_tool_confirmation"),
-    ("budget", 1, "failed", "paid_request_budget"),
+    ("budget", 1, "partial", "paid_request_budget"),
+    ("spend", 1, "partial", "provider_budget_exceeded"),
     ("truncated", 2, "interrupted", "incomplete_stream"),
 ])
 def test_bounded_stateless_responses_roundtrip(monkeypatch, wire, service, mode, expected_calls,
@@ -203,6 +204,9 @@ def test_bounded_stateless_responses_roundtrip(monkeypatch, wire, service, mode,
     from test_nexus_responses_stream import calculator_frames
     monkeypatch.setenv("SORA_OPENAI_CALCULATOR_ROUNDTRIP", "yes")
     p = config(monkeypatch, "gpt-6-luna", "responses")
+    if mode == "spend":
+        from app.conversation.usage import spend_reservation
+        monkeypatch.setenv("SORA_OPENAI_TURN_NANO_USD", str(spend_reservation(p.model, 256)))
     if mode == "budget":
         p.paid_caps = (1, 1)
     server, _, req = service(provider=p)
@@ -227,6 +231,21 @@ def test_bounded_stateless_responses_roundtrip(monkeypatch, wire, service, mode,
     assert "wrong secret-like fixture" not in row["text"]
     assert ("confirmed the local result" in row["text"]) is (mode == "match")
     assert len(wire.requests) == expected_calls
+    if expected_state == "partial":
+        for _, worker in tuple(server.engine.active.values()):
+            worker.join(3)
+        usage = store.task_usage(mid)
+        attempt, = usage["attempts"]
+        assert attempt["state"] == "partial" and attempt["local_tools"] == 1
+        assert usage["completed"] == 1 and usage["estimate_nano_usd"] is None
+        assert attempt["prompt_tokens"] is None
+        replay = req("GET", f"messages/{mid}/events", cookie=cookie)[2]
+        event = json.loads(replay.split(b"data: ")[1])
+        assert event == {"state": "partial", "error": expected_reason, "delta": row["text"]}
+        assert store.chat(chat)["messages"][-1]["state"] == "partial"
+        with store.tx(False) as db:
+            assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+            assert not db.execute("PRAGMA foreign_key_check").fetchall()
     if expected_calls == 2:
         first, second = (x[2] for x in wire.requests)
         assert first["store"] is second["store"] is False

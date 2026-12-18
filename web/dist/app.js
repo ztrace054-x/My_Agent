@@ -732,8 +732,11 @@ function bubble(message        ) {
     item.append(button('Review as memory',()=>openMemory(memoryCandidate(message.text) ?? message.text),'btn ghost memory-action'));
   }
   if (message.state !== 'completed' && message.state !== 'streaming') {
-    item.append(node('small',(message.error || message.state).replaceAll('_',' '),
-      message.state === 'cancelled' ? 'message-status' : 'message-status chat-error'));
+    const partial = message.state === 'partial';
+    const status = partial ? 'Partial answer. The local result is verified. The budget blocked provider confirmation.'
+      : (message.error || message.state).replaceAll('_',' ');
+    item.append(node('small',status,
+      partial || message.state === 'cancelled' ? 'message-status' : 'message-status chat-error'));
   }
   return item;
 }
@@ -980,7 +983,8 @@ async function watch(id       ) {
     throw error;
   } finally {
     messageId = '';
-    if (!['completed','cancelled'].includes(answer.state)) {
+    if (answer.state === 'partial') setOrb('idle','Partial answer');
+    else if (!['completed','cancelled'].includes(answer.state)) {
       setOrb('error',(answer.error || 'Response interrupted').replaceAll('_',' '));
     }
     else setOrb('idle');

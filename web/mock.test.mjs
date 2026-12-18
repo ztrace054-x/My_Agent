@@ -191,3 +191,18 @@ test('status-only questions accept polite wrappers, never embedded or compound i
     'গিটহাব কি সংযুক্ত? ফাইলটি পড়ো', 'Tell me whether GitHub is disabled for my account'])
     assert.equal(toolIntent(prompt),null,prompt);
 });
+
+test('budget-limited partial stream retains the answer and closes normally',async t=>{
+  const {follow}=await import('./dist/live.js');
+  const original=globalThis.EventSource;
+  t.after(()=>{ if(original===undefined) delete globalThis.EventSource; else globalThis.EventSource=original; });
+  let events, closed=0;
+  globalThis.EventSource=class { constructor(){events=this;} close(){closed++;} };
+  let last;
+  const pending=follow('fixture',(...args)=>{last=args;});
+  events.onmessage({data:JSON.stringify({delta:'Local calculation: 3.',state:'streaming'})});
+  events.onmessage({data:JSON.stringify({delta:'',state:'partial',error:'paid_request_budget'})});
+  await pending;
+  assert.deepEqual(last,['Local calculation: 3.','partial','paid_request_budget']);
+  assert.equal(closed,1);
+});

@@ -312,7 +312,7 @@ class Engine:
                             outcome = ("terminal_write_superseded", "message_removed")
                     else:
                         current_state = current["state"]
-                        if current_state in {"completed", "failed", "interrupted", "cancelled"}:
+                        if current_state in {"completed", "partial", "failed", "interrupted", "cancelled"}:
                             # The database owns the terminal outcome; never replace it.
                             if (current_state, current["error"]) == (state, code):
                                 outcome = ("terminal_write_recovered", code)
@@ -525,7 +525,17 @@ class Engine:
             if not length:
                 raise ProviderFailure("empty_response")
             if getattr(control, "native_roundtrip", False):
-                confirmation = "".join(stream(selected, control))
+                try:
+                    confirmation = "".join(stream(selected, control))
+                except ProviderFailure as exc:
+                    # The first stream already persisted a verified local answer.
+                    # Only a pre-dispatch denial of its confirmation is partial.
+                    if (str(exc) in {"paid_request_budget", "provider_budget_exceeded"}
+                            and getattr(control, "tool_receipt", None) is not None
+                            and len(control.attempts) == 1 and control.attempts[0].success):
+                        state, code = "partial", str(exc)
+                        return
+                    raise
                 control.check()
                 if confirmation.strip() != control.tool_value:
                     raise ProviderFailure("invalid_tool_confirmation")

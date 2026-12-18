@@ -288,3 +288,9 @@ See [local tasks and OpenAI controls](SORA_NEXUS_OPENAI.md). Pending work
 includes an authenticated multi-step task UI, live entitlement verification
 by the owner and exact hosted CI. Do not activate paid endpoints or publish
 on the strength of offline fixtures.
+
+H29 closure: a verified numeric answer remains available as `partial` when
+the confirmation request is denied by the local request or spend budget.
+The original budget reason remains visible in SSE and saved state. Failed
+initial admission, cancellation, and rejected confirmation remain distinct.
+Interrupted operations never resume automatically. Material writes remain unsupported.

@@ -260,3 +260,30 @@ def test_advisory_and_document(tmp_path):
     values = execute(runner(tmp_path), p)["outputs"]
     assert values["kev"]["result"]["applicability"] == "unknown"
     assert values["notes"]["result"]["text"] == "# Review\n"
+
+
+def test_crash_after_execution_never_auto_replays(tmp_path, monkeypatch):
+    # Crash after the pure operation returns, before receipt publication.
+    child = """
+from test_nexus_local_tasks import runner, plan, CALC, execute, Path, sys, os
+r = runner(Path(sys.argv[1]))
+original = r._execute
+def interrupt(*args):
+    assert original(*args) == {"value": "3"}
+    os._exit(19)
+r._execute = interrupt
+execute(r, plan(CALC))
+"""
+    proc = subprocess.run([sys.executable, "-c", child, str(tmp_path)], timeout=15,
+                          env=dict(os.environ, PYTHONPATH=os.pathsep.join([os.getcwd(), "tests"])))
+    assert proc.returncode == 19
+    monkeypatch.setattr(LocalTasks, "_execute", lambda *args: pytest.fail("unexpected replay"))
+    p = plan(CALC)
+    for _ in range(2):
+        r = runner(tmp_path)
+        with r.store.tx(False) as db:
+            assert tuple(db.execute("SELECT state,receipts FROM local_tasks").fetchone()) == ("interrupted", "{}")
+        with pytest.raises(PermissionError):
+            execute(r, p, grant(p, lambda *_: False))
+        with pytest.raises(ValueError, match="invalid_plan"):
+            execute(r, replace(p, effect="write"))
