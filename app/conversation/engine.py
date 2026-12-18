@@ -4,7 +4,7 @@ import json
 from contextlib import closing, contextmanager
 import os
 from .task_planner import TaskPlanner
-from .local_tasks import LocalTasks
+from .local_tasks import LocalTasks, LocalApprovals
 from .memory import Memory
 from .memory_capture import capture, memory_request
 from .knowledge import Knowledge
@@ -86,6 +86,7 @@ class Engine:
         self.knowledge = Knowledge(store.tx)
         self.planner = TaskPlanner(store, self.memory, self.knowledge)
         self.local_tasks = LocalTasks(store, self.memory, self.knowledge)
+        self.local_approvals = LocalApprovals()
         self.knowledge_limit = int(os.getenv("SORA_KNOWLEDGE_LIMIT", "4"))
         if not 1 <= self.knowledge_limit <= 20:
             raise ValueError("Invalid knowledge retrieval limit")

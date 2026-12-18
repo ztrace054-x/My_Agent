@@ -3,6 +3,9 @@
 Only immutable inputs, fixed readers and in-memory reports. Neither a model
 nor a stored receipt can create a grant. No general callback for execution.
 """
+from base64 import b64decode
+from secrets import token_urlsafe
+from threading import Lock
 from dataclasses import dataclass, field
 from hashlib import sha256
 import json
@@ -347,3 +350,88 @@ class LocalTasks:
         check()
         return {"task": task, "state": "completed", "error": None, "receipts": receipts,
                 "reused": list(receipts), "outputs": replay}
+
+
+class LocalApprovals:
+    """Short-lived per-session previews. Never retain inputs or session tokens."""
+
+    allowed = frozenset({"calculate", "csv_statistics", "json", "sha256", "markdown",
+                         "assessment", "kev", "report"})
+
+    def __init__(self):
+        self.pending = {}
+        self.lock = Lock()
+
+    @classmethod
+    def parse(cls, owner, body):
+        if (type(body) is not dict or set(body) != {"project", "task", "steps"}
+                or type(body["steps"]) is not list or not 1 <= len(body["steps"]) <= 8):
+            raise ValueError
+        steps = []
+        for row in body["steps"]:
+            if (type(row) is not dict or set(row) != {"key", "tool", "resource", "parameter", "content", "needs"}
+                    or type(row["tool"]) is not str or row["tool"] not in cls.allowed
+                    or type(row["content"]) is not str or type(row["needs"]) is not list
+                    or type(row["resource"]) is not str or not row["resource"].isprintable()):
+                raise ValueError
+            raw = b64decode(row["content"], validate=True)
+            steps.append(Step(row["key"], row["tool"], row["resource"], row["parameter"], raw, tuple(row["needs"])))
+        value = Plan(owner, body["project"], body["task"], tuple(steps))
+        validate(value)
+        return value
+
+    def handle(self, engine, action, body, session, authorized):
+        session_id = digest(session.encode())
+        if action == "revoke":
+            key = body.get("approval_id")
+            if set(body) != {"approval_id"} or type(key) is not str:
+                raise Problem(400, "invalid_approval")
+            with self.lock:
+                if key not in self.pending or self.pending[key][0] != session_id:
+                    raise Problem(403, "task_denied")
+                del self.pending[key]
+            return {"revoked": True}
+        try:
+            plan = self.parse(engine.memory.owner, body.get("plan"))
+            fingerprint = plan.fingerprint()
+        except (ValueError, TypeError, RecursionError):
+            raise Problem(400, "invalid_plan") from None
+        if action == "preview" and set(body) == {"plan"}:
+            key = token_urlsafe(24)
+            expires = int(time()) + 120
+            with self.lock:
+                self.pending = {k: v for k, v in self.pending.items() if v[2] > time()}
+                if len(self.pending) >= 64:
+                    raise Problem(429, "approval_capacity")
+                self.pending[key] = (session_id, fingerprint, expires, False)
+            return {"approval_id": key, "expires": expires, "destination": "local",
+                    "provider_requests": 0, "plan_digest": fingerprint, "state": "awaiting_authorization",
+                    "steps": [{"key": s.key, "tool": s.tool, "version": 1, "resource": s.resource,
+                               "sha256": digest(s.raw) if s.raw else None} for s in plan.steps]}
+        if (action != "execute" or set(body) != {"plan", "approval_id", "approve"}
+                or type(body["approval_id"]) is not str or body["approve"] is not True and body["approve"] != "reuse"):
+            raise Problem(400, "invalid_approval")
+        key = body["approval_id"]
+        with self.lock:
+            record = self.pending.get(key)
+            if (not record or record[:2] != (session_id, fingerprint) or record[2] <= time()
+                    or not (record[3] or body["approve"] is True)):
+                raise Problem(403, "task_denied")
+            approved = self.pending[key] = (*record[:3], True)
+
+        def current(identity, scope):
+            if not authorized():
+                return False
+            with self.lock:
+                return (identity, scope) == approved[:2] and self.pending.get(key) == approved
+
+        grant = Grant(fingerprint, session_id, approved[2], current)
+        try:
+            result = engine.local_tasks.run(plan, grant, session_id,
+                                            cancelled=lambda: engine.draining)
+            grant.check(fingerprint, session_id)
+        except PermissionError:
+            raise Problem(403, "task_denied") from None
+        except ToolRejected as exc:
+            raise Problem(409, exc.code) from None
+        return result | {"authorization_reused": record[3]}

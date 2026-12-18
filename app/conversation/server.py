@@ -242,6 +242,13 @@ class Handler(BaseHTTPRequestHandler):
             if self.server.secure:
                 raise Problem(404, "not_found")
             return self.reply(200, memory_ui.handle(self.server.engine.memory, path, self.body(16384)))
+        if (self.command == "POST" and not query and not self.server.secure
+                and path in {"local-tasks/preview", "local-tasks/execute", "local-tasks/revoke"}):
+            engine, token = self.server.engine, self.token()
+            result = engine.local_approvals.handle(engine, path.split("/")[1], self.body(MAX_UPLOAD_BODY),
+                                                   token, lambda: self.server.auth.valid(token))
+            self.authorize()
+            return self.reply(200, result)
         if path == "productivity/review" and self.command == "POST" and not query:
             return self.reply(200, productivity.review(self.server.engine, self.body(4096)))
         if path == "workspaces" or path.startswith("workspaces/"):
