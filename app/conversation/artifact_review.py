@@ -8,7 +8,7 @@ import zlib
 
 from app.core.config import reject_constant, unique_object
 from app.security.redaction import redact_evidence
-from .artifact_adapters import LABELS, MAX_ARTIFACT_BYTES, clean, parse_artifact
+from .artifact_adapters import LABELS, MAX_ARTIFACT_BYTES, clean, parse_artifact, tabular_preview
 from .documents import FORMATS, MAX_TEXT, extract
 from .evidence import FORMATTING, contains_excerpt
 from .knowledge import SECRET
@@ -144,9 +144,17 @@ def review(engine, project, obj, authorize):
         raw = base64.b64decode(content, validate=True)
         if not raw or len(raw) > (MAX_ARTIFACT_BYTES if kind in LABELS else MAX_TEXT):
             raise ValueError
+        if kind == "document" and extension == ".csv":
+            return tabular_preview(raw) | {"source_sha256": sha256(raw).hexdigest()}
         if kind == "document" and extension in FORMATS:
-            return extract_preview(raw, extension) | {"source_sha256": sha256(raw).hexdigest()}
+            return extract_preview(raw, extension) | {
+                "document_class": "structured_json" if extension == ".json" else
+                                  "diagnostic_log" if extension == ".log" else
+                                  "pdf_text" if extension == ".pdf" else "document_text",
+                "source_sha256": sha256(raw).hexdigest()}
         if kind in LABELS:
+            if kind == "evidence-csv" and extension != ".csv":
+                raise ValueError
             observations = parse_artifact(kind, raw)
             return report_preview(observations) | {
                 "status": "local_extraction", "source_sha256": sha256(raw).hexdigest()}

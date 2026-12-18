@@ -2029,6 +2029,14 @@ function recordCard(record:RecordEntry) {
       const component = value as ObservedComponent;
       element.append(node('p','Observed component · '+componentLabel(component)+
         ' · Reported exposure '+component.exposure,'record-content'));
+    } else if (record.kind === 'evidence' && key === 'reported' && value && typeof value === 'object') {
+      for (const [field, judgement] of Object.entries(value)) {
+        element.append(node('p','Source-reported '+field+' · '+String(judgement)+' (not independently verified)','record-content'));
+      }
+    } else if (record.kind === 'artifact_import' && key === 'source_versions' && Array.isArray(value)) {
+      for (const [index,digest] of value.entries()) {
+        element.append(node('p','Observed source version '+(index+1)+' · SHA-256 '+String(digest),'record-content'));
+      }
     } else if (record.kind === 'artifact_import' && key === 'records') {
       for (const link of value as {finding:string,evidence:string}[]) {
         element.append(node('p','Finding '+link.finding+' · Evidence '+link.evidence,'record-content'));
@@ -2077,7 +2085,7 @@ async function workspaceDetails() {
     artifactResult.setAttribute('role','status');
     const importArtifact = makeForm('Import security artifact',[
       t,selection('format','Artifact format',reportFormats),
-      {name:'artifact',label:'Report file (up to 480 KiB)',type:'file',accept:'.xml,.json,.har,.sarif'}
+      {name:'artifact',label:'Report file (up to 480 KiB)',type:'file',accept:'.xml,.json,.csv,.har,.sarif'}
     ],'Import artifact',async (data,form)=>{
       artifactResult.textContent = '';
       const file = data.get('artifact');
@@ -2402,7 +2410,7 @@ function workspacePanelOpen(panel:HTMLDetailsElement) {
 }
 
 const reportFormats:[string,string][] = [['burp','Burp Suite XML'],['nmap','Nmap XML'],
-  ['zap','OWASP ZAP JSON or XML'],['har','Sanitized HAR'],['sarif','SARIF 2.1.0'],['evidence','Structured evidence JSON']];
+  ['zap','OWASP ZAP JSON or XML'],['har','Sanitized HAR'],['sarif','SARIF 2.1.0'],['evidence','Structured evidence JSON'],['evidence-csv','Structured evidence CSV']];
 
 function artifactReviewPanel(project:string) {
   const panel = detailsCard('Artifact review',true);
@@ -2413,7 +2421,7 @@ function artifactReviewPanel(project:string) {
   const form = makeForm('Preview one artifact',[
     selection('artifact_kind','Artifact type',[['document','Document or source file'],['image','PNG screenshot'],...reportFormats]),
     {name:'review_file',label:'Choose artifact',type:'file',
-      accept:'.txt,.md,.json,.html,.htm,.docx,.pdf,.py,.js,.ts,.go,.rs,.java,.c,.h,.cpp,.sql,.yaml,.yml,.toml,.log,.xml,.har,.sarif,.png'},
+      accept:'.txt,.md,.json,.csv,.html,.htm,.docx,.pdf,.py,.js,.ts,.go,.rs,.java,.c,.h,.cpp,.sql,.yaml,.yml,.toml,.log,.xml,.har,.sarif,.png'},
     check('approve','I approve a local preview of this file',true)
   ],'Preview locally',async (data,form)=>{
     if (!data.has('approve')) return;
@@ -2434,9 +2442,13 @@ function artifactReviewPanel(project:string) {
     if (result.status !== 'local_metadata') {
       const preview = card('Local extraction',[label(result.status),'Source SHA-256 '+result.source_sha256,
         ...(result.truncated ? ['Output limited by the preview bounds.'] : [])].join('\n'));
+      if (result.document_class) preview.append(node('p','Document class · '+label(result.document_class)));
+      if (typeof result.data_records==='number') preview.append(node('p',
+        result.columns+' columns · '+result.data_records+' data records · display only; no formulas run.'));
       if (typeof result.distinct==='number') preview.append(node('p',
         result.distinct+' distinct observations across '+result.observations+
-        ' normalized records. Verify each correction against separate follow-up evidence.'));
+        ' normalized records. Supplied observations only, not independently verified. '+
+        'সরবরাহ করা নথির পর্যবেক্ষণ; স্বাধীনভাবে যাচাই করা হয়নি।'));
       for (const row of result.extracted) {
         const index = row.kind==='source_excerpt' ? outline(file.name,row.text) : '';
         if (index) preview.append(node('pre',index,'record-content'));

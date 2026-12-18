@@ -1,5 +1,7 @@
 """Bounded, offline normalization of selected fields from owner-supplied reports."""
+import csv
 from dataclasses import dataclass
+from io import StringIO
 from html import unescape
 import json
 import math
@@ -22,6 +24,7 @@ MAX_NODES = 60_000
 LABELS = {
     "burp": "Burp Suite XML", "nmap": "Nmap XML", "zap": "OWASP ZAP JSON or XML",
     "har": "Sanitized HAR", "sarif": "SARIF 2.1.0", "evidence": "Structured evidence JSON",
+    "evidence-csv": "Structured evidence CSV",
 }
 URL = re.compile(r"(?i)\b[a-z][a-z0-9+.-]{1,24}://[^\s<>\"']+")
 SECRET_LINE = re.compile(
@@ -46,6 +49,7 @@ class Observation:
     description: str
     evidence: str
     component: dict[str, str] | None = None
+    reported: dict[str, str] | None = None
 
 
 def clean(value, limit):
@@ -56,13 +60,13 @@ def clean(value, limit):
     return " ".join(value.split())[:limit].strip()
 
 
-def observation(host, title, description, evidence, *, details=None):
+def observation(host, title, description, evidence, *, details=None, reported=None):
     title, description, evidence = (
         clean(title, 200), clean(description, 8000), clean(evidence, 8000)
     )
     if not all((title, description, evidence)):
         raise InvalidArtifact
-    return Observation(host, title, description, evidence, details)
+    return Observation(host, title, description, evidence, details, reported)
 
 
 def mapping(value):
@@ -170,8 +174,10 @@ def burp(root):
         classifications = xml_text(issue, "vulnerabilityClassifications")
         weaknesses = dict.fromkeys(match[0].upper() for match in IDENTIFIERS["CWE"].finditer(classifications))
         references = " ".join(list(weaknesses)[:8])
+        labels = reported_labels({"severity": severity, "confidence": confidence})
         yield observation(host, title, f"Burp Suite reported {title}. {references} {detail}",
-                          f"Reported severity: {severity}\nReported confidence: {confidence}\n{detail}")
+                          f"Reported severity: {severity}\nReported confidence: {confidence}\n{detail}",
+                          reported=labels)
 
 
 def nmap(root):
@@ -291,10 +297,83 @@ def structured(obj):
                           details=details)
 
 
+CSV_FIELDS = {"title", "description", "evidence"}
+CSV_CLASSIFICATION = {
+    "severity": {"informational": "Informational", "low": "Low", "medium": "Medium",
+                 "high": "High", "critical": "Critical", "unspecified": "Unspecified"},
+    "confidence": {"tentative": "Tentative", "firm": "Firm", "certain": "Certain",
+                   "low": "Low", "medium": "Medium", "high": "High", "unspecified": "Unspecified"},
+}
+
+
+def reported_labels(fields):
+    return {field: values[level] for field, values in CSV_CLASSIFICATION.items()
+            if (level := fields.get(field, "").strip().lower()) in values}
+
+
+def csv_reader(text):
+    if "\x00" in text:
+        raise InvalidArtifact
+    return csv.reader(StringIO(text, newline=""), strict=True)
+
+
+def tabular_preview(raw):
+    """Display redacted cells as literal text, not formulae or CSV exports."""
+    try:
+        reader = csv_reader(raw.decode("utf-8-sig"))
+        header = next(reader, [])
+        if (not 1 <= len(header) <= 32 or len(set(header)) != len(header)
+                or any(not label.strip() for label in header)):
+            raise InvalidArtifact
+        excerpts = [{"kind": "table_header", "text": " | ".join(clean(label, 120) for label in header)}]
+        count = 0
+        truncated = any(len(label) > 120 for label in header)
+        for cells in reader:
+            if len(cells) != len(header):
+                raise InvalidArtifact
+            count += 1
+            if count > MAX_ROWS:
+                raise ArtifactLimit
+            if count <= 8:
+                snippets = [clean(value, 120) for value in cells]
+                excerpts.append({"kind": "table_record", "text": " | ".join(snippets), "rows": [count]})
+                truncated |= any(len(value) > 120 for value in cells)
+        return {"status": "local_extraction", "document_class": "tabular_csv",
+                "columns": len(header), "data_records": count, "extracted": excerpts,
+                "truncated": truncated or count > 8}
+    except csv.Error:
+        raise InvalidArtifact from None
+
+
+def structured_csv(text):
+    reader = csv_reader(text)
+    fields = next(reader, [])
+    if (len(fields) != len(set(fields)) or not CSV_FIELDS <= set(fields) <= CSV_FIELDS | CSV_CLASSIFICATION.keys()):
+        raise InvalidArtifact
+    seen = False
+    for cells in reader:
+        if len(cells) != len(fields):
+            raise InvalidArtifact
+        row = dict(zip(fields, cells))
+        if any(len(row[field]) > limit for field, limit in (("title", 200), ("description", 8000), ("evidence", 8000))):
+            raise ArtifactLimit
+        labels = reported_labels(row)
+        if any(row.get(field, "").strip() and field not in labels for field in CSV_CLASSIFICATION):
+            raise InvalidArtifact
+        evidence = "\n".join([*(f"Reported {field}: {value}" for field, value in labels.items()),
+                              string(row["evidence"])])
+        seen = True
+        yield observation(None, string(row["title"]), string(row["description"]), evidence, reported=labels)
+    if not seen:
+        raise InvalidArtifact
+
+
 def parse_artifact(kind, raw):
     try:
         text = raw.decode("utf-8-sig")
-        if kind in ("burp", "nmap") or (kind == "zap" and text.lstrip().startswith("<")):
+        if kind == "evidence-csv":
+            rows = structured_csv(text)
+        elif kind in ("burp", "nmap") or (kind == "zap" and text.lstrip().startswith("<")):
             rows = {"burp": burp, "nmap": nmap, "zap": zap_xml}[kind](xml_document(text))
         else:
             rows = {"zap": zap_json, "har": har, "sarif": sarif, "evidence": structured}[kind](json_document(text))
@@ -306,5 +385,5 @@ def parse_artifact(kind, raw):
         return result
     except (ArtifactLimit, RecursionError):
         raise ArtifactLimit from None
-    except (ValueError, expat.ExpatError):
+    except (ValueError, csv.Error, expat.ExpatError):
         raise InvalidArtifact from None

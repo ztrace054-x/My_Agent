@@ -274,3 +274,6 @@ managed startup changes remain separate gates.
 reuse authenticated chat, paid request reservations and exact-model consent.
 The calculator does not add general tool authority. Run the `test_orbit_ii_*`
 contracts and exact archived Chromium gate with no real credentials.
+
+### ORBIT III (local candidate)
+[Supplied report processing and source provenance](SORA_SUPPLIED_REPORTS.md) stays local and preserves owner approval.

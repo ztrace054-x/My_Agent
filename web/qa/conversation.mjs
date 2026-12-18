@@ -574,6 +574,32 @@ async function run() {
     console.log('ORBIT II: deterministic Bengali calculation without approval or dispatch; one approved OpenAI tool attempt with exact local result');
 
 
+    const artifactBaseline = (await release.attempts()).length;
+    const reportWorkspace = (await release.api('workspaces',{kind:'pentest',name:'ORBIT III supplied fixtures'})).body.id;
+    const reportRoot = 'workspaces/'+reportWorkspace;
+    const evidenceTarget = (await release.api(reportRoot+'/target',{host:'report-fixture.example'})).body.id;
+    const reportCsv = 'title,description,evidence,severity,confidence\nPolicy note,মালিকের নথি,Observed fixture settings,low,firm\n';
+    const encodedReport = Buffer.from(reportCsv).toString('base64');
+    const previewedReport = await release.api(reportRoot+'/artifacts/review',{
+      approve:true,name:'fixture.csv',kind:'evidence-csv',content:encodedReport});
+    assert.equal(previewedReport.status,200);
+    assert.equal(previewedReport.body.distinct,1);
+    assert(previewedReport.body.extracted[0].text.includes('Reported severity: Low'));
+    assert.equal((await release.api(reportRoot+'/history')).body.length,1);
+    const importedReport = await release.api(reportRoot+'/artifacts/import',{
+      target:evidenceTarget,format:'evidence-csv',content:encodedReport});
+    assert.equal(importedReport.status,201);
+    const variant = await release.api(reportRoot+'/artifacts/import',{
+      target:evidenceTarget,format:'evidence-csv',content:Buffer.from('\ufeff'+reportCsv).toString('base64')});
+    assert.equal(variant.status,200);
+    assert(variant.body.duplicate && variant.body.id === importedReport.body.id);
+    const manifests = (await release.api(reportRoot+'/artifact_import')).body;
+    assert.equal(manifests.length,1);
+    assert.equal(manifests[0].data.source_versions.length,2);
+    assert.equal(manifests[0].data.source_versions[0],previewedReport.body.source_sha256);
+    assert.equal((await release.attempts()).length,artifactBaseline);
+    console.log('ORBIT III: real authenticated Chromium report path, private Bengali CSV, one evidence import and two raw versions, zero dispatch');
+
     verifyLocalRequests();
     console.log('PASS release-bound offline browser acceptance (zero off-loopback page requests)');
     return;

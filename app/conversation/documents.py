@@ -2,11 +2,14 @@
 from html.parser import HTMLParser
 from io import BytesIO
 import json
+import math
 import shutil
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
+
+from app.core.config import reject_constant, unique_object
 
 LINE_MAPPED_CODE = frozenset({".py", ".js", ".ts"})
 SOURCE_FORMATS = {".py", ".js", ".ts", ".go", ".rs", ".java", ".c", ".h", ".cpp", ".sql",
@@ -106,6 +109,13 @@ def pdf(raw):
                      if page.strip())
 
 
+def finite_json_float(value):
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError("Non-finite JSON number")
+    return result
+
+
 def extract(raw, extension):
     if extension == ".pdf":
         text = pdf(raw)
@@ -120,7 +130,8 @@ def extract(raw, extension):
     else:
         text = raw.decode("utf-8-sig")
         if extension == ".json":
-            json.loads(text)
+            json.loads(text, object_pairs_hook=unique_object, parse_constant=reject_constant,
+                       parse_float=finite_json_float)
         if extension in {".html", ".htm"}:
             parser = VisibleHTML()
             parser.feed(text)
