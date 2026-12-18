@@ -457,10 +457,11 @@ class Handler(BaseHTTPRequestHandler):
                     if type(text) is str and len(text) > 4000:
                         raise Problem(400, "message_exceeds_4000_characters")
                     if type(text) is str:
-                        roundtrip = roundtrip_expression(text) is not None
+                        mean_roundtrip = mean_request(text, roundtrip=True) is not None
+                        roundtrip = roundtrip_expression(text) is not None or mean_roundtrip
                         if roundtrip and obj.pop("approved_tool_roundtrip", None) is not True:
                             raise Problem(403, "tool_roundtrip_approval_required")
-                        if mean_request(text) is not None and obj.pop("approved_mean", None) is not True:
+                        if (mean_roundtrip or mean_request(text) is not None) and obj.pop("approved_mean", None) is not True:
                             raise Problem(403, "mean_approval_required")
                         if roundtrip or native_expression(text) is not None or mean_request(text) is not None:
                             session_auth, session_token = self.server.auth, self.token()

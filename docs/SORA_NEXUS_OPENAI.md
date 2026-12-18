@@ -81,7 +81,7 @@ All optional behavior remains off by default. The internal Python API
 `engine.local_tasks.run(plan, grant, session, cancelled=...)` accepts only
 trusted application plans and live owner callbacks. Never deserialize grants
 from a request. Bind the callback to the current authenticated owner, session,
-project, resources and permissions. The runner has no HTTP route, paid
+project, resources and permissions. The runner has no paid
 transport or write tool. A trusted workspace root must be supplied separately
 for the existing isolated workspace worker. GitHub and documentation operations
 interpret already approved snapshots and never fetch arbitrary URLs. Receipts
@@ -92,8 +92,9 @@ Use a new authorized task to reread mutable resources.
 The existing model, endpoint, context, budget and session checks still apply.
 `SORA_OPENAI_MEAN_TOOL=yes` permits the separate `/verify-mean 2,4,6`
 request with boolean `approved_mean`. Only the integer list is offered.
-There is no mean continuation. The Chat calculator continuation additionally
-requires `SORA_OPENAI_CHAT_ROUNDTRIP=yes` and the existing calculator,
+The separate `/verify-mean-roundtrip` requires `SORA_OPENAI_MEAN_ROUNDTRIP=yes`
+and `approved_tool_roundtrip` plus mean approval. Either Chat continuation additionally
+requires `SORA_OPENAI_CHAT_ROUNDTRIP=yes` and the corresponding tool,
 roundtrip and request-specific approvals. Do not enable these during review.
 
 Optional `SORA_OPENAI_TURN_NANO_USD` is a positive integer number of
@@ -104,3 +105,34 @@ request. The receipt estimate uses reported standard short usage only,
 including cached tokens as a subset and reasoning inside output. Missing
 counts remain unknown. This is neither an invoice nor a provider-side cap.
 Price reference checked 2026-12-18 at https://developers.openai.com/api/docs/pricing.
+
+### Authenticated local snapshot tasks
+
+Local HTTP only, under the normal authenticated API prefix and CSRF checks.
+POST `local-tasks/preview` with an object containing only `plan`. Its
+fields are `task` (fresh opaque ID), `project` (label only), and `steps`.
+Each step has exactly `key`, `tool`, `resource` (display label), `parameter`,
+`content` (base64 bytes or empty string), and `needs` (earlier keys only).
+For example, to compute statistics over a supplied numeric column use
+
+```json
+{"plan":{"task":"example-1","project":"demo","steps":[
+  {"key":"stats","tool":"csv_statistics","resource":"values.csv","parameter":"x","content":"eAoyCjQKNgo=","needs":[]},
+  {"key":"summary","tool":"report","resource":"local","parameter":"json","content":"","needs":["stats"]}
+]}}
+```
+
+Review the exact plan, input digests and destination. POST the same plan
+plus `approval_id` from preview and `approve: true` to `local-tasks/execute`.
+For an already approved identical plan use the string `reuse` instead of
+true. False never approves. Completed replays return digest receipts only.
+Send only the ID as `approval_id` to `local-tasks/revoke`. A new login,
+restart or 120-second expiry invalidates the preview. At most 64 previews
+are retained, in memory, with no supplied bytes. No file path, URL, model,
+persistent Memory or KB access is available here. Treat outputs as untrusted.
+Permitted operations are calculate (expression), csv_statistics (column),
+json (top-level field), sha256, markdown, assessment (supplied evidence
+CSV), kev (supplied record) and report (json or markdown). All operations
+are local, with at most eight steps, 480 KiB per snapshot, 1 MiB combined
+before the HTTP body cap, and 64 KiB per encoded step result. Private results
+are not stored. For a missing dependency result use a fresh approved task.

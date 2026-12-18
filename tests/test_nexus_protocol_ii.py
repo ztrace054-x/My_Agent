@@ -104,7 +104,10 @@ def test_partial(monkeypatch, wire):
 
 
 @pytest.mark.parametrize("endpoint", ["responses", "chat/completions"])
-def test_mean(monkeypatch, wire, service, endpoint):
+@pytest.mark.parametrize("continuation", [False, True])
+def test_mean(monkeypatch, wire, service, endpoint, continuation):
+    monkeypatch.setenv("SORA_OPENAI_MEAN_ROUNDTRIP", "yes")
+    monkeypatch.setenv("SORA_OPENAI_CHAT_ROUNDTRIP", "yes")
     monkeypatch.setenv("SORA_OPENAI_MEAN_TOOL", "yes")
     p = config(monkeypatch, "gpt-6-luna", endpoint)
     server, _, req = service(provider=p)
@@ -116,6 +119,9 @@ def test_mean(monkeypatch, wire, service, endpoint):
                 approved_provider="OpenAI", approved_model=p.model)
     if endpoint == "responses":
         data["approved_endpoint"] = endpoint
+    if continuation:
+        data["text"] = "/verify-mean-roundtrip ২,৪,৬"
+        data["approved_tool_roundtrip"] = True
     assert req("POST", route, data, cookie)[0] == 403 and not wire.requests
     args = '{"values":"২,৪,৬"}'
     if endpoint == "responses":
@@ -127,13 +133,16 @@ def test_mean(monkeypatch, wire, service, endpoint):
         from test_orbit_ii_native import call
         wire.payload = (call(args[:12], name="mean") + frame({"tool_calls": [
             {"index": 0, "function": {"arguments": args[12:]}}]}) + frame({}, "tool_calls") + DONE)
+    if continuation:
+        followup = response_wire(value_frames("4")) if endpoint == "responses" else frame({"content": "4"}, "stop")+DONE
+        wire.payloads[:] = [wire.payload, followup]
     status, _, body = req("POST", route, data | {"approved_mean": True}, cookie)
     assert status == 202, body
     mid = json.loads(body)["id"]
     req("GET", f"messages/{mid}/events", cookie=cookie)
     row = store.message(mid)
     assert row["state"] == "completed" and "Local mean: 4." in row["text"], row
-    assert len(wire.requests) == 1
+    assert len(wire.requests) == 1 + int(continuation)
 
 
 def test_cancellation_before_execution(monkeypatch, wire):
@@ -161,3 +170,31 @@ def test_context_exact_records():
     with pytest.raises(ValueError, match="budget"):
         reasoning.assemble([{"role": "user", "text": "Explain this."}], reasoning.classify("Explain this."),
                            budget=10000, estimated_token_budget=10)
+
+
+@pytest.mark.parametrize("change", ["model", "endpoint", "cap", "argument", "cost", "session", "context"])
+def test_continuation_binding(monkeypatch, wire, change):
+    monkeypatch.setenv("SORA_OPENAI_CALCULATOR_ROUNDTRIP", "yes")
+    p = config(monkeypatch, "gpt-6-luna", "responses")
+    c = control()
+    c.native_calculation = "1+2"
+    c.native_roundtrip = True
+    wire.payload = response_wire(calculator_frames())
+    assert "Local calculation: 3." in "".join(p.stream([], c))
+    if change == "model":
+        p = config(monkeypatch, "gpt-6.1-terra", "responses")
+    elif change == "endpoint":
+        p = config(monkeypatch, "gpt-6-luna")
+    elif change == "cap":
+        c.max_output_tokens = 512
+    elif change == "argument":
+        c.native_calculation = "3+4"
+    elif change == "context":
+        c.prompt.messages[0]["content"] = "unauthorized change"
+    elif change == "session":
+        c.tool_session_allowed = lambda: True
+    else:
+        monkeypatch.setenv("SORA_OPENAI_TURN_NANO_USD", "5000000000")
+    with pytest.raises(ProviderFailure, match="tool_approval_revoked"):
+        list(p.stream([], c))
+    assert len(wire.requests) == 1

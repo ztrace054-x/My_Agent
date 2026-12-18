@@ -121,7 +121,9 @@ class Engine:
                 raise Problem(503, "storage_recovery")
             roundtrip = roundtrip_expression(command)
             native = roundtrip if roundtrip is not None else native_expression(command)
-            values = mean_request(command)
+            mean_roundtrip = mean_request(command, roundtrip=True)
+            values = mean_request(command) if mean_roundtrip is None else mean_roundtrip
+            continue_tool = roundtrip is not None or mean_roundtrip is not None
             if native is not None or values is not None:
                 try:
                     if values is not None:
@@ -136,8 +138,9 @@ class Engine:
                 if (not getattr(p, capability, False) or not p.configured
                         or profile is None or "structured" not in profile.capabilities):
                     raise Problem(409, "openai_calculator_not_available")
-                if roundtrip is not None:
-                    if not getattr(p, "native_roundtrip", False) or profile.calls < 2:
+                if continue_tool:
+                    flag = "mean_roundtrip" if values is not None else "native_roundtrip"
+                    if not getattr(p, flag, False) or profile.calls < 2:
                         raise Problem(409, "openai_roundtrip_not_available")
                 if tool_session_allowed is None or not tool_session_allowed():
                     raise Problem(403, "tool_approval_revoked")
@@ -156,7 +159,7 @@ class Engine:
                 control = Control(timeout)
                 control.reserve_paid = self.reserve_paid
                 control.tool_scope = native
-                control.native_roundtrip = roundtrip is not None
+                control.native_roundtrip = continue_tool
                 control.tool_session_allowed = tool_session_allowed
                 def observe_attempt(attempt, index):
                     try:
@@ -386,7 +389,8 @@ class Engine:
             calculation_instruction = ("Call calculate. After a tool result, reply with only its exact value."
                                        if getattr(control, "native_roundtrip", False) else "Calculate.")
             if native and native.definition.name == "mean":
-                calculation_instruction = "Call mean."
+                calculation_instruction = ("Call mean. After a tool result, reply with only its exact value."
+                                           if control.native_roundtrip else "Call mean.")
             history = (self.store.context(cid, request, overflow=overflow) if native is None else
                        [{"role": "user", "text": calculation_instruction}])
             # Keep slash-command routing and prior-turn fences independent of

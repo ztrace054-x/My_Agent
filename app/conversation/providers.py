@@ -1,5 +1,6 @@
-"""OpenAI-compatible streaming. No redirects, tools or provider error bodies."""
+"""Bounded provider streaming with explicit native tool and endpoint admission."""
 import base64
+from hashlib import sha256
 import http.client
 import json
 import math
@@ -16,7 +17,7 @@ from urllib.parse import urlsplit
 
 from app.core.config import reject_constant, unique_object
 from .calculator import MAX_EXPRESSION
-from .nexus_tools import ToolRejected, ToolRun, calculator_scope
+from .nexus_tools import ToolCall, ToolRejected, ToolRun, calculator_scope
 from .instructions import wire_messages
 from .openai_capabilities import CHAT, RESPONSES, MODELS, QUOTA_CODES, RATE_CODES
 from .usage import Attempt, monotonic, utc
@@ -639,6 +640,9 @@ def fixed_provider_config(name, base, timeout, *, legacy_free=False):
 
 
 def check_tool_session(control):
+    matches = getattr(control, "tool_binding_valid", None)
+    if matches is not None and not matches():
+        raise ProviderFailure("tool_approval_revoked")
     allowed = getattr(control, "tool_session_allowed", None)
     if allowed is not None and not allowed():
         raise ProviderFailure("tool_approval_revoked")
@@ -662,8 +666,12 @@ def tool_output(scope, ident, arguments, control):
         return True
 
     try:
+        call = ToolCall(scope.definition.name, ident, arguments)
+        if getattr(control, "tool_receipt", None) is not None:
+            raise ToolRejected("tool_budget_exhausted")
         runner = ToolRun(scope, authorized=active, cancelled=lambda: False)
-        receipt = runner.execute(scope.definition.name, ident, arguments, terminal=True)
+        receipt = runner.execute(call.name, call.call_id, call.arguments_json, terminal=True)
+        control.tool_receipt = receipt
     except ToolRejected:
         raise ProviderFailure("invalid_tool_call") from None
     control.local_tool_count = getattr(control, "local_tool_count", 0) + 1
@@ -783,9 +791,11 @@ class OpenAI(ChatCompletions):
                                       and os.getenv("SORA_OPENAI_CALCULATOR_TOOL") == "yes")
         self.native_mean = bool(native and self.paid_caps is not None and self.chat_schema == "developer"
                                 and os.getenv("SORA_OPENAI_MEAN_TOOL") == "yes")
-        self.native_roundtrip = (self.native_calculator and (self.api_mode == RESPONSES
-                                 or os.getenv("SORA_OPENAI_CHAT_ROUNDTRIP") == "yes")
+        follow_up = self.api_mode == RESPONSES or os.getenv("SORA_OPENAI_CHAT_ROUNDTRIP") == "yes"
+        self.native_roundtrip = (self.native_calculator and follow_up
                                  and os.getenv("SORA_OPENAI_CALCULATOR_ROUNDTRIP") == "yes")
+        self.mean_roundtrip = (self.native_mean and follow_up
+                               and os.getenv("SORA_OPENAI_MEAN_ROUNDTRIP") == "yes")
         super().__init__(cfg)
 
     def prompt_size(self, prompt):
@@ -822,7 +832,10 @@ class OpenAI(ChatCompletions):
     def prepare_payload(self, assembled, control):
         payload = super().prepare_payload(assembled, control)
         if continuation := getattr(control, "tool_continuation", None):
-            if not self.native_roundtrip or not getattr(control, "native_roundtrip", False):
+            receipt = getattr(control, "tool_receipt", None)
+            permitted = {"calculate": self.native_roundtrip, "mean": self.mean_roundtrip}
+            if (not receipt or not permitted.get(receipt.name) or not getattr(control, "native_roundtrip", False)
+                    or len(control.attempts) != 1 or not control.attempts[0].success):
                 raise ProviderFailure("provider_unsupported_capability")
             key = "input" if self.api_mode == RESPONSES else "messages"
             payload[key] = [*payload[key], *continuation]
@@ -831,6 +844,8 @@ class OpenAI(ChatCompletions):
             return payload
         scope = native_scope(control)
         if scope is not None:
+            if control.attempts:
+                raise ProviderFailure("provider_budget_exceeded")
             enabled = {"calculate": self.native_calculator, "mean": self.native_mean}
             if not enabled.get(scope.definition.name):
                 raise ProviderFailure("provider_unsupported_capability")
@@ -894,6 +909,19 @@ class OpenAI(ChatCompletions):
     def stream(self, messages, control):
         if reason := configuration_failure(self):
             raise ProviderFailure(reason)
+        if native_scope(control) is not None or getattr(control, "tool_continuation", None):
+            def binding():
+                original = control.prompt.messages if control.prompt is not None else messages
+                context = sha256(json.dumps(original, ensure_ascii=False, sort_keys=True).encode()).digest()
+                return (context, self.name, self.model, self.api_mode, self.endpoint, self.config.base,
+                        self.paid_caps, os.getenv("SORA_OPENAI_TURN_NANO_USD"), native_scope(control),
+                        control.max_output_tokens, getattr(control, "native_roundtrip", False),
+                        getattr(control, "tool_session_allowed", None))
+
+            if not control.attempts:
+                control.tool_binding = binding()
+            control.tool_binding_valid = lambda: binding() == getattr(control, "tool_binding", None)
+            check_tool_session(control)
         yield from super().stream(messages, control)
 
 

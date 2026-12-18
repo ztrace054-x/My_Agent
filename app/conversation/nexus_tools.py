@@ -103,8 +103,9 @@ def calculator_scope(expression):
     return ToolScope(REGISTRY["calculate"], (("expression", expression),))
 
 
-def mean_request(text):
-    match = re.fullmatch(r"/verify-mean(?:\s+(.*))?", text.strip().lstrip("\ufeff").strip(), re.I | re.S)
+def mean_request(text, *, roundtrip=False):
+    prefix = "/verify-mean-roundtrip" if roundtrip else "/verify-mean"
+    match = re.fullmatch(prefix + r"(?:\s+(.*))?", text.strip().lstrip("\ufeff").strip(), re.I | re.S)
     return (match[1] or "") if match else None
 
 
@@ -172,6 +173,13 @@ def _validate_output(definition, value):
     if len(output) > MAX_RESULT_BYTES:
         raise ToolRejected("invalid_tool_output")
     return output
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    name: str
+    call_id: str
+    arguments_json: str = field(repr=False)
 
 
 @dataclass(frozen=True)
