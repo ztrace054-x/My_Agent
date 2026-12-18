@@ -51,3 +51,46 @@ def test_racing_turns_and_snapshots(tmp_path):
                     pool.submit(store.message, mid, timeout=0).result(2)
             assert store.finish(mid, "completed")
             assert store.message(mid)["text"] == "ready"
+
+
+def test_spilled_writer_can_commit_while_poll_waits(tmp_path, monkeypatch):
+    """A pager spill takes EXCLUSIVE before Store.tx reaches its commit."""
+    from contextlib import contextmanager
+    from threading import Event
+
+    store = Store(tmp_path / "spill")
+    mid, _ = store.reserve(store.create()["id"], "test", "text", "fixture", "model")
+    entered = Event()
+    publish = store._publish
+
+    @contextmanager
+    def observe(timeout):
+        with publish(timeout):
+            entered.set()
+            yield
+
+    monkeypatch.setattr(store, "_publish", observe)
+    with ThreadPoolExecutor(1) as pool:
+        with store.tx() as db:
+            db.execute("PRAGMA cache_size=3")
+            db.execute("PRAGMA cache_spill=1")
+            db.execute("UPDATE messages SET text=? WHERE id=?", ("x"*200000, mid))
+            with closing(sqlite3.connect(store.path, timeout=0)) as probe:
+                with pytest.raises(sqlite3.OperationalError, match="locked"):
+                    probe.execute("SELECT * FROM messages")
+            reader = pool.submit(store.message, mid, timeout=1)
+            assert entered.wait(2)
+        assert reader.result(2)["text"] == "x"*200000
+
+
+def test_terminal_delete_before_usage_write(tmp_path):
+    from app.conversation.usage import Attempt
+    store = Store(tmp_path / "delete")
+    cid = store.create()["id"]
+    mid, _ = store.reserve(cid, "test", "text", "fixture", "model")
+    attempt = Attempt()
+    store.begin_attempt(mid, attempt, 0)
+    store.finish(mid, "completed")
+    store.delete(cid)
+    store.record_usage(mid, [attempt], 1)
+    assert store.task_usage(mid)["attempts"] == []

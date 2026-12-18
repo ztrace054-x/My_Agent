@@ -170,7 +170,11 @@ class Store:
         if not attempts:
             return
         with self.tx() as db:
-            provider, model = db.execute("SELECT provider,model FROM messages WHERE id=?", (mid,)).fetchone()
+            message = db.execute("SELECT provider,model FROM messages WHERE id=?", (mid,)).fetchone()
+            if message is None:
+                # Deletion after terminal publication also deletes its usage.
+                return
+            provider, model = message
             for index, attempt in enumerate(attempts):
                 tokens = attempt.reported_tokens()
                 db.execute("""INSERT INTO model_usage
@@ -324,7 +328,12 @@ class Store:
 
     def message(self, mid, *, timeout=BUSY_TIMEOUT):
         deadline = monotonic() + timeout
-        with self._publish(timeout), self.tx(False, timeout=max(0, deadline - monotonic())) as db:
+        # Wait behind an in-flight commit, but release the gate BEFORE
+        # entering SQLite. A writer that spilled dirty pages can already
+        # hold EXCLUSIVE and must be able to reach commit to unblock us.
+        with self._publish(timeout):
+            remaining = max(0, deadline - monotonic())
+        with self.tx(False, timeout=remaining) as db:
             r=db.execute("SELECT * FROM messages WHERE id=? AND role='assistant'",(mid,)).fetchone()
             if not r:
                 raise Problem(404,"unknown_message")
