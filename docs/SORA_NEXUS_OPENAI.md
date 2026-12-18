@@ -1,0 +1,76 @@
+# NEXUS I: explicit OpenAI endpoints and bounded local tools
+
+The ordinary path stays on Chat Completions. OpenAI remains opt-in. An owner
+can explicitly select the fixed OpenAI Responses endpoint with
+`SORA_OPENAI_ENDPOINT=responses`, a supported exact model, developer-message
+schema, and the existing paid configuration and request caps. The server
+requires the selected endpoint in each Responses consent. A failed attempt
+does not trigger a retry, endpoint substitution, or provider fallback.
+No claim of live connectivity, retention entitlement, or account access
+follows from this offline profile.
+
+| Model | Chat Completions | Responses | Functions in this release |
+| --- | --- | --- | --- |
+| `gpt-6-luna` | Text | Text | Chat uses `reasoning_effort: "none"`; Responses uses its native schema |
+| `gpt-6.1-terra` | Text | Text | Responses only |
+| `gpt-5-nano`, `gpt-4.1-nano` and listed retired snapshots | Disabled | Disabled | No automatic replacement |
+| Other owner-configured models | Existing explicit Chat text contract only; unverified | Disabled | No inferred capability |
+
+OpenAI documents [Luna](https://developers.openai.com/api/docs/models/gpt-6-luna),
+[Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra),
+[retired model IDs](https://developers.openai.com/api/docs/deprecations),
+[streaming events](https://developers.openai.com/api/reference/resources/responses/streaming-events),
+and [function calling](https://developers.openai.com/api/docs/guides/function-calling).
+Both active profiles document structured outputs; NEXUS does not expose
+arbitrary structured-output schemas to chat. On modern Chat the app uses
+developer messages, `max_completion_tokens`, and usage trailers. Responses uses
+developer messages, `max_output_tokens`, terminal usage, and `store:false`.
+That flag is not a promise of zero vendor-side retention. Responses latency
+includes buffering until terminal validation; this opt-in subset excludes
+multimodal input, provider-hosted tools, and unknown stream item types.
+
+## Tool authority and cost
+
+- `/calc` runs locally without provider dispatch.
+- `/verify-calc` offers only the exact owner-provided expression as a strict
+  calculator schema, while paid opt-in and the calculator flag are active.
+  The owner session is checked again before local execution. Tool arguments are not acted on until the complete correlated stream is
+  validated. The result is computed locally; there is no second request.
+- `/verify-calc-roundtrip` is a distinct Responses-only protocol rehearsal.
+  It remains off unless `SORA_OPENAI_CALCULATOR_ROUNDTRIP=yes` and the ordinary
+  calculator and paid flags are on. It requires approval for up to two paid
+  requests, including disclosure of the one local arithmetic value. It
+  rechecks authorization and reserves budget before a second dispatch.
+  The second input replays only the isolated original input, the correlated
+  reasoning/function items, and the calculator result. It includes no
+  conversation history, private documents, Memory, or Knowledge Base. It
+  offers no further tools, and mismatched provider output is not rendered
+  as confirmation of the local result.
+- The authenticated workspace artifact review endpoint accepts optional
+  `statistics_column` for an owner-approved supplied CSV. The scoped tool
+  calculates an exact count, min, max, mean, and range and returns the original
+  source digest. No raw rows, filesystem paths, or provider call are needed;
+  malformed columns or rows are rejected, not filled or guessed.
+- No model output grants authority. The registry is not an arbitrary shell,
+  filesystem interface, outbound networking layer, or offensive workflow.
+  Existing read/research/report interfaces keep their separate permissions.
+
+Usage records can carry the fixed endpoint, serialized request JSON bytes,
+and provider-reported totals and subset counts. Bytes are not billed tokens;
+cached and reasoning counts are not added to total counts. Old records and
+missing reports remain unknown. Portable logical exports do not carry the
+new transport telemetry; a normal physical database backup does. Request
+caps are not a dollar ceiling. The offline estimate requires a matching
+dated rate card; current Luna/Terra estimates additionally require explicit
+standard short pricing and known cache-write count. No missing usage is
+treated as free or independently reconciled billing.
+
+## Future activation
+
+No live requests were authorized for this candidate. Keep the key out of
+chat, Git, logs, and browser storage. After a separate owner decision, use
+a disposable loopback instance, a dedicated restricted API key and a low
+provider-side hard limit if available. First approve a synthetic text test,
+then separately approve a one-attempt calculator probe. A two-attempt
+roundtrip is optional and needs its own narrow approval. Compare receipts
+with the provider console before any personal workflow.

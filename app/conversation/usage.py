@@ -5,8 +5,43 @@ from time import monotonic
 from uuid import uuid4
 
 
+_ENDPOINTS = frozenset({"/chat/completions", "/responses", "/messages"})
+_COUNTS = ("prompt_tokens", "completion_tokens", "total_tokens", "cached_input_tokens",
+           "cache_creation_input_tokens", "thinking_tokens")
+
+
 def utc():
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+
+def _count(value):
+    return type(value) is int and 0 <= value < 2**63
+
+
+def _counts(values):
+    """Return reported counts, or None for malformed/contradictory receipts."""
+    if not isinstance(values, dict):
+        return None
+    found = {key: values[key] for key in _COUNTS if values.get(key) is not None}
+    if any(not _count(value) for value in found.values()):
+        return None
+
+    prompt = found.get("prompt_tokens")
+    completion = found.get("completion_tokens")
+    total = found.get("total_tokens")
+    if total is not None:
+        if any(value is not None and value > total for value in (prompt, completion)):
+            return None
+        if prompt is not None and completion is not None and prompt + completion != total:
+            return None
+    cached = found.get("cached_input_tokens", 0)
+    cache_write = found.get("cache_creation_input_tokens", 0)
+    thinking = found.get("thinking_tokens", 0)
+    if prompt is not None and cached + cache_write > prompt:
+        return None
+    if completion is not None and thinking > completion:
+        return None
+    return found
 
 
 @dataclass
@@ -22,18 +57,50 @@ class Attempt:
     tokens: dict = field(default_factory=dict)
     category: str = "conversation"
     success: bool = False
+    endpoint: str | None = None
+    request_bytes: int | None = None
+    _usage_invalid: bool = field(default=False, init=False, repr=False)
+
+    def wire_metadata(self):
+        endpoint = self.endpoint if isinstance(self.endpoint, str) and self.endpoint in _ENDPOINTS else None
+        request_bytes = self.request_bytes if type(self.request_bytes) is int and 0 < self.request_bytes < 2**63 else None
+        return endpoint, request_bytes
+
+    def reported_tokens(self):
+        return {} if self._usage_invalid else (_counts(self.tokens) or {})
 
     def observe(self, packet):
         usage = packet.get("usage")
-        if not isinstance(usage, dict):
+        if self._usage_invalid or not isinstance(usage, dict):
             return
-        details = usage.get("completion_tokens_details")
-        values = {key: usage.get(key) for key in ("prompt_tokens", "completion_tokens", "total_tokens",
-                                                  "cached_input_tokens", "cache_creation_input_tokens")}
-        if isinstance(prompt_details := usage.get("prompt_tokens_details"), dict):
-            values["cached_input_tokens"] = prompt_details.get("cached_tokens")
-        if isinstance(details, dict):
-            values["thinking_tokens"] = details.get("reasoning_tokens")
-        for key, value in values.items():
-            if type(value) is int and 0 <= value < 2**63:
-                self.tokens[key] = value
+        values = {key: usage[key] for key in _COUNTS if usage.get(key) is not None}
+        for group, names in (
+            ("prompt_tokens_details", (("cached_tokens", "cached_input_tokens"),
+                                       ("cache_write_tokens", "cache_creation_input_tokens"))),
+            ("completion_tokens_details", (("reasoning_tokens", "thinking_tokens"),)),
+        ):
+            details = usage.get(group)
+            if not isinstance(details, dict):
+                continue
+            for source, target in names:
+                new = details.get(source)
+                if new is not None:
+                    if target in values and values[target] != new:
+                        self._usage_invalid = True
+                        self.tokens.clear()
+                        return
+                    # Unlike True == 1, both wire values must be real counts.
+                    if target not in values or _count(values[target]):
+                        values[target] = new
+        if any(not _count(value) for value in values.values()):
+            # Preserve compatibility with early non-authoritative usage frames,
+            # but do not present stale app metrics after a malformed trailer.
+            self._usage_invalid = bool(self.tokens)
+            self.tokens.clear()
+            return
+        combined = _counts({**self.tokens, **values})
+        if combined is None:
+            self._usage_invalid = True
+            self.tokens.clear()
+        else:
+            self.tokens = combined

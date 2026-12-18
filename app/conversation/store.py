@@ -49,11 +49,14 @@ class Store:
                 context_messages INTEGER, context_chars INTEGER, prompt_tokens INTEGER,
                 completion_tokens INTEGER, thinking_tokens INTEGER, tool_tokens INTEGER,
                 total_tokens INTEGER, external_calls INTEGER NOT NULL DEFAULT 0)""")
-            if "task_category" not in {row[1] for row in db.execute("PRAGMA table_info(model_usage)")}:
-                db.execute("ALTER TABLE model_usage ADD COLUMN task_category TEXT")
-            for column in ("cached_input_tokens", "cache_creation_input_tokens"):
-                if column not in {row[1] for row in db.execute("PRAGMA table_info(model_usage)")}:
-                    db.execute(f"ALTER TABLE model_usage ADD COLUMN {column} INTEGER")
+            usage_columns = {row[1] for row in db.execute("PRAGMA table_info(model_usage)")}
+            for column, datatype in (
+                ("task_category", "TEXT"), ("cached_input_tokens", "INTEGER"),
+                ("cache_creation_input_tokens", "INTEGER"), ("endpoint", "TEXT"),
+                ("request_bytes", "INTEGER"),
+            ):
+                if column not in usage_columns:
+                    db.execute(f"ALTER TABLE model_usage ADD COLUMN {column} {datatype}")
             db.execute("""CREATE TABLE IF NOT EXISTS paid_request_budget(
                 provider TEXT PRIMARY KEY CHECK(provider IN ('OpenAI','Anthropic')),
                 day TEXT NOT NULL, day_count INTEGER NOT NULL CHECK(day_count >= 0),
@@ -117,32 +120,37 @@ class Store:
     def begin_attempt(self, mid, attempt, index):
         with self.tx() as db:
             db.execute("""INSERT INTO model_usage
-                (id,message,attempt_index,started,context_messages,context_chars,task_category)
-                VALUES (?,?,?,?,?,?,?)""", (attempt.id, mid, index, attempt.started,
-                                           attempt.context_messages, attempt.context_chars, attempt.category))
+                (id,message,attempt_index,started,context_messages,context_chars,task_category,endpoint,request_bytes)
+                VALUES (?,?,?,?,?,?,?,?,?)""", (attempt.id, mid, index, attempt.started,
+                                               attempt.context_messages, attempt.context_chars, attempt.category,
+                                               *attempt.wire_metadata()))
 
     def record_usage(self, mid, attempts, app_ms):
         if not attempts:
             return
         with self.tx() as db:
             for index, attempt in enumerate(attempts):
-                tokens = attempt.tokens
+                tokens = attempt.reported_tokens()
                 db.execute("""INSERT INTO model_usage
                     (id,message,attempt_index,started,finished,provider_ms,first_ms,app_ms,
                      success,context_messages,context_chars,prompt_tokens,completion_tokens,
-                     thinking_tokens,total_tokens,cached_input_tokens,cache_creation_input_tokens)
-                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                     thinking_tokens,total_tokens,cached_input_tokens,cache_creation_input_tokens,
+                     task_category,endpoint,request_bytes)
+                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     ON CONFLICT(id) DO UPDATE SET finished=excluded.finished,
                     provider_ms=excluded.provider_ms,first_ms=excluded.first_ms,app_ms=excluded.app_ms,
                     success=excluded.success,prompt_tokens=excluded.prompt_tokens,
                     completion_tokens=excluded.completion_tokens,thinking_tokens=excluded.thinking_tokens,
                     total_tokens=excluded.total_tokens,cached_input_tokens=excluded.cached_input_tokens,
-                    cache_creation_input_tokens=excluded.cache_creation_input_tokens""",
+                    cache_creation_input_tokens=excluded.cache_creation_input_tokens,
+                    endpoint=COALESCE(model_usage.endpoint,excluded.endpoint),
+                    request_bytes=COALESCE(model_usage.request_bytes,excluded.request_bytes)""",
                     (attempt.id, mid, index, attempt.started, attempt.finished,
                      attempt.provider_ms, attempt.first_ms, app_ms, attempt.success,
                      attempt.context_messages, attempt.context_chars, tokens.get("prompt_tokens"),
                      tokens.get("completion_tokens"), tokens.get("thinking_tokens"), tokens.get("total_tokens"),
-                     tokens.get("cached_input_tokens"), tokens.get("cache_creation_input_tokens")))
+                     tokens.get("cached_input_tokens"), tokens.get("cache_creation_input_tokens"),
+                     attempt.category, *attempt.wire_metadata()))
 
     def create(self):
         chat = dict(id=uid(), title="New conversation", created=now())

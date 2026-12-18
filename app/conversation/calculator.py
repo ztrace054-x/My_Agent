@@ -11,6 +11,7 @@ OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast
 LOCAL = re.compile(r"^(?:calculate|compute|what is|হিসাব করো|হিসাব করুন)\s+(.+?)[?？।]?$", re.I)
 EXPLICIT = re.compile(r"^/calc(?:\s+(.*))?$", re.I | re.S)
 NATIVE = re.compile(r"^/verify-calc(?:\s+(.*))?$", re.I | re.S)
+ROUNDTRIP = re.compile(r"^/verify-calc-roundtrip(?:\s+(.*))?$", re.I | re.S)
 SCALAR = re.compile(r"[0-9()+*/. \t-]+")
 NUMBER = re.compile(r"[0-9]{1,18}(?:\.[0-9]{1,18})?")
 
@@ -38,6 +39,11 @@ def expression(text):
 
 def native_expression(text):
     match = NATIVE.fullmatch(text.strip().lstrip("\ufeff").strip())
+    return normalize(match[1] or "") if match else None
+
+
+def roundtrip_expression(text):
+    match = ROUNDTRIP.fullmatch(text.strip().lstrip("\ufeff").strip())
     return normalize(match[1] or "") if match else None
 
 

@@ -1,5 +1,6 @@
 """Conversation orchestration. The review service has no dependency on this module."""
 import threading
+import json
 from contextlib import closing, contextmanager
 import os
 from .task_planner import TaskPlanner
@@ -22,7 +23,7 @@ from .reasoning import (
     is_skill_request, prepare, prompt_budget, skill_answer,
 )
 from .skill_execution import Journal
-from .calculator import compute, native_expression
+from .calculator import compute, native_expression, roundtrip_expression
 from .routing import TurnBudget, local_reply, prompt_size, requirements
 from .store import Problem, uid
 from .tool_policy import ToolPolicy
@@ -31,7 +32,10 @@ from .public_intelligence import PublicIntelligence
 from .context import context_budget
 
 CHAT_FAILURE_MESSAGES = {
+    "tool_approval_revoked": "The approval session ended. SORA stopped the tool workflow.",
+    "invalid_tool_confirmation": "OpenAI did not confirm the exact local result.",
     "invalid_tool_call": "OpenAI returned an unverified calculator request. SORA did not execute it.",
+    "provider_model_retired": "The configured OpenAI model has been retired. Select a supported model explicitly.",
     "paid_request_budget": "The selected provider's local paid request limit is exhausted.",
     "paid_budget_unavailable": "SORA could not reserve a paid request. No request was sent.",
     "provider_request_rejected": "The provider rejected this request. Check model availability, parameters and input limits.",
@@ -40,6 +44,8 @@ CHAT_FAILURE_MESSAGES = {
     "provider_unsupported_capability": "The selected provider does not support this input in SORA.",
     "provider_timeout": "The request timed out. This does not establish a quota issue; "
                         "the provider may have received the request.",
+    "provider_rate_limit": "OpenAI reported rate limiting. Wait before manually resubmitting.",
+    "provider_quota_exhausted": "OpenAI reported a credit or spend limit. Check the provider console before trying again.",
     "provider_quota": "The provider reported a rate or quota limit (HTTP 429). "
                       "Check its usage and rate limits before resubmitting.",
     "groq_quota_stop": "The local Groq stop marker blocks requests after a limit signal. "
@@ -90,7 +96,7 @@ class Engine:
         self.draining = False
         self.recovery_lock = threading.Lock()
 
-    def submit(self, cid, request, text, started=None, correlation=None, *, local_only=False):
+    def submit(self, cid, request, text, started=None, correlation=None, *, local_only=False, tool_session_allowed=None):
         started = monotonic() if started is None else started
         with self.lock:
             p = self.router.provider
@@ -109,7 +115,8 @@ class Engine:
                 raise Problem(503, "draining")
             if self.pending:
                 raise Problem(503, "storage_recovery")
-            native = native_expression(command)
+            roundtrip = roundtrip_expression(command)
+            native = roundtrip if roundtrip is not None else native_expression(command)
             if native is not None:
                 try:
                     compute(native)
@@ -119,6 +126,11 @@ class Engine:
                 if (not getattr(p, "native_calculator", False) or not p.configured
                         or profile is None or "structured" not in profile.capabilities):
                     raise Problem(409, "openai_calculator_not_available")
+                if roundtrip is not None:
+                    if not getattr(p, "native_roundtrip", False) or profile.calls < 2:
+                        raise Problem(409, "openai_roundtrip_not_available")
+                if tool_session_allowed is None or not tool_session_allowed():
+                    raise Problem(403, "tool_approval_revoked")
             parts = command.replace("\ufeff", " ").split(maxsplit=1)
             if parts and parts[0].lower().split(":", 1)[0] in {
                     "/local-search", "/local-compare", "/local-check", "/tools"}:
@@ -134,6 +146,8 @@ class Engine:
                 control = Control(timeout)
                 control.reserve_paid = self.reserve_paid
                 control.native_calculation = native
+                control.native_roundtrip = roundtrip is not None
+                control.tool_session_allowed = tool_session_allowed
                 def observe_attempt(attempt, index):
                     try:
                         self.store.begin_attempt(mid, attempt, index)
@@ -359,8 +373,10 @@ class Engine:
             length=0
             overflow = []
             native = getattr(control, "native_calculation", None)
+            calculation_instruction = ("Call calculate. After a tool result, reply with only its exact value."
+                                       if getattr(control, "native_roundtrip", False) else "Calculate.")
             history = (self.store.context(cid, request, overflow=overflow) if native is None else
-                       [{"role": "user", "text": "Calculate."}])
+                       [{"role": "user", "text": calculation_instruction}])
             # Keep slash-command routing and prior-turn fences independent of
             # surrounding whitespace, without changing the stored transcript.
             for row in history:
@@ -390,7 +406,11 @@ class Engine:
             def stream(selected, control):
                 control.check()
                 if budget is not None:
-                    size = getattr(p, "prompt_size", prompt_size)(control.prompt)
+                    if getattr(control, "calculator_continuation", None):
+                        payload = p.prepare_payload(control.prompt.messages, control)
+                        size = len(json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode())
+                    else:
+                        size = getattr(p, "prompt_size", prompt_size)(control.prompt)
                     if not budget.allows(size, control.max_output_tokens):
                         raise ProviderFailure("provider_budget_exceeded")
                     if control.max_output_tokens is None:
@@ -486,6 +506,12 @@ class Engine:
             control.check()
             if not length:
                 raise ProviderFailure("empty_response")
+            if getattr(control, "native_roundtrip", False):
+                confirmation = "".join(stream(selected, control))
+                control.check()
+                if confirmation.strip() != control.calculator_value:
+                    raise ProviderFailure("invalid_tool_confirmation")
+                terminal_text = "\n\nOpenAI confirmed the local result on its second response."
             if report_chunks is not None:
                 # Match across provider chunks and publish only after successful completion.
                 answer = redact_evidence("".join(report_chunks))

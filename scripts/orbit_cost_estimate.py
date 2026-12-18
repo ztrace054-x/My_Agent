@@ -35,8 +35,12 @@ def estimate(receipt, card, *, today):
     usage, rates = receipt.get("usage"), card.get("usd_per_million_tokens")
     if not isinstance(usage, dict) or not isinstance(rates, dict):
         return None
+    modern_openai = provider == "OpenAI" and model in {"gpt-6-luna", "gpt-6.1-terra"}
+    if modern_openai and (card.get("pricing_class") != "standard_short"
+                          or receipt.get("pricing_class") != "standard_short"):
+        return None
     fields = ["prompt_tokens", "completion_tokens", "cached_input_tokens"]
-    if provider == "Anthropic":
+    if provider == "Anthropic" or modern_openai:
         fields.append("cache_creation_input_tokens")
     counts = [usage.get(field) for field in fields]
     if any(type(n) is not int or not 0 <= n < 2**61 for n in counts):
@@ -44,10 +48,10 @@ def estimate(receipt, card, *, today):
     included_input, output, cache_read, *creation = counts
     cache_write = creation[0] if creation else 0
     plain = included_input - cache_read - cache_write
-    if plain < 0:
+    if plain < 0 or modern_openai and included_input > 272000:
         return None
     charged = {"input": plain, "output": output, "cached_input": cache_read}
-    if provider == "Anthropic":
+    if provider == "Anthropic" or modern_openai:
         charged["cache_creation"] = cache_write
     total = Decimal(0)
     for field, tokens in charged.items():

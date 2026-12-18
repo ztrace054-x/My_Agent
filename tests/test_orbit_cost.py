@@ -45,3 +45,28 @@ def test_unverified_estimate_returns_no_amount(case):
     if case == "nondecimal_rate": rates["input"] = "NaN"
     if case == "bool_count": usage["completion_tokens"] = True
     assert estimate(receipt, card, today=TODAY) is None
+
+
+@pytest.mark.parametrize("model", ["gpt-6-luna", "gpt-6.1-terra"])
+@pytest.mark.parametrize("condition", ["valid", "wrong_class", "long_input", "no_cache_writes", "no_write_rate", "overlap"])
+def test_current_openai_prices_require_matching_class_and_reported_subsets(model, condition):
+    receipt, card = inputs("OpenAI")
+    for obj in (receipt, card):
+        obj["model"] = model
+        obj["pricing_class"] = "standard_short"
+    usage = receipt["usage"]
+    if condition == "wrong_class":
+        receipt["pricing_class"] = "unknown"
+    if condition == "long_input":
+        usage["prompt_tokens"] = 272001
+    if condition == "no_cache_writes":
+        del usage["cache_creation_input_tokens"]
+    if condition == "no_write_rate":
+        del card["usd_per_million_tokens"]["cache_creation"]
+    if condition == "overlap":
+        usage["cache_creation_input_tokens"] = 100
+    value = estimate(receipt, card, today=TODAY)
+    if condition == "valid":
+        assert Decimal(value["estimate_usd"]) == Decimal("0.000535")
+    else:
+        assert value is None

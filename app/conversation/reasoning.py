@@ -554,6 +554,10 @@ def assemble(history, plan, *, memory="", knowledge="", references=(), budget):
     keep = []
     seen = set()
     for age, group in enumerate(reversed(groups)):
+        # An exact group already retained cannot affect selection or the budget.
+        identity = tuple((prior[i]["role"], prior[i]["content"]) for i in group)
+        if identity in seen:
+            continue
         size = sum(message_bytes(prior[i]) for i in group)
         if used + size > budget:
             # A self-contained engineering request can reuse a short,
@@ -568,7 +572,7 @@ def assemble(history, plan, *, memory="", knowledge="", references=(), budget):
             if size > WORKING_LIMIT or used + size > budget:
                 continue
             group = group[:1]
-        identity = tuple((prior[i]["role"], prior[i]["content"]) for i in group)
+            identity = identity[:1]
         if identity not in seen:
             seen.add(identity)
             keep.append(group)

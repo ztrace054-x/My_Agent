@@ -20,6 +20,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from .auth import OwnerAuth, auth_path, private_directory, private_file, session_cookie, session_token
 from app.core.config import unique_object, reject_constant
+from .calculator import native_expression, roundtrip_expression
 from .store import Store, Problem
 from .engine import Engine
 from .instructions import SKILLS
@@ -436,10 +437,24 @@ class Handler(BaseHTTPRequestHandler):
                                 raise Problem(403, "model_approval_required")
                             if obj.pop("approved_model") != engine.router.provider.model:
                                 raise Problem(409, "provider_changed")
+                            endpoint = getattr(engine.router.provider, "api_mode", None)
+                            approved_endpoint = obj.pop("approved_endpoint", None)
+                            if endpoint == "responses" and approved_endpoint is None:
+                                raise Problem(403, "endpoint_approval_required")
+                            if approved_endpoint is not None and approved_endpoint != endpoint:
+                                raise Problem(409, "provider_changed")
                     text=obj.get("text")
                     request=obj.get("request_id")
+                    tool_session_allowed = None
                     if type(text) is str and len(text) > 4000:
                         raise Problem(400, "message_exceeds_4000_characters")
+                    if type(text) is str:
+                        roundtrip = roundtrip_expression(text) is not None
+                        if roundtrip and obj.pop("approved_tool_roundtrip", None) is not True:
+                            raise Problem(403, "tool_roundtrip_approval_required")
+                        if roundtrip or native_expression(text) is not None:
+                            session_auth, session_token = self.server.auth, self.token()
+                            tool_session_allowed = lambda: session_auth.valid(session_token)
                     if set(obj)!={"text","request_id"} or type(text)!=str or not text.strip() or type(request)!=str:
                         raise Problem(400,"invalid_message")
                     try:
@@ -454,7 +469,8 @@ class Handler(BaseHTTPRequestHandler):
                         raise Problem(409, "project_review_requires_local_route")
                     if public_lookup_intent(text):
                         raise Problem(409, "public_lookup_requires_preview")
-                    mid = engine.submit(m[1], request, text, started, self.correlation, local_only=local_only)
+                    mid = engine.submit(m[1], request, text, started, self.correlation,
+                                        local_only=local_only, tool_session_allowed=tool_session_allowed)
                 return self.reply(202, {"id": mid})
             if (m:=re.fullmatch("messages/("+ID+")/cancel",path)) and not obj:
                 return self.reply(200,{"state":engine.cancel(m[1])})

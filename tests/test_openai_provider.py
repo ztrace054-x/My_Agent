@@ -42,15 +42,21 @@ def openai(monkeypatch):
 
 @pytest.fixture
 def wire(monkeypatch):
-    captured = SimpleNamespace(requests=[], connections=[], status=200, payload=COMPLETE, response=None)
+    captured = SimpleNamespace(requests=[], connections=[], status=200, payload=COMPLETE, payloads=[], response=None, on_readline=None)
 
     class Response(io.BytesIO):
         def __init__(self):
-            super().__init__(captured.payload)
+            super().__init__(captured.payloads.pop(0) if captured.payloads else captured.payload)
             self.status = captured.status
             self.headers = Message()
             self.headers["Content-Type"] = "text/event-stream"
             self.headers["Location"] = "https://fixture.invalid/never-follow"
+
+        def readline(self, size=-1):
+            data = super().readline(size)
+            if captured.on_readline is not None:
+                captured.on_readline(data)
+            return data
 
     class Connection:
         def __init__(self, hostname, port, *, timeout):

@@ -80,6 +80,7 @@ function describe(error        ) {
   if (error instanceof ApiError && error.message === 'request_locality_changed') return 'This request already belongs to an earlier provider turn. Its result is unchanged.';
   if (error instanceof ApiError && error.message === 'invalid_calculator_expression') return 'Use a valid short arithmetic expression. Nothing was sent.';
   if (error instanceof ApiError && error.message === 'offline_mode') return 'Local mode is active. Select a configured provider in Models for this request.';
+  if (error instanceof ApiError && error.message === 'endpoint_approval_required') return 'Approve the selected API endpoint before sending this paid request.';
   if (error instanceof ApiError && error.message === 'model_approval_required') return 'Approve the selected model before sending this paid request.';
   return (error instanceof Error ? error.message : 'Service unavailable').replaceAll('_',' ');
 }
@@ -1034,7 +1035,7 @@ function slashCommand(text       ) {
 
 function chatText(text       ) {
   const command = slashCommand(text);
-  if (command === '/kb' || command === '/skill' || command === '/research' || ['/calc','/verify-calc'].includes(command?.toLowerCase() ?? '')) return text;
+  if (command === '/kb' || command === '/skill' || command === '/research' || ['/calc','/verify-calc','/verify-calc-roundtrip'].includes(command?.toLowerCase() ?? '')) return text;
   if (document.querySelector('[data-mode=research][aria-pressed=true]')) {
     return '/research '+text;
   }
@@ -1071,6 +1072,8 @@ async function send() {
   const selected = provider.provider;
   const model = provider.model;
   const paid = Boolean(provider.paid);
+  const endpoint = provider.endpoint;
+  const roundtrip = slashCommand(text)?.toLowerCase() === '/verify-calc-roundtrip';
   const cloud = ['Gemini', 'GroqCloud', 'OpenAI', 'Anthropic'].includes(selected);
   voice.cancel();
   busy = true;
@@ -1091,7 +1094,7 @@ async function send() {
       setOrb('idle');
       return;
     }
-    if (!localOnly && cloud && !confirm('Approve sending this request and applicable conversation context to '+selected+(paid ? ' ('+model+', billed request)' : '')+'? Deep Research may also search Wikipedia if enabled on the server.')) {
+    if (!localOnly && cloud && !confirm('Approve sending this request and applicable conversation context to '+selected+(paid ? ' ('+model+(endpoint ? ', '+endpoint+' API' : '')+(roundtrip ? ', up to two billed requests including the local arithmetic result)' : ', billed request)') : '')+'? Deep Research may also search Wikipedia if enabled on the server.')) {
       setOrb('idle');
       return;
     }
@@ -1102,7 +1105,7 @@ async function send() {
     }
     const result = await api('conversations/'+current.id+'/messages',{
       text,request_id:request.id,...(localOnly ? {local_only:true} :
-        {approved_provider:selected,...(cloud?{approved_context:true}:{}),...(paid?{approved_model:model}:{})})
+        {approved_provider:selected,...(cloud?{approved_context:true}:{}),...(paid?{approved_model:model,...(endpoint?{approved_endpoint:endpoint}:{}),...(roundtrip?{approved_tool_roundtrip:true}:{})}:{})})
     });
     request = null;
     input.value = '';

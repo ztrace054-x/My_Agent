@@ -277,3 +277,8 @@ contracts and exact archived Chromium gate with no real credentials.
 
 ### ORBIT III (local candidate)
 [Supplied report processing and source provenance](SORA_SUPPLIED_REPORTS.md) stays local and preserves owner approval.
+
+### NEXUS I offline review
+
+See [the explicit OpenAI endpoint, local tool, and activation guide](SORA_NEXUS_OPENAI.md).
+No live provider acceptance, publication, or owner installation follows from synthetic fixtures.
