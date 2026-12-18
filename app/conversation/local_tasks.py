@@ -549,8 +549,13 @@ class LocalTasks:
             return {"task": task, "state": "failed", "error": "verified_result_required",
                     "receipts": {}, "reused": [], "outputs": {}}
         check()
+        # A completed receipt proves execution, not delivery of the result.
+        # Intermediate outputs alone cannot satisfy the original deliverable.
+        dependencies = {key for step in plan.steps for key in step.needs}
+        deliverables = {step.key for step in plan.steps} - dependencies
         return {"task": task, "state": "completed", "error": None, "receipts": receipts,
-                "reused": list(receipts), "outputs": replay}
+                "reused": list(receipts), "outputs": replay,
+                "result_available": deliverables <= replay.keys()}
 
 
 class LocalApprovals:

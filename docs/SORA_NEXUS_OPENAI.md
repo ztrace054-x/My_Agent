@@ -154,3 +154,9 @@ CSV), kev (supplied record) and report (json or markdown). All operations
 are local, with at most eight steps, 480 KiB per snapshot, 1 MiB combined
 before the HTTP body cap, and 64 KiB per encoded step result. Private results
 are not stored. Reapprove interrupted work before resuming.
+
+A completed result replay can be receipt-only. Check `result_available` on
+replays before claiming the deliverable was returned. It is false if any
+terminal result is missing, even when verified intermediate outputs are
+present. This does not change the durable completion state, grant authority,
+or rerun a completed task.
