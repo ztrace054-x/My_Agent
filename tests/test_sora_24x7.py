@@ -222,6 +222,29 @@ def local_http(config, path, body=None, session=None):
         client.close()
 
 
+def check_history_poll(status, result):
+    # Keep the failing HTTP layer visible without printing history or session
+    # data. A failed poll must not be retried as a pending assistant turn.
+    if status != 200 or not isinstance(result, dict) or not isinstance(result.get("messages"), list):
+        reason = result.get("error") if isinstance(result, dict) else None
+        if reason not in ("storage_unavailable", "service_error", "http_capacity",
+                          "unknown_conversation", "authentication_required", "invalid_origin"):
+            reason = "unexpected_response"
+        pytest.fail(f"Conversation history GET failed (HTTP {status}, {reason})", pytrace=False)
+
+
+@pytest.mark.parametrize("status,body,reason", [
+    (503, {"error": "storage_unavailable"}, "storage_unavailable"),
+    (401, {"error": "authentication_required"}, "authentication_required"),
+    (200, {"messages": "private fixture text"}, "unexpected_response"),
+    (500, {"error": "private fixture text"}, "unexpected_response"),
+])
+def test_history_poll_diagnosis(status, body, reason):
+    with pytest.raises(pytest.fail.Exception) as failure:
+        check_history_poll(status, body)
+    assert str(failure.value) == f"Conversation history GET failed (HTTP {status}, {reason})"
+
+
 @pytest.mark.skipif(os.getuid() == 0, reason="Backup worker must run as a non-root user")
 def test_process_quiescence_backup_restore_and_crash_recovery(tmp_path):
     config, root = settings(tmp_path)
@@ -244,7 +267,8 @@ def test_process_quiescence_backup_restore_and_crash_recovery(tmp_path):
     def wait_state(mid, expected):
         deadline = time.monotonic() + 4
         while time.monotonic() < deadline:
-            _, result = local_http(config, f"conversations/{cid}", session=token)
+            status, result = local_http(config, f"conversations/{cid}", session=token)
+            check_history_poll(status, result)
             if any(row["id"] == mid and expected(row) for row in result["messages"]):
                 return
             time.sleep(.025)
