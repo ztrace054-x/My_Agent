@@ -277,3 +277,20 @@ contracts and exact archived Chromium gate with no real credentials.
 
 ### ORBIT III (local candidate)
 [Supplied report processing and source provenance](SORA_SUPPLIED_REPORTS.md) stays local and preserves owner approval.
+
+### NEXUS I offline review
+
+See [the explicit OpenAI endpoint, local tool, and activation guide](SORA_NEXUS_OPENAI.md).
+No live provider acceptance, publication, or owner installation follows from synthetic fixtures.
+
+### NEXUS II private review
+See [local tasks and OpenAI controls](SORA_NEXUS_OPENAI.md). Pending work
+includes an authenticated multi-step task UI, live entitlement verification
+by the owner and exact hosted CI. Do not activate paid endpoints or publish
+on the strength of offline fixtures.
+
+H29 closure: a verified numeric answer remains available as `partial` when
+the confirmation request is denied by the local request or spend budget.
+The original budget reason remains visible in SSE and saved state. Failed
+initial admission, cancellation, and rejected confirmation remain distinct.
+Interrupted operations never resume automatically. Material writes remain unsupported.

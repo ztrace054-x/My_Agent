@@ -420,3 +420,10 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - NOVA II local candidate · Restrict direct source references to complete
   shared modules, guard late project conflicts, tighten the offline Gemini
   fixture gate and exercise a synthetic native ledger. Review remains pending.
+
+### NEXUS I
+
+- Added opt-in, endpoint-bound OpenAI Responses and corrected Luna Chat function parameters.
+- Kept ordinary arithmetic local; bounded explicit calculator continuation and owner-approved CSV statistics.
+- Added sanitized OpenAI throttle classification and additive request telemetry.
+- Verification distinguishes mock protocol behavior from live provider behavior.

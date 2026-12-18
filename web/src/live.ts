@@ -1,6 +1,6 @@
 export type Message = {seq:number, id:string, role:string, text:string, time:string, state:string, error:string|null, provider:string};
 export type Conversation = {id:string, title:string, created?:string, updated?:string, messages:Message[]};
-export type ProviderStatus = {state:string, provider:string, model:string, vision_available?:boolean, paid?:boolean, openai_calculator_tool?:boolean,
+export type ProviderStatus = {state:string, provider:string, model:string, vision_available?:boolean, paid?:boolean, endpoint?:string, openai_calculator_tool?:boolean,
   paid_budget?:{daily_remaining:number, monthly_remaining:number}|null,
   available?:{provider:string, model:string}[]};
 
@@ -105,7 +105,7 @@ export function follow(id:string, update:(text:string,state:string,error:string|
         text+=data.delta;update(text,data.state,data.error ?? null);
         if(data.state!=='streaming'){
           close();
-          if(data.state==='completed'||data.state==='cancelled')resolve();
+          if(data.state==='completed'||data.state==='partial'||data.state==='cancelled')resolve();
           else reject(new Error(data.error||'provider_error'));
         }
       } catch {

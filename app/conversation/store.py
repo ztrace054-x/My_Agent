@@ -1,5 +1,10 @@
 """One SQLite connection per transaction. Message sequence is independent of clock time."""
 import sqlite3
+import logging
+from threading import Lock
+from time import monotonic
+from .operations import event
+from .usage import estimate_nano_usd, PRICE_VERSION
 from pathlib import Path
 from .knowledge import SCHEMA as KNOWLEDGE_SCHEMA
 from .memory import SCHEMA as MEMORY_SCHEMA, initialize_memory
@@ -24,6 +29,7 @@ class Problem(Exception):
 class Store:
     def __init__(self, path):
         self.path = path
+        self._publication = Lock()
         with self.tx(create=True) as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version == 0:
@@ -49,11 +55,16 @@ class Store:
                 context_messages INTEGER, context_chars INTEGER, prompt_tokens INTEGER,
                 completion_tokens INTEGER, thinking_tokens INTEGER, tool_tokens INTEGER,
                 total_tokens INTEGER, external_calls INTEGER NOT NULL DEFAULT 0)""")
-            if "task_category" not in {row[1] for row in db.execute("PRAGMA table_info(model_usage)")}:
-                db.execute("ALTER TABLE model_usage ADD COLUMN task_category TEXT")
-            for column in ("cached_input_tokens", "cache_creation_input_tokens"):
-                if column not in {row[1] for row in db.execute("PRAGMA table_info(model_usage)")}:
-                    db.execute(f"ALTER TABLE model_usage ADD COLUMN {column} INTEGER")
+            usage_columns = {row[1] for row in db.execute("PRAGMA table_info(model_usage)")}
+            for column, datatype in (
+                ("task_category", "TEXT"), ("cached_input_tokens", "INTEGER"),
+                ("cache_creation_input_tokens", "INTEGER"), ("endpoint", "TEXT"),
+                ("request_bytes", "INTEGER"), ("local_tools", "INTEGER"),
+                ("price_version", "TEXT"), ("estimate_nano_usd", "INTEGER"),
+                ("reserved_nano_usd", "INTEGER"),
+            ):
+                if column not in usage_columns:
+                    db.execute(f"ALTER TABLE model_usage ADD COLUMN {column} {datatype}")
             db.execute("""CREATE TABLE IF NOT EXISTS paid_request_budget(
                 provider TEXT PRIMARY KEY CHECK(provider IN ('OpenAI','Anthropic')),
                 day TEXT NOT NULL, day_count INTEGER NOT NULL CHECK(day_count >= 0),
@@ -66,6 +77,10 @@ class Store:
             if "source_line_edges" not in source_columns:
                 db.execute("ALTER TABLE knowledge_chunks ADD COLUMN source_line_edges "
                            "INTEGER CHECK(source_line_edges BETWEEN 0 AND 3)")
+            db.execute("""CREATE TABLE IF NOT EXISTS local_tasks(
+                id TEXT PRIMARY KEY, plan TEXT NOT NULL, state TEXT NOT NULL, receipts TEXT NOT NULL)""")
+            db.execute("""UPDATE local_tasks SET state='interrupted'
+                          WHERE state IN ('ready','executing','verifying')""")
             self.memory_terms_rebuilt = initialize_memory(db)
             db.execute("INSERT INTO events(message,event,time) SELECT id,'interrupted',? FROM messages WHERE state='streaming'", (now(),))
             db.execute("UPDATE messages SET state='interrupted',error='server_restart' WHERE state='streaming'")
@@ -75,14 +90,41 @@ class Store:
         mode = "rwc" if create else "rw"
         uri = Path(self.path).absolute().as_uri() + "?mode=" + mode
         db = sqlite3.connect(uri, uri=True, timeout=timeout)
+        started = monotonic()
+        phase = "begin"
         db.row_factory = sqlite3.Row
         try:
             db.execute("PRAGMA foreign_keys=ON")
             db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            phase = "write" if write else "read"
             yield db
-            db.commit()
+            phase = "commit"
+            if write:
+                # Keep new polling snapshots out of a pending rollback-journal
+                # commit. Never hold this gate during application work or SSE IO.
+                with self._publish(timeout):
+                    db.commit()
+            else:
+                db.commit()
+        except sqlite3.OperationalError as exc:
+            code = getattr(exc, "sqlite_errorcode", 0) & 255
+            if code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                event("sqlite_contention", "storage", level=logging.WARNING, stage=phase,
+                      reason="busy" if code == sqlite3.SQLITE_BUSY else "locked",
+                      duration_ms=int(1000 * (monotonic() - started)))
+            raise
         finally:
             db.close()
+
+    @contextmanager
+    def _publish(self, timeout):
+        if not self._publication.acquire(timeout=timeout):
+            event("sqlite_contention", "storage", level=logging.WARNING, stage="publication")
+            raise sqlite3.OperationalError("database is locked")
+        try:
+            yield
+        finally:
+            self._publication.release()
 
     def reserve_paid_request(self, provider, caps, *, day=None):
         # Count reservations, not final responses: canceled and failed requests
@@ -117,32 +159,59 @@ class Store:
     def begin_attempt(self, mid, attempt, index):
         with self.tx() as db:
             db.execute("""INSERT INTO model_usage
-                (id,message,attempt_index,started,context_messages,context_chars,task_category)
-                VALUES (?,?,?,?,?,?,?)""", (attempt.id, mid, index, attempt.started,
-                                           attempt.context_messages, attempt.context_chars, attempt.category))
+                (id,message,attempt_index,started,context_messages,context_chars,task_category,endpoint,request_bytes)
+                VALUES (?,?,?,?,?,?,?,?,?)""", (attempt.id, mid, index, attempt.started,
+                                               attempt.context_messages, attempt.context_chars, attempt.category,
+                                               *attempt.wire_metadata()))
+            db.execute("UPDATE model_usage SET reserved_nano_usd=? WHERE id=?",
+                       (attempt.reservation, attempt.id))
 
     def record_usage(self, mid, attempts, app_ms):
         if not attempts:
             return
         with self.tx() as db:
+            message = db.execute("SELECT provider,model FROM messages WHERE id=?", (mid,)).fetchone()
+            if message is None:
+                # Deletion after terminal publication also deletes its usage.
+                return
+            provider, model = message
             for index, attempt in enumerate(attempts):
-                tokens = attempt.tokens
+                tokens = attempt.reported_tokens()
                 db.execute("""INSERT INTO model_usage
                     (id,message,attempt_index,started,finished,provider_ms,first_ms,app_ms,
                      success,context_messages,context_chars,prompt_tokens,completion_tokens,
-                     thinking_tokens,total_tokens,cached_input_tokens,cache_creation_input_tokens)
-                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                     thinking_tokens,total_tokens,cached_input_tokens,cache_creation_input_tokens,
+                     task_category,endpoint,request_bytes)
+                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     ON CONFLICT(id) DO UPDATE SET finished=excluded.finished,
                     provider_ms=excluded.provider_ms,first_ms=excluded.first_ms,app_ms=excluded.app_ms,
                     success=excluded.success,prompt_tokens=excluded.prompt_tokens,
                     completion_tokens=excluded.completion_tokens,thinking_tokens=excluded.thinking_tokens,
                     total_tokens=excluded.total_tokens,cached_input_tokens=excluded.cached_input_tokens,
-                    cache_creation_input_tokens=excluded.cache_creation_input_tokens""",
+                    cache_creation_input_tokens=excluded.cache_creation_input_tokens,
+                    endpoint=COALESCE(model_usage.endpoint,excluded.endpoint),
+                    request_bytes=COALESCE(model_usage.request_bytes,excluded.request_bytes)""",
                     (attempt.id, mid, index, attempt.started, attempt.finished,
                      attempt.provider_ms, attempt.first_ms, app_ms, attempt.success,
                      attempt.context_messages, attempt.context_chars, tokens.get("prompt_tokens"),
                      tokens.get("completion_tokens"), tokens.get("thinking_tokens"), tokens.get("total_tokens"),
-                     tokens.get("cached_input_tokens"), tokens.get("cache_creation_input_tokens")))
+                     tokens.get("cached_input_tokens"), tokens.get("cache_creation_input_tokens"),
+                     attempt.category, *attempt.wire_metadata()))
+                cost = estimate_nano_usd(model, tokens) if provider == "OpenAI" else None
+                db.execute("""UPDATE model_usage SET local_tools=?,price_version=?,estimate_nano_usd=?,
+                           reserved_nano_usd=? WHERE id=?""",
+                           (attempt.tool_count, PRICE_VERSION if cost is not None else None,
+                            cost, attempt.reservation, attempt.id))
+
+    def task_usage(self, mid):
+        with self.tx(False) as db:
+            rows = [dict(row) for row in db.execute("""SELECT u.*,m.provider,m.model,m.state
+                FROM model_usage u JOIN messages m ON m.id=u.message
+                WHERE u.message=? ORDER BY attempt_index""", (mid,))]
+        estimates = [row["estimate_nano_usd"] for row in rows]
+        return {"attempts": rows, "started": len(rows),
+                "completed": sum(row["success"] == 1 for row in rows),
+                "estimate_nano_usd": sum(estimates) if estimates and None not in estimates else None}
 
     def create(self):
         chat = dict(id=uid(), title="New conversation", created=now())
@@ -258,7 +327,13 @@ class Store:
             return history
 
     def message(self, mid, *, timeout=BUSY_TIMEOUT):
-        with self.tx(False, timeout=timeout) as db:
+        deadline = monotonic() + timeout
+        # Wait behind an in-flight commit, but release the gate BEFORE
+        # entering SQLite. A writer that spilled dirty pages can already
+        # hold EXCLUSIVE and must be able to reach commit to unblock us.
+        with self._publish(timeout):
+            remaining = max(0, deadline - monotonic())
+        with self.tx(False, timeout=remaining) as db:
             r=db.execute("SELECT * FROM messages WHERE id=? AND role='assistant'",(mid,)).fetchone()
             if not r:
                 raise Problem(404,"unknown_message")

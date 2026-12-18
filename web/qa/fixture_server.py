@@ -142,7 +142,7 @@ def native_paid_fixture():
     os.environ.update(SORA_ANTHROPIC_PAID_CONFIRMED="yes", SORA_ANTHROPIC_MODEL="fixture-orbit",
                       ANTHROPIC_API_KEY="local-browser-fixture-placeholder",
                       SORA_ANTHROPIC_REQUESTS_PER_DAY="1", SORA_ANTHROPIC_REQUESTS_PER_MONTH="2",
-                      SORA_OPENAI_PAID_CONFIRMED="yes", SORA_OPENAI_MODEL="fixture-openai-calc",
+                      SORA_OPENAI_PAID_CONFIRMED="yes", SORA_OPENAI_MODEL="gpt-6-luna",
                       OPENAI_API_KEY="local-calculator-fixture-placeholder", SORA_OPENAI_CALCULATOR_TOOL="yes",
                       SORA_OPENAI_REQUESTS_PER_DAY="1", SORA_OPENAI_REQUESTS_PER_MONTH="2")
     events = [
@@ -176,7 +176,8 @@ def native_paid_fixture():
             if self.host == "api.openai.com":
                 requested = "9 * (3 + 1)"
                 assert (method, path) == ("POST", "/v1/chat/completions")
-                assert packet["model"] == "fixture-openai-calc" and len(body) < 550
+                assert packet["model"] == "gpt-6-luna" and len(body) < 575
+                assert packet["reasoning_effort"] == "none"
                 assert packet["messages"] == [{"role": "user", "content": "Calculate."}]
                 assert packet["tools"][0]["function"]["parameters"]["properties"]["expression"]["enum"] == [requested]
                 args = json.dumps({"expression": requested})

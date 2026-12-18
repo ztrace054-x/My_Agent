@@ -12,6 +12,8 @@ from .artifact_adapters import LABELS, MAX_ARTIFACT_BYTES, clean, parse_artifact
 from .documents import FORMATS, MAX_TEXT, extract
 from .evidence import FORMATTING, contains_excerpt
 from .knowledge import SECRET
+from .nexus_tools import ToolRejected, ToolRun, csv_scope
+from .providers import ProviderFailure
 from .store import Problem
 
 MAX_BODY = 4 * ((MAX_TEXT + 2) // 3) + 1024
@@ -131,13 +133,15 @@ def visual_result(raw):
 
 def review(engine, project, obj, authorize):
     keys = {"approve", "name", "content", "kind"}
-    if obj.keys() not in (keys, keys | {"transmit"}) or obj["approve"] is not True:
+    if obj.keys() not in (keys, keys | {"transmit"}, keys | {"statistics_column"}) or obj["approve"] is not True:
         raise Problem(400, "artifact_review_approval_required")
     name, content, kind = (obj[key] for key in ("name", "content", "kind"))
     if (type(name) is not str or not name.isprintable() or "/" in name or "\\" in name
             or len(name) > 128 or type(content) is not str or type(kind) is not str):
         raise Problem(400, "invalid_review_artifact")
     extension = PurePath(name).suffix.lower()
+    if "statistics_column" in obj and (kind != "document" or extension != ".csv"):
+        raise Problem(400, "invalid_review_artifact")
     if "transmit" in obj and kind != "image":
         raise Problem(403, "artifact_transmission_disabled")
     try:
@@ -145,6 +149,8 @@ def review(engine, project, obj, authorize):
         if not raw or len(raw) > (MAX_ARTIFACT_BYTES if kind in LABELS else MAX_TEXT):
             raise ValueError
         if kind == "document" and extension == ".csv":
+            if "statistics_column" in obj:
+                return csv_statistics(engine, raw, obj["statistics_column"], authorize)
             return tabular_preview(raw) | {"source_sha256": sha256(raw).hexdigest()}
         if kind == "document" and extension in FORMATS:
             return extract_preview(raw, extension) | {
@@ -177,3 +183,25 @@ def review(engine, project, obj, authorize):
         raise Problem(403, "visual_transmission_approval_required")
     raw_result = engine.review_image(canonical, consent, authorize, VISION_POLICY)
     return result | visual_result(raw_result) | {"status": "unverified_visual_review"}
+
+
+def csv_statistics(engine, raw, column, authorize):
+    """Run one local, ephemeral numeric inspection; no provider or retained input."""
+    digest = sha256(raw).hexdigest()
+    try:
+        scope = csv_scope(digest, column, raw)
+        with engine.read_only_control(2, authorize) as control:
+            def allowed():
+                control.check()
+                authorize()
+                return True
+
+            runner = ToolRun(scope, authorized=allowed, cancelled=lambda: False)
+            receipt = runner.execute("csv_statistics", "owner_csv",
+                                     json.dumps({"source_ref": digest, "column": column}, ensure_ascii=False),
+                                     terminal=True)
+        return {"status": "local_statistics", "tool_version": receipt.version, **receipt.result()}
+    except ToolRejected as error:
+        raise Problem(400, error.code) from None
+    except ProviderFailure:
+        raise Problem(503, "local_operation_interrupted") from None

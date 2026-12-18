@@ -35,6 +35,7 @@ def tool_result(expr):
 @pytest.fixture
 def native(monkeypatch, wire):
     settings(monkeypatch, "OpenAI")
+    monkeypatch.setenv("SORA_OPENAI_MODEL", "gpt-6-luna")
     monkeypatch.delenv("SORA_OPENAI_FREE_CONFIRMED", raising=False)
     monkeypatch.setenv("SORA_OPENAI_CALCULATOR_TOOL", "yes")
     return providers.configured_provider()
@@ -68,9 +69,10 @@ def test_owner_native_protocol_exact_arg_privacy_accounting_and_retry_id(native,
     assert len(wire.requests) == 1
     _, path, payload, _ = wire.requests[0]
     serialized = json.dumps(payload, separators=(",", ":"))
-    assert len(serialized) < 550 and serialized.count("12 + 8") == 1 and "PRIVATE-" not in serialized
+    assert len(serialized) < 575 and serialized.count("12 + 8") == 1 and "PRIVATE-" not in serialized
     assert path == "/v1/chat/completions" and payload["parallel_tool_calls"] is False
     assert payload["max_completion_tokens"] == 256 and payload["store"] is False
+    assert payload["reasoning_effort"] == "none"
     assert payload["tools"][0]["function"]["parameters"]["additionalProperties"] is False
     assert payload["tools"][0]["function"]["strict"] is True
     status = json.loads(req("GET", "provider", cookie=cookie)[2])
@@ -121,6 +123,7 @@ def test_invalid_native_stream_never_reports_arithmetic_or_retries(native, wire,
 ])
 def test_unsupported_or_invalid_request_reserves_no_usage(monkeypatch, wire, service, setting, value, question, error):
     settings(monkeypatch, "OpenAI")
+    monkeypatch.setenv("SORA_OPENAI_MODEL", "gpt-6-luna")
     monkeypatch.setenv("SORA_OPENAI_CALCULATOR_TOOL", "yes")
     monkeypatch.setenv(setting, value)
     provider = providers.configured_provider()

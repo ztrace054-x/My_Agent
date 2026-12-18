@@ -1,5 +1,6 @@
-"""OpenAI-compatible streaming. No redirects, tools or provider error bodies."""
+"""Bounded provider streaming with explicit native tool and endpoint admission."""
 import base64
+from hashlib import sha256
 import http.client
 import json
 import math
@@ -15,8 +16,10 @@ from typing import Protocol, Iterator
 from urllib.parse import urlsplit
 
 from app.core.config import reject_constant, unique_object
-from .calculator import MAX_EXPRESSION, compute
+from .calculator import MAX_EXPRESSION
+from .nexus_tools import ToolCall, ToolRejected, ToolRun, calculator_scope
 from .instructions import wire_messages
+from .openai_capabilities import CHAT, RESPONSES, MODELS, QUOTA_CODES, RATE_CODES
 from .usage import Attempt, monotonic, utc
 from .routing import CAPABILITIES, VISION_CAPABILITY, Profile, load_profiles, prompt_size
 
@@ -24,6 +27,10 @@ class ProviderFailure(Exception):
     pass
 
 def configuration_failure(provider):
+    if getattr(provider, "model_retired", False):
+        return "provider_model_retired"
+    if getattr(provider, "model_endpoint_unsupported", False):
+        return "provider_unsupported_capability"
     if getattr(provider, "offline", False):
         return "offline_mode"
     if getattr(provider, "configuration_error", False):
@@ -317,6 +324,7 @@ class ChatCompletions:
         phase = "connect"
         watchdog = None
         attempt = None
+        decoder = None
         consumer_seconds = 0.0
         try:
             control.check()
@@ -334,7 +342,19 @@ class ChatCompletions:
             if preflight := getattr(control, "preflight_payload", None):
                 preflight(self.config.base, body)
                 control.check()
+            check_tool_session(control)
             if self.paid_caps is not None:
+                bound = None
+                if self.name == "OpenAI":
+                    from .usage import spend_reservation
+                    bound = spend_reservation(self.model, payload.get("max_output_tokens",
+                                              payload.get("max_completion_tokens")))
+                    limit = os.getenv("SORA_OPENAI_TURN_NANO_USD")
+                    if limit is not None:
+                        if (not re.fullmatch(r"[1-9][0-9]{0,17}", limit) or bound is None
+                                or any(a.reservation is None for a in control.attempts)
+                                or sum(a.reservation for a in control.attempts) + bound > int(limit)):
+                            raise ProviderFailure("provider_budget_exceeded")
                 reserve = getattr(control, "reserve_paid", None)
                 if reserve is None:
                     raise ProviderFailure("paid_budget_unavailable")
@@ -347,7 +367,10 @@ class ChatCompletions:
                               context_chars=sum(len(value) if isinstance(value, str) else len(
                                   json.dumps(value, separators=(",", ":"), ensure_ascii=False))
                                   for value in (row["content"] for row in assembled)))
+            if self.paid_caps is not None:
+                attempt.reservation = bound
             attempt.category = control.category
+            attempt.endpoint, attempt.request_bytes = self.endpoint, len(body)
             control.attempts.append(attempt)
             if control.on_attempt is not None:
                 control.on_attempt(attempt, len(control.attempts) - 1)
@@ -372,6 +395,8 @@ class ChatCompletions:
                 conn.sock.settimeout(min(HEADER_SECONDS, control.remaining()))
             phase = "headers"
             watchdog.set(phase, HEADER_SECONDS)
+            check_tool_session(control)
+            control.check()
             conn.request("POST",u.path.rstrip("/") + self.endpoint, body, self.request_headers())
             response = conn.getresponse()
             watchdog.set()
@@ -382,7 +407,16 @@ class ChatCompletions:
                 self._auth_retry_after = monotonic() + 30
             if response.status == 429:
                 self._quota_retry_after = monotonic() + 30
-                raise ProviderFailure("research_quota" if control.category == "deep research" else "provider_quota")
+                reason = "research_quota" if control.category == "deep research" else "provider_quota"
+                if inspect := getattr(self, "quota_error", None):
+                    phase = "error_headers"
+                    if control.socket is not None:
+                        control.socket.settimeout(min(1, control.remaining()))
+                    watchdog.set(phase, min(1, control.remaining()))
+                    reason = inspect(response) or reason
+                    watchdog.set()
+                    control.check()
+                raise ProviderFailure(reason)
             if self.paid_caps is not None:
                 if response.status in (500, 502, 503, 504, 529):
                     raise ProviderFailure("provider_unavailable")
@@ -399,36 +433,41 @@ class ChatCompletions:
             phase = "first_byte"
             while True:
                 control.check()
-                cap = FIRST_BYTE_SECONDS if phase == "first_byte" else IDLE_SECONDS
-                if control.socket is not None:
-                    control.socket.settimeout(min(cap, control.remaining()))
-                watchdog.set(phase, cap)
-                try:
-                    raw = response.readline(65537)
-                except TimeoutError:
-                    raise
-                except (OSError, http.client.HTTPException):
+                if getattr(decoder, "completed", False):
+                    # Responses terminates with an event, not a [DONE] frame.
+                    data = b"[DONE]"
+                    packet = data
+                else:
+                    cap = FIRST_BYTE_SECONDS if phase == "first_byte" else IDLE_SECONDS
+                    if control.socket is not None:
+                        control.socket.settimeout(min(cap, control.remaining()))
+                    watchdog.set(phase, cap)
+                    try:
+                        raw = response.readline(65537)
+                    except TimeoutError:
+                        raise
+                    except (OSError, http.client.HTTPException):
+                        control.check()
+                        raise ProviderFailure("incomplete_stream") from None
+                    watchdog.set()
                     control.check()
-                    raise ProviderFailure("incomplete_stream") from None
-                watchdog.set()
-                control.check()
-                phase = "stream_idle"
-                total+=len(raw)
-                if not raw or len(raw)>65536 or total>4000000:
-                    raise ProviderFailure("incomplete_stream")
-                # SSE dispatches on the blank line, including for [DONE].
-                # A dropped connection must not complete an unfinished event.
-                if raw not in (b"\n", b"\r\n"):
-                    if raw.startswith(b"data:"):
-                        fields.extend(raw[5:].removeprefix(b" ").rstrip(b"\r\n") + b"\n")
-                        if len(fields) > 65536:
-                            raise ProviderFailure("invalid_stream")
-                    continue
-                data = fields.strip()
-                fields.clear()
-                if not data:
-                    continue
-                packet = decoder(data) if decoder is not None else None
+                    phase = "stream_idle"
+                    total+=len(raw)
+                    if not raw or len(raw)>65536 or total>4000000:
+                        raise ProviderFailure("incomplete_stream")
+                    # SSE dispatches on the blank line, including for [DONE].
+                    # A dropped connection must not complete an unfinished event.
+                    if raw not in (b"\n", b"\r\n"):
+                        if raw.startswith(b"data:"):
+                            fields.extend(raw[5:].removeprefix(b" ").rstrip(b"\r\n") + b"\n")
+                            if len(fields) > 65536:
+                                raise ProviderFailure("invalid_stream")
+                        continue
+                    data = bytes(fields).strip()
+                    fields.clear()
+                    if not data:
+                        continue
+                    packet = decoder(data) if decoder is not None else None
                 if decoder is not None and packet is None:
                     continue
                 if data == b"[DONE]" or packet == b"[DONE]":
@@ -502,7 +541,11 @@ class ChatCompletions:
                     conn.close()
                 if owns_deadline:
                     control.deadline = None
+            if getattr(decoder, "partial", None):
+                control.partial_response = decoder.partial
             if attempt is not None:
+                if terminal_usage := getattr(decoder, "terminal_usage", None):
+                    attempt.observe({"usage": terminal_usage})
                 attempt.provider_ms = (monotonic() - attempt.clock - consumer_seconds) * 1000
                 attempt.finished = utc()
 
@@ -596,11 +639,55 @@ def fixed_provider_config(name, base, timeout, *, legacy_free=False):
     return Config(name, model, base, key, timeout), caps
 
 
-class OpenAICalculatorStream:
+def check_tool_session(control):
+    matches = getattr(control, "tool_binding_valid", None)
+    if matches is not None and not matches():
+        raise ProviderFailure("tool_approval_revoked")
+    allowed = getattr(control, "tool_session_allowed", None)
+    if allowed is not None and not allowed():
+        raise ProviderFailure("tool_approval_revoked")
+
+
+def native_scope(control):
+    scope = getattr(control, "tool_scope", None)
+    if scope is None and (expression := getattr(control, "native_calculation", None)) is not None:
+        try:
+            return calculator_scope(expression)
+        except ToolRejected:
+            raise ProviderFailure("invalid_tool_call") from None
+    return scope
+
+
+def tool_output(scope, ident, arguments, control):
+    """Render only the local receipt; output authorization is not transferable."""
+    def active():
+        control.check()
+        check_tool_session(control)
+        return True
+
+    try:
+        call = ToolCall(scope.definition.name, ident, arguments)
+        if getattr(control, "tool_receipt", None) is not None:
+            raise ToolRejected("tool_budget_exhausted")
+        runner = ToolRun(scope, authorized=active, cancelled=lambda: False)
+        receipt = runner.execute(call.name, call.call_id, call.arguments_json, terminal=True)
+        control.tool_receipt = receipt
+    except ToolRejected:
+        raise ProviderFailure("invalid_tool_call") from None
+    control.local_tool_count = getattr(control, "local_tool_count", 0) + 1
+    control.tool_value = receipt.result()["value"]
+    control.attempts[-1].tool_count = 1
+    if receipt.name == "mean":
+        return f"OpenAI tool request verified. Local mean: {control.tool_value}."
+    return f"OpenAI tool request verified. Local calculation: {control.tool_value}."
+
+
+class OpenAIToolStream:
     """Exactly one permitted function; never print model/tool arguments or prose."""
 
-    def __init__(self, expression):
-        self.expression = expression
+    def __init__(self, scope, control):
+        self.scope = scope
+        self.control = control
         self.arguments = ""
         self.ident = None
         self.verified = False
@@ -637,7 +724,7 @@ class OpenAICalculatorStream:
             if self.ident is None:
                 ident = call.get("id")
                 if (not isinstance(ident, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", ident)
-                        or call.get("type") != "function" or function.get("name") != "calculate"):
+                        or call.get("type") != "function" or function.get("name") != self.scope.definition.name):
                     raise ProviderFailure("invalid_tool_call")
                 self.ident = ident
             elif any(key in call for key in ("id", "type")) or "name" in function:
@@ -656,7 +743,7 @@ class OpenAICalculatorStream:
             args = json.loads(self.arguments, object_pairs_hook=unique_object, parse_constant=reject_constant)
         except (ValueError, RecursionError):
             raise ProviderFailure("invalid_tool_call") from None
-        if type(args) is not dict or args != {"expression": self.expression}:
+        if type(args) is not dict or args != dict(self.scope._arguments):
             raise ProviderFailure("invalid_tool_call")
         self.verified = True
         return {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "usage": packet.get("usage")}
@@ -664,11 +751,18 @@ class OpenAICalculatorStream:
     def verified_output(self):
         if not self.verified:
             raise ProviderFailure("incomplete_stream")
-        return f"OpenAI tool request verified. Local calculation: {compute(self.expression)}."
+        result = tool_output(self.scope, self.ident, self.arguments, self.control)
+        if getattr(self.control, "native_roundtrip", False):
+            call = {"type": "function", "id": self.ident, "function": {
+                "name": self.scope.definition.name, "arguments": self.arguments}}
+            self.control.tool_continuation = [
+                {"role": "assistant", "tool_calls": [call]},
+                {"role": "tool", "tool_call_id": self.ident, "content": self.control.tool_value}]
+        return result
 
 
 class OpenAI(ChatCompletions):
-    """Opt-in Chat Completions at the fixed OpenAI API origin."""
+    """Opt-in, explicitly selected protocol at the fixed OpenAI API origin."""
 
     # Conservative SORA limits, not claims about model capabilities or quota.
     default_profile = Profile(frozenset(CAPABILITIES), 65536, 2048, 131072, 2, 100)
@@ -679,8 +773,29 @@ class OpenAI(ChatCompletions):
         self.chat_schema = os.getenv("SORA_OPENAI_CHAT_SCHEMA", "developer")
         if cfg.model and self.chat_schema not in {"developer", "legacy-system"}:
             raise ValueError("invalid_provider_configuration")
-        self.native_calculator = (self.paid_caps is not None and self.chat_schema == "developer"
-                                  and os.getenv("SORA_OPENAI_CALCULATOR_TOOL") == "yes")
+        self.api_mode = os.getenv("SORA_OPENAI_ENDPOINT", CHAT)
+        self.wire_profile = MODELS.get(cfg.model)
+        self.model_retired = bool(self.wire_profile and self.wire_profile.retired)
+        self.model_endpoint_unsupported = bool(self.wire_profile and self.wire_profile.chat
+                                               and self.api_mode == CHAT and self.chat_schema == "legacy-system")
+        if cfg.model and self.api_mode not in {CHAT, RESPONSES}:
+            raise ValueError("invalid_provider_configuration")
+        if cfg.model and not self.model_retired and self.api_mode == RESPONSES and (
+                self.paid_caps is None or self.chat_schema != "developer"
+                or not self.wire_profile or not self.wire_profile.responses):
+            raise ValueError("invalid_provider_configuration")
+        self.endpoint = "/" + self.api_mode
+        native = self.wire_profile and (
+            self.wire_profile.responses_tools if self.api_mode == RESPONSES else self.wire_profile.chat_tools)
+        self.native_calculator = bool(native and self.paid_caps is not None and self.chat_schema == "developer"
+                                      and os.getenv("SORA_OPENAI_CALCULATOR_TOOL") == "yes")
+        self.native_mean = bool(native and self.paid_caps is not None and self.chat_schema == "developer"
+                                and os.getenv("SORA_OPENAI_MEAN_TOOL") == "yes")
+        follow_up = self.api_mode == RESPONSES or os.getenv("SORA_OPENAI_CHAT_ROUNDTRIP") == "yes"
+        self.native_roundtrip = (self.native_calculator and follow_up
+                                 and os.getenv("SORA_OPENAI_CALCULATOR_ROUNDTRIP") == "yes")
+        self.mean_roundtrip = (self.native_mean and follow_up
+                               and os.getenv("SORA_OPENAI_MEAN_ROUNDTRIP") == "yes")
         super().__init__(cfg)
 
     def prompt_size(self, prompt):
@@ -705,32 +820,108 @@ class OpenAI(ChatCompletions):
         if not legacy:
             messages = [dict(row, role="developer") if row["role"] == "system" else row for row in messages]
         cap = self.default_profile.output_tokens if output_tokens is None else output_tokens
+        if getattr(self, "api_mode", CHAT) == RESPONSES:
+            if any(type(row.get("content")) is not str for row in messages):
+                raise ProviderFailure("provider_unsupported_capability")
+            return {"model": self.model, "input": messages, "stream": True, "store": False,
+                    "max_output_tokens": cap}
         return {"model": self.model, "messages": messages, "stream": True, "store": False,
                 "max_tokens" if legacy else "max_completion_tokens": cap,
                 "stream_options": {"include_usage": True}}
 
     def prepare_payload(self, assembled, control):
         payload = super().prepare_payload(assembled, control)
-        expression = getattr(control, "native_calculation", None)
-        if expression is not None:
-            if not self.native_calculator:
+        if continuation := getattr(control, "tool_continuation", None):
+            receipt = getattr(control, "tool_receipt", None)
+            permitted = {"calculate": self.native_roundtrip, "mean": self.mean_roundtrip}
+            if (not receipt or not permitted.get(receipt.name) or not getattr(control, "native_roundtrip", False)
+                    or len(control.attempts) != 1 or not control.attempts[0].success):
                 raise ProviderFailure("provider_unsupported_capability")
-            payload.update(tools=[{"type": "function", "function": {
-                "name": "calculate", "description": "Exact arithmetic.",
-                "strict": True, "parameters": {"type": "object", "additionalProperties": False,
-                    "required": ["expression"], "properties": {"expression": {"type": "string",
-                                                                             "enum": [expression]}}},
-            }}], tool_choice={"type": "function", "function": {"name": "calculate"}},
-                           parallel_tool_calls=False)
+            key = "input" if self.api_mode == RESPONSES else "messages"
+            payload[key] = [*payload[key], *continuation]
+            if self.api_mode == CHAT:
+                payload["reasoning_effort"] = self.wire_profile.chat_tools
+            return payload
+        scope = native_scope(control)
+        if scope is not None:
+            if control.attempts:
+                raise ProviderFailure("provider_budget_exceeded")
+            enabled = {"calculate": self.native_calculator, "mean": self.native_mean}
+            if not enabled.get(scope.definition.name):
+                raise ProviderFailure("provider_unsupported_capability")
+            try:
+                function = scope.wire_function()
+            except ToolRejected:
+                raise ProviderFailure("invalid_tool_call") from None
+            if self.api_mode == RESPONSES:
+                if getattr(control, "native_roundtrip", False):
+                    payload["include"] = ["reasoning.encrypted_content"]
+                tool = {"type": "function", **function}
+                choice = {"type": "function", "name": function["name"]}
+            else:
+                tool = {"type": "function", "function": function}
+                choice = {"type": "function", "function": {"name": function["name"]}}
+                payload["reasoning_effort"] = self.wire_profile.chat_tools
+            payload.update(tools=[tool], tool_choice=choice, parallel_tool_calls=False)
         return payload
 
+    @staticmethod
+    def quota_error(response):
+        if response.headers.get_content_type() != "application/json":
+            return None
+        try:
+            raw = response.read(4097)
+            if len(raw) > 4096:
+                return None
+            payload = json.loads(raw, object_pairs_hook=unique_object, parse_constant=reject_constant)
+        except (OSError, ValueError, RecursionError, http.client.HTTPException):
+            return None
+        error = payload.get("error") if isinstance(payload, dict) else None
+        if not isinstance(error, dict):
+            return None
+        code, kind = error.get("code"), error.get("type")
+        if (isinstance(code, str) and code in QUOTA_CODES) or kind == "insufficient_quota":
+            return "provider_quota_exhausted"
+        if (isinstance(code, str) and code in RATE_CODES) or kind == "rate_limit_error":
+            return "provider_rate_limit"
+        return None
+
     def stream_decoder(self, control):
-        expression = getattr(control, "native_calculation", None)
-        return OpenAICalculatorStream(expression) if expression is not None else None
+        scope = native_scope(control)
+        if getattr(self, "api_mode", CHAT) == RESPONSES:
+            from .nexus_responses import ResponsesStream
+            if getattr(control, "tool_continuation", None):
+                return ResponsesStream(ProviderFailure)
+            decoder = ResponsesStream(ProviderFailure, scope=scope)
+            if scope is not None:
+                def execute(call_id, args):
+                    result = tool_output(scope, call_id, args, control)
+                    if getattr(control, "native_roundtrip", False):
+                        control.tool_continuation = decoder.continuation_items(control.tool_value)
+                    return result
+
+                decoder.execute_calculator = execute
+            return decoder
+        if getattr(control, "tool_continuation", None):
+            return None
+        return OpenAIToolStream(scope, control) if scope is not None else None
 
     def stream(self, messages, control):
         if reason := configuration_failure(self):
             raise ProviderFailure(reason)
+        if native_scope(control) is not None or getattr(control, "tool_continuation", None):
+            def binding():
+                original = control.prompt.messages if control.prompt is not None else messages
+                context = sha256(json.dumps(original, ensure_ascii=False, sort_keys=True).encode()).digest()
+                return (context, self.name, self.model, self.api_mode, self.endpoint, self.config.base,
+                        self.paid_caps, os.getenv("SORA_OPENAI_TURN_NANO_USD"), native_scope(control),
+                        control.max_output_tokens, getattr(control, "native_roundtrip", False),
+                        getattr(control, "tool_session_allowed", None))
+
+            if not control.attempts:
+                control.tool_binding = binding()
+            control.tool_binding_valid = lambda: binding() == getattr(control, "tool_binding", None)
+            check_tool_session(control)
         yield from super().stream(messages, control)
 
 
@@ -953,7 +1144,10 @@ class ProviderRouter:
 
     @staticmethod
     def profile(provider):
-        return {"provider": provider.name, "model": provider.model}
+        result = {"provider": provider.name, "model": provider.model}
+        if getattr(provider, "api_mode", CHAT) == RESPONSES:
+            result["endpoint"] = RESPONSES
+        return result
 
     def select(self, name):
         with self.lock:
@@ -988,7 +1182,8 @@ class ProviderRouter:
         return profile
 
     def vision_profile(self, provider):
-        if isinstance(provider, OpenAI) and provider.configured:
+        if (isinstance(provider, OpenAI) and provider.configured
+                and not getattr(provider, "model_retired", False) and getattr(provider, "api_mode", CHAT) == CHAT):
             profile = self.model_profile(provider)
             if profile and VISION_CAPABILITY in profile.capabilities:
                 return profile
@@ -997,7 +1192,7 @@ class ProviderRouter:
     def availability(provider):
         if isinstance(provider, LocalOnly):
             return "local_only"
-        if not provider.configured or getattr(provider, "configuration_error", False):
+        if configuration_failure(provider):
             return "not_configured"
         if isinstance(provider, GroqFree):
             if not provider.confirmed:
@@ -1059,6 +1254,8 @@ class ProviderRouter:
                     self.state = {
                         "provider_auth": "AUTHENTICATION FAILED",
                         "provider_quota": "RATE OR QUOTA LIMITED",
+                        "provider_rate_limit": "RATE LIMITED",
+                        "provider_quota_exhausted": "PROVIDER BUDGET EXHAUSTED",
                         "research_quota": "RATE OR QUOTA LIMITED",
                         "provider_unavailable": "TEMPORARILY UNAVAILABLE",
                         "paid_request_budget": "REQUEST BUDGET EXHAUSTED",

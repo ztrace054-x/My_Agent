@@ -521,11 +521,38 @@ class TurnPrompt:
     working: tuple[dict, ...] = ()
 
 
-def assemble(history, plan, *, memory="", knowledge="", references=(), budget):
+def unique_records(packet):
+    """Remove exact repeated records only. Distinct citations and revisions survive."""
+    if not packet or len(packet) < 256:
+        return packet
+    try:
+        rows = json.loads(packet)
+    except (ValueError, RecursionError):
+        return packet
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        return packet
+    unique = {}
+    for row in rows:
+        unique.setdefault(json.dumps(row, sort_keys=True, ensure_ascii=False), row)
+    if len(unique) == len(rows):
+        return packet
+    return json.dumps(list(unique.values()), ensure_ascii=False, separators=(",", ":"))
+
+
+def assemble(history, plan, *, memory="", knowledge="", references=(), budget,
+             estimated_token_budget=None):
+    # Explicit planning estimate only. The byte budget remains independently binding.
+    if estimated_token_budget is not None:
+        if type(estimated_token_budget) is not int or estimated_token_budget < 1:
+            raise ValueError("invalid estimated token budget")
+        budget = min(budget, 3 * estimated_token_budget)
     if not history or history[-1]["role"] != "user":
         raise ValueError("invalid current request")
     if knowledge:
         memory, references = "", ()
+        knowledge = unique_records(knowledge)
+    elif memory:
+        memory = unique_records(memory)
     hint, revision = response_style(history[-1]["text"]) if not knowledge else (None, False)
     if revision:
         hint += " Revise only that answer; preserve facts and uncertainty."
@@ -553,7 +580,20 @@ def assemble(history, plan, *, memory="", knowledge="", references=(), budget):
             groups[-1].append(index)
     keep = []
     seen = set()
+    # For self-contained tasks, keep the newest copy of long boilerplate
+    # verbatim. Never remove owner turns, recent answers or reference targets.
+    compact = (len(groups) >= 4 and not knowledge and not plan.skill
+               and not reference_only(history[-1]["text"])
+               and not engagement_reference(fold_intent(history[-1]["text"])))
+    retained_answers = set()
     for age, group in enumerate(reversed(groups)):
+        # An exact group already retained cannot affect selection or the budget.
+        identity = tuple((prior[i]["role"], prior[i]["content"]) for i in group)
+        if identity in seen:
+            continue
+        if (compact and age >= 2 and len(group) == 2 and len(identity[-1][1]) >= 256
+                and identity[-1] in retained_answers):
+            group = group[:1]
         size = sum(message_bytes(prior[i]) for i in group)
         if used + size > budget:
             # A self-contained engineering request can reuse a short,
@@ -568,9 +608,11 @@ def assemble(history, plan, *, memory="", knowledge="", references=(), budget):
             if size > WORKING_LIMIT or used + size > budget:
                 continue
             group = group[:1]
-        identity = tuple((prior[i]["role"], prior[i]["content"]) for i in group)
+            identity = identity[:1]
         if identity not in seen:
             seen.add(identity)
+            if len(group) == 2:
+                retained_answers.add(identity[-1])
             keep.append(group)
             used += size
     indices = [i for group in reversed(keep) for i in group]

@@ -562,12 +562,12 @@ async function run() {
     await navigate('models');
     await fill('#provider-select','OpenAI');
     await click('#mSave');
-    await until("document.querySelector('#modelName').textContent.includes('fixture-openai-calc')");
+    await until("document.querySelector('#modelName').textContent.includes('gpt-6-luna')");
     await navigate('chat');
     await send('/verify-calc ৯ * (৩ + ১)');
     await until("document.querySelector('#stream').textContent.includes('OpenAI tool request verified. Local calculation: 36.') && !document.querySelector('#new').disabled");
     assert.equal(await js('window.qaCalcPrompts'),1);
-    assert.equal(lastPost.body.approved_model,'fixture-openai-calc');
+    assert.equal(lastPost.body.approved_model,'gpt-6-luna');
     assert((await release.attempts()).at(-1).native_calculator);
     assert.equal((await release.attempts()).length,afterNative+1);
     await js('window.confirm=window.qaSavedCalcConfirm; delete window.qaSavedCalcConfirm');

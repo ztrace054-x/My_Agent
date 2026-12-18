@@ -31,6 +31,12 @@ jobs:
         run: |
           python -Im pip --isolated install --index-url https://pypi.org/simple --require-hashes --only-binary=:all: -r requirements-linux-cp312.lock
           python -m pip check
+      - name: Provide local PDF extraction for offline fixtures
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils util-linux
+          command -v pdftotext
+          command -v prlimit
       - name: Focused report output redaction tests
         run: python -m pytest -q -ra tests/test_report_output_redaction.py
       - name: Focused operational reliability tests

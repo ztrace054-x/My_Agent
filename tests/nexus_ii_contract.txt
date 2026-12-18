@@ -1,0 +1,33 @@
+Synthetic offline acceptance, frozen before implementation
+01-12 Change one of owner/session/task/project/resource/tool/destination/provider/model/disclosure/cost/effect after approval: each denied before invocation.
+13 Expired grant denied
+14 Concurrent revocation at dispatch denied
+15 Cancel before work: no call
+16 Cancel after step: keep receipt
+17 Resume matching plan: reuse receipt
+18 Restart during execution: interrupted
+19 Uncertain operation never auto-replayed
+20 Duplicate step rejected
+21 Forward dependency rejected
+22 Oversize plan rejected
+23 Conflicting plan same identity denied
+24 Concurrent runners invoke once
+25 External EXCLUSIVE: explicit busy, no partial commit
+26 Commit contention: rollback complete
+27 Barrier writers: one fresh reservation
+28 SSE snapshot during controlled commit consistent
+29 Bengali argument bytes cap+1 rejected
+30 CSV duplicate header and malformed record denied
+31 JSON duplicate key denied
+32 JSON selected field only
+33 File digest no body
+34 Wrong pinned resource denied
+35 Two assessment digests same finding retained
+36 Unknown spend bound denies
+37 Exhausted request limit denies
+38 Cached and reasoning subsets counted once
+39 Unsupported model no tools
+40 Unauthorized disclosure no request
+41 EN long: 8 distinct prompts with same stale assistant paragraph, v1 limit 512, v2 384 citations, correction 320. Preserve all three, measure full Chat wire with schema.
+42 BN equivalent; combined long median target 25%.
+43 Multi-tool: approved CSV then digest, no provider, ordered provenance.
