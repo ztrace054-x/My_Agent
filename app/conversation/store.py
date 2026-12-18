@@ -1,5 +1,9 @@
 """One SQLite connection per transaction. Message sequence is independent of clock time."""
 import sqlite3
+import logging
+from threading import Lock
+from time import monotonic
+from .operations import event
 from pathlib import Path
 from .knowledge import SCHEMA as KNOWLEDGE_SCHEMA
 from .memory import SCHEMA as MEMORY_SCHEMA, initialize_memory
@@ -24,6 +28,7 @@ class Problem(Exception):
 class Store:
     def __init__(self, path):
         self.path = path
+        self._publication = Lock()
         with self.tx(create=True) as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version == 0:
@@ -78,14 +83,41 @@ class Store:
         mode = "rwc" if create else "rw"
         uri = Path(self.path).absolute().as_uri() + "?mode=" + mode
         db = sqlite3.connect(uri, uri=True, timeout=timeout)
+        started = monotonic()
+        phase = "begin"
         db.row_factory = sqlite3.Row
         try:
             db.execute("PRAGMA foreign_keys=ON")
             db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            phase = "write" if write else "read"
             yield db
-            db.commit()
+            phase = "commit"
+            if write:
+                # Keep new polling snapshots out of a pending rollback-journal
+                # commit. Never hold this gate during application work or SSE IO.
+                with self._publish(timeout):
+                    db.commit()
+            else:
+                db.commit()
+        except sqlite3.OperationalError as exc:
+            code = getattr(exc, "sqlite_errorcode", 0) & 255
+            if code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                event("sqlite_contention", "storage", level=logging.WARNING, stage=phase,
+                      reason="busy" if code == sqlite3.SQLITE_BUSY else "locked",
+                      duration_ms=int(1000 * (monotonic() - started)))
+            raise
         finally:
             db.close()
+
+    @contextmanager
+    def _publish(self, timeout):
+        if not self._publication.acquire(timeout=timeout):
+            event("sqlite_contention", "storage", level=logging.WARNING, stage="publication")
+            raise sqlite3.OperationalError("database is locked")
+        try:
+            yield
+        finally:
+            self._publication.release()
 
     def reserve_paid_request(self, provider, caps, *, day=None):
         # Count reservations, not final responses: canceled and failed requests
@@ -266,7 +298,8 @@ class Store:
             return history
 
     def message(self, mid, *, timeout=BUSY_TIMEOUT):
-        with self.tx(False, timeout=timeout) as db:
+        deadline = monotonic() + timeout
+        with self._publish(timeout), self.tx(False, timeout=max(0, deadline - monotonic())) as db:
             r=db.execute("SELECT * FROM messages WHERE id=? AND role='assistant'",(mid,)).fetchone()
             if not r:
                 raise Problem(404,"unknown_message")
