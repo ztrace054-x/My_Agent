@@ -282,3 +282,9 @@ contracts and exact archived Chromium gate with no real credentials.
 
 See [the explicit OpenAI endpoint, local tool, and activation guide](SORA_NEXUS_OPENAI.md).
 No live provider acceptance, publication, or owner installation follows from synthetic fixtures.
+
+### NEXUS II private review
+See [local tasks and OpenAI controls](SORA_NEXUS_OPENAI.md). Pending work
+includes an authenticated multi-step task UI, live entitlement verification
+by the owner and exact hosted CI. Do not activate paid endpoints or publish
+on the strength of offline fixtures.

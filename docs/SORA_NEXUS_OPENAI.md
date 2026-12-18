@@ -74,3 +74,33 @@ provider-side hard limit if available. First approve a synthetic text test,
 then separately approve a one-attempt calculator probe. A two-attempt
 roundtrip is optional and needs its own narrow approval. Compare receipts
 with the provider console before any personal workflow.
+
+## Private NEXUS II offline review
+
+All optional behavior remains off by default. The internal Python API
+`engine.local_tasks.run(plan, grant, session, cancelled=...)` accepts only
+trusted application plans and live owner callbacks. Never deserialize grants
+from a request. Bind the callback to the current authenticated owner, session,
+project, resources and permissions. The runner has no HTTP route, paid
+transport or write tool. A trusted workspace root must be supplied separately
+for the existing isolated workspace worker. GitHub and documentation operations
+interpret already approved snapshots and never fetch arbitrary URLs. Receipts
+include digests, not raw results. Do not reuse a task ID for another plan.
+Supply matching previous outputs if a resumed report needs their values.
+Use a new authorized task to reread mutable resources.
+
+The existing model, endpoint, context, budget and session checks still apply.
+`SORA_OPENAI_MEAN_TOOL=yes` permits the separate `/verify-mean 2,4,6`
+request with boolean `approved_mean`. Only the integer list is offered.
+There is no mean continuation. The Chat calculator continuation additionally
+requires `SORA_OPENAI_CHAT_ROUNDTRIP=yes` and the existing calculator,
+roundtrip and request-specific approvals. Do not enable these during review.
+
+Optional `SORA_OPENAI_TURN_NANO_USD` is a positive integer number of
+billionths of a dollar for a single turn. Under standard text pricing, reserve
+the entire 1,050,000-token input window at the long uncached rate plus the
+requested completion allowance on every attempt. Unknown bounds deny the
+request. The receipt estimate uses reported standard short usage only,
+including cached tokens as a subset and reasoning inside output. Missing
+counts remain unknown. This is neither an invoice nor a provider-side cap.
+Price reference checked 2026-12-18 at https://developers.openai.com/api/docs/pricing.
