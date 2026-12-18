@@ -294,3 +294,11 @@ the confirmation request is denied by the local request or spend budget.
 The original budget reason remains visible in SSE and saved state. Failed
 initial admission, cancellation, and rejected confirmation remain distinct.
 Interrupted operations never resume automatically. Material writes remain unsupported.
+
+### CORTEX private review
+
+See the [bounded local plan compiler](SORA_NEXUS_OPENAI.md#cortex-private-plan-compiler).
+Run `tests/test_cortex.py` with offline fixtures. The compiler is for trusted
+Python callers. The HTTP preview still takes explicit steps. Earlier repetitive
+prose can shrink on coding and debugging turns. Verify exact hosted CI before
+release and keep provider activation and deployment pending owner approval.

@@ -86,8 +86,26 @@ transport or write tool. A trusted workspace root must be supplied separately
 for the existing isolated workspace worker. GitHub and documentation operations
 interpret already approved snapshots and never fetch arbitrary URLs. Receipts
 include digests, not raw results. Do not reuse a task ID for another plan.
-Supply matching previous outputs if a resumed report needs their values.
-Use a new authorized task to reread mutable resources.
+On explicit resume with fresh authority, supply matching previous outputs
+or let the runner reconstruct eligible immutable report inputs once per
+step and check their original digests. The result lists these keys under
+`rebuilt`. Mutable reads require a new authorized task. If contention
+persists through cleanup, startup marks the unfinished claim interrupted.
+
+### CORTEX private plan compiler
+
+Trusted Python callers can build a plan without execution using
+`engine.local_tasks.plan_request(project, task, request, sources=(), documents=())`.
+Inspect the steps and obtain an independent live grant for that fingerprint.
+The supported requests include `calculate 1+2 as json`, `summarize csv amount as markdown`,
+`extract json name as json`, `compare documents as json`, `review assessments as markdown`
+and `compare memory and knowledge limit as json`. Each accepts either output format.
+Supply a tuple of (name, bytes) pairs for CSV, JSON or Markdown, or explicit
+bound document IDs for a project comparison. No other files are opened.
+Empty searches fail the step. Comparisons retain source keys and distinguish
+different, matching and missing numeric assignments. Only explicit corrections
+in project Memory can be marked as owner corrections. Review all conflicts.
+No new chat command or HTTP permission is implied.
 
 The existing model, endpoint, context, budget and session checks still apply.
 `SORA_OPENAI_MEAN_TOOL=yes` permits the separate `/verify-mean 2,4,6`
@@ -135,4 +153,4 @@ json (top-level field), sha256, markdown, assessment (supplied evidence
 CSV), kev (supplied record) and report (json or markdown). All operations
 are local, with at most eight steps, 480 KiB per snapshot, 1 MiB combined
 before the HTTP body cap, and 64 KiB per encoded step result. Private results
-are not stored. For a missing dependency result use a fresh approved task.
+are not stored. Reapprove interrupted work before resuming.
