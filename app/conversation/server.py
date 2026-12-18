@@ -28,7 +28,7 @@ from .knowledge import GUIDES
 from . import capabilities, knowledge_packs, memory_ui, productivity
 from .documents import LINE_MAPPED_CODE, MAX_TEXT
 from .providers import configured_provider, configured_provider_options, ProviderRouter
-from .routing import CLOUD_PROVIDERS
+from .routing import CLOUD_PROVIDERS, local_reply
 from .operations import configure, event
 from .security_workspaces import route as workspace_route
 
@@ -299,7 +299,9 @@ class Handler(BaseHTTPRequestHandler):
                     for row in engine.knowledge.list()
                 ])
             if path=="provider":
-                return self.reply(200,engine.router.status(include_options=True))
+                with engine.lock:
+                    status = engine.provider_status()
+                return self.reply(200, status)
             if path=="conversations":
                 return self.reply(200,store.list(limit=PAGE_SIZE, offset=page or 0))
             if m:=re.fullmatch("conversations/("+ID+")",path):
@@ -312,6 +314,8 @@ class Handler(BaseHTTPRequestHandler):
                 text = obj.get("text")
                 if obj.keys() != {"text"} or type(text) is not str or not 1 <= len(text) <= 4000:
                     raise Problem(400, "invalid_public_lookup")
+                if local_reply(text) is not None:
+                    return self.reply(200, {"status": "no_match", "local_only": True})
                 return self.reply(200, engine.public_intelligence.preview(
                     public_lookup_intent(text), self.token()))
             if path == "public-intelligence/execute":
@@ -402,7 +406,7 @@ class Handler(BaseHTTPRequestHandler):
                         event("provider_switched", "http", request_id=self.correlation,
                               from_profile=engine.router.profile(previous),
                               to_profile=engine.router.profile(target))
-                    status = engine.router.status(include_options=True)
+                    status = engine.provider_status()
                 return self.reply(200, status)
             if path=="conversations" and not obj:
                 return self.reply(201,store.create())
@@ -413,15 +417,25 @@ class Handler(BaseHTTPRequestHandler):
             if m:=re.fullmatch("conversations/("+ID+")/messages",path):
                 with engine.lock:
                     active = engine.router.provider.name
+                    local_only = obj.pop("local_only", False)
+                    if type(local_only) is not bool:
+                        raise Problem(400, "invalid_message")
+                    if local_only and set(obj) != {"text", "request_id"}:
+                        raise Problem(400, "invalid_message")
                     has_provider = "approved_provider" in obj
                     approved = obj.pop("approved_provider", None)
                     if has_provider and approved != active:
                         raise Problem(409, "provider_changed")
-                    if active in CLOUD_PROVIDERS:
+                    if not local_only and active in CLOUD_PROVIDERS:
                         if obj.pop("approved_context", None) is not True:
                             raise Problem(403, "context_approval_required")
                         if not has_provider:
                             raise Problem(403, "provider_approval_required")
+                        if getattr(engine.router.provider, "paid_caps", None) is not None:
+                            if "approved_model" not in obj:
+                                raise Problem(403, "model_approval_required")
+                            if obj.pop("approved_model") != engine.router.provider.model:
+                                raise Problem(409, "provider_changed")
                     text=obj.get("text")
                     request=obj.get("request_id")
                     if type(text) is str and len(text) > 4000:
@@ -434,11 +448,13 @@ class Handler(BaseHTTPRequestHandler):
                             raise ValueError
                     except ValueError:
                         raise Problem(400,"invalid_message") from None
+                    if local_only and local_reply(text) is None:
+                        raise Problem(409, "local_only_unsupported")
                     if productivity.chat_selection(text)[0]:
                         raise Problem(409, "project_review_requires_local_route")
                     if public_lookup_intent(text):
                         raise Problem(409, "public_lookup_requires_preview")
-                    mid = engine.submit(m[1], request, text, started, self.correlation)
+                    mid = engine.submit(m[1], request, text, started, self.correlation, local_only=local_only)
                 return self.reply(202, {"id": mid})
             if (m:=re.fullmatch("messages/("+ID+")/cancel",path)) and not obj:
                 return self.reply(200,{"state":engine.cancel(m[1])})

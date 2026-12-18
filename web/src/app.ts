@@ -75,6 +75,12 @@ const voice = new ChatVoice({
 sessionSignal.addEventListener('abort',()=>voice.cancel());
 
 function describe(error:unknown) {
+  if (error instanceof ApiError && error.message === 'openai_calculator_not_available') return 'OpenAI calculator testing is not enabled for this configuration. Use /calc for a free local result.';
+  if (error instanceof ApiError && error.message === 'local_only_unsupported') return 'This draft no longer matches a local operation. Nothing was sent to a provider.';
+  if (error instanceof ApiError && error.message === 'request_locality_changed') return 'This request already belongs to an earlier provider turn. Its result is unchanged.';
+  if (error instanceof ApiError && error.message === 'invalid_calculator_expression') return 'Use a valid short arithmetic expression. Nothing was sent.';
+  if (error instanceof ApiError && error.message === 'offline_mode') return 'Local mode is active. Select a configured provider in Models for this request.';
+  if (error instanceof ApiError && error.message === 'model_approval_required') return 'Approve the selected model before sending this paid request.';
   return (error instanceof Error ? error.message : 'Service unavailable').replaceAll('_',' ');
 }
 
@@ -518,7 +524,11 @@ function renderProvider(selection?:string) {
   select.disabled = switching || !choices.length;
   $('modelName').textContent = provider?.model || 'Provider unavailable';
   if (provider?.state && provider.state !== 'LIVE') $('modelName').append(' · '+provider.state);
-  const hint = provider ? ' · '+providerExplanation(provider.state) : '';
+  const budget = provider?.paid_budget;
+  const allowance = budget ? ` · Paid attempts left: ${budget.daily_remaining} today / ${budget.monthly_remaining} this month`
+    : provider?.paid ? ' · Paid request budget not available' : '';
+  const calculator = provider?.openai_calculator_tool ? ' · OpenAI calculator protocol enabled for /verify-calc; live status unverified' : '';
+  const hint = provider ? ' · '+providerExplanation(provider.state)+allowance+calculator : '';
   $('model-control').title = 'Models: '+$('modelName').textContent+hint;
   $('model-control').setAttribute('aria-label','Models, '+$('modelName').textContent+hint);
   syncChat();
@@ -832,7 +842,7 @@ async function executeLookup(turn:LocalTurn) {
   }
 }
 
-async function previewLookup(text:string, form?:{source:string;dialog:HTMLDialogElement}) {
+async function previewLookup(text:string, form?:{source:string;dialog:HTMLDialogElement}, setLocalOnly?:()=>void) {
   // The runtime is a local comparison input. Only the package enters the approval.
   const check = text.match(/^(?:(?:please|can you|could you) )?check npm (\S+) against node(?:\.js)? v?(\d{1,9}\.\d{1,9}\.\d{1,9})\??$/i);
   if (!check && /^(?:(?:please|can you|could you) )?check npm \S+ against node\b/i.test(text)) {
@@ -850,7 +860,10 @@ async function previewLookup(text:string, form?:{source:string;dialog:HTMLDialog
   if (check && (response.source!=='npm' && response.status!=='clarify' ||
       response.status==='approval_required' && response.parameters.package!==check[1]))
     throw new Error('Unverified package preview');
-  if (response.status === 'no_match') return false;
+  if (response.status === 'no_match') {
+    if (response.local_only === true) setLocalOnly?.();
+    return false;
+  }
   const turn:LocalTurn = {after:current?.messages.at(-1)?.id ?? null, question:text, answer:''};
   if (response.status === 'approval_required') {
     const preview:LookupPreview = response;
@@ -1021,7 +1034,7 @@ function slashCommand(text:string) {
 
 function chatText(text:string) {
   const command = slashCommand(text);
-  if (command === '/kb' || command === '/skill' || command === '/research') return text;
+  if (command === '/kb' || command === '/skill' || command === '/research' || ['/calc','/verify-calc'].includes(command?.toLowerCase() ?? '')) return text;
   if (document.querySelector('[data-mode=research][aria-pressed=true]')) {
     return '/research '+text;
   }
@@ -1056,7 +1069,9 @@ async function send() {
   }
   if (!provider) return;
   const selected = provider.provider;
-  const cloud = ['Gemini', 'GroqCloud', 'OpenAI'].includes(selected);
+  const model = provider.model;
+  const paid = Boolean(provider.paid);
+  const cloud = ['Gemini', 'GroqCloud', 'OpenAI', 'Anthropic'].includes(selected);
   voice.cancel();
   busy = true;
   sending = true;
@@ -1066,15 +1081,17 @@ async function send() {
   let watching = false;
   let submittingChat = false;
   let localLookup = false;
+  let localOnly = false;
   try {
     // Classify standalone input before the Reasoning prefix changes its grammar.
     // Explicit slash commands and Research mode still use the model path.
-    if (!slashCommand(text) && await previewLookup(raw)) {
+    if ((!slashCommand(text) || slashCommand(text)?.toLowerCase() === '/calc') &&
+        await previewLookup(raw, undefined, () => { localOnly = text.trim() === raw; })) {
       localLookup = true;
       setOrb('idle');
       return;
     }
-    if (cloud && !confirm('Approve sending this request and applicable conversation context to '+selected+'? Deep Research may also search Wikipedia if enabled on the server.')) {
+    if (!localOnly && cloud && !confirm('Approve sending this request and applicable conversation context to '+selected+(paid ? ' ('+model+', billed request)' : '')+'? Deep Research may also search Wikipedia if enabled on the server.')) {
       setOrb('idle');
       return;
     }
@@ -1084,7 +1101,8 @@ async function send() {
       request = {chat:current.id,text,id:requestId()};
     }
     const result = await api('conversations/'+current.id+'/messages',{
-      text,request_id:request.id,approved_provider:selected,...(cloud?{approved_context:true}:{})
+      text,request_id:request.id,...(localOnly ? {local_only:true} :
+        {approved_provider:selected,...(cloud?{approved_context:true}:{}),...(paid?{approved_model:model}:{})})
     });
     request = null;
     input.value = '';
@@ -2011,6 +2029,14 @@ function recordCard(record:RecordEntry) {
       const component = value as ObservedComponent;
       element.append(node('p','Observed component · '+componentLabel(component)+
         ' · Reported exposure '+component.exposure,'record-content'));
+    } else if (record.kind === 'evidence' && key === 'reported' && value && typeof value === 'object') {
+      for (const [field, judgement] of Object.entries(value)) {
+        element.append(node('p','Source-reported '+field+' · '+String(judgement)+' (not independently verified)','record-content'));
+      }
+    } else if (record.kind === 'artifact_import' && key === 'source_versions' && Array.isArray(value)) {
+      for (const [index,digest] of value.entries()) {
+        element.append(node('p','Observed source version '+(index+1)+' · SHA-256 '+String(digest),'record-content'));
+      }
     } else if (record.kind === 'artifact_import' && key === 'records') {
       for (const link of value as {finding:string,evidence:string}[]) {
         element.append(node('p','Finding '+link.finding+' · Evidence '+link.evidence,'record-content'));
@@ -2059,7 +2085,7 @@ async function workspaceDetails() {
     artifactResult.setAttribute('role','status');
     const importArtifact = makeForm('Import security artifact',[
       t,selection('format','Artifact format',reportFormats),
-      {name:'artifact',label:'Report file (up to 480 KiB)',type:'file',accept:'.xml,.json,.har,.sarif'}
+      {name:'artifact',label:'Report file (up to 480 KiB)',type:'file',accept:'.xml,.json,.csv,.har,.sarif'}
     ],'Import artifact',async (data,form)=>{
       artifactResult.textContent = '';
       const file = data.get('artifact');
@@ -2384,7 +2410,7 @@ function workspacePanelOpen(panel:HTMLDetailsElement) {
 }
 
 const reportFormats:[string,string][] = [['burp','Burp Suite XML'],['nmap','Nmap XML'],
-  ['zap','OWASP ZAP JSON or XML'],['har','Sanitized HAR'],['sarif','SARIF 2.1.0'],['evidence','Structured evidence JSON']];
+  ['zap','OWASP ZAP JSON or XML'],['har','Sanitized HAR'],['sarif','SARIF 2.1.0'],['evidence','Structured evidence JSON'],['evidence-csv','Structured evidence CSV']];
 
 function artifactReviewPanel(project:string) {
   const panel = detailsCard('Artifact review',true);
@@ -2395,7 +2421,7 @@ function artifactReviewPanel(project:string) {
   const form = makeForm('Preview one artifact',[
     selection('artifact_kind','Artifact type',[['document','Document or source file'],['image','PNG screenshot'],...reportFormats]),
     {name:'review_file',label:'Choose artifact',type:'file',
-      accept:'.txt,.md,.json,.html,.htm,.docx,.pdf,.py,.js,.ts,.go,.rs,.java,.c,.h,.cpp,.sql,.yaml,.yml,.toml,.log,.xml,.har,.sarif,.png'},
+      accept:'.txt,.md,.json,.csv,.html,.htm,.docx,.pdf,.py,.js,.ts,.go,.rs,.java,.c,.h,.cpp,.sql,.yaml,.yml,.toml,.log,.xml,.har,.sarif,.png'},
     check('approve','I approve a local preview of this file',true)
   ],'Preview locally',async (data,form)=>{
     if (!data.has('approve')) return;
@@ -2416,9 +2442,13 @@ function artifactReviewPanel(project:string) {
     if (result.status !== 'local_metadata') {
       const preview = card('Local extraction',[label(result.status),'Source SHA-256 '+result.source_sha256,
         ...(result.truncated ? ['Output limited by the preview bounds.'] : [])].join('\n'));
+      if (result.document_class) preview.append(node('p','Document class · '+label(result.document_class)));
+      if (typeof result.data_records==='number') preview.append(node('p',
+        result.columns+' columns · '+result.data_records+' data records · display only; no formulas run.'));
       if (typeof result.distinct==='number') preview.append(node('p',
         result.distinct+' distinct observations across '+result.observations+
-        ' normalized records. Verify each correction against separate follow-up evidence.'));
+        ' normalized records. Supplied observations only, not independently verified. '+
+        'সরবরাহ করা নথির পর্যবেক্ষণ; স্বাধীনভাবে যাচাই করা হয়নি।'));
       for (const row of result.extracted) {
         const index = row.kind==='source_excerpt' ? outline(file.name,row.text) : '';
         if (index) preview.append(node('pre',index,'record-content'));

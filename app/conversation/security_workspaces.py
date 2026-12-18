@@ -263,13 +263,14 @@ class Workspaces:
             return self._record(db, project, ident)
 
     def import_artifact(self, project, obj):
-        target, kind, rows = request_data(obj)
+        target, kind, rows, source_sha256 = request_data(obj)
         with self.store.tx() as db:
             host = self._record(db, project, target, "target")["data"]["host"]
-            matched = [row for row in rows if row.host is None or canonical_host(row.host) == host]
+            matched = [(ordinal, row) for ordinal, row in enumerate(rows, 1)
+                       if row.host is None or canonical_host(row.host) == host]
             if not matched:
                 raise Problem(400, "no_matching_artifact_observations")
-            result = attach(db, project, target, kind, matched)
+            result = attach(db, project, target, kind, matched, source_sha256)
             return result | {"skipped": len(rows) - len(matched)}
 
     @staticmethod
@@ -293,10 +294,19 @@ class Workspaces:
                         excerpt=redact_evidence(data["text"])[:320])
             if "component_sha256" in data:
                 fact["component_sha256"] = key
+            if "source_sha256" in data:
+                fact.update(source_sha256=data["source_sha256"], source_record=data["source_record"])
+            if "reported" in data:
+                fact["reported"] = data["reported"]
             facts.append(fact)
             valid_rows.append(row)
             seen.setdefault(key, row["id"])
-        snapshot = sha256(json.dumps([facts, failed, authorization]).encode()).hexdigest()
+        # Source display metadata is additive. Keep the approved review digest
+        # stable across releases for the same redacted evidence and authorization.
+        display_fields = {"source_sha256", "source_record", "reported"}
+        snapshot_facts = [{key: value for key, value in row.items() if key not in display_fields}
+                          for row in facts]
+        snapshot = sha256(json.dumps([snapshot_facts, failed, authorization]).encode()).hexdigest()
         reviews = self._attached(db, project, ident, "review", 1)
         review = reviews[0]["data"] if reviews and reviews[0]["data"]["snapshot"] == snapshot else None
         return EvidenceWindow(facts, failed, seen, valid_rows, snapshot, len(rows) <= 40,

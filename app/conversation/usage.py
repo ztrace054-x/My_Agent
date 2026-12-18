@@ -28,7 +28,10 @@ class Attempt:
         if not isinstance(usage, dict):
             return
         details = usage.get("completion_tokens_details")
-        values = {key: usage.get(key) for key in ("prompt_tokens", "completion_tokens", "total_tokens")}
+        values = {key: usage.get(key) for key in ("prompt_tokens", "completion_tokens", "total_tokens",
+                                                  "cached_input_tokens", "cache_creation_input_tokens")}
+        if isinstance(prompt_details := usage.get("prompt_tokens_details"), dict):
+            values["cached_input_tokens"] = prompt_details.get("cached_tokens")
         if isinstance(details, dict):
             values["thinking_tokens"] = details.get("reasoning_tokens")
         for key, value in values.items():

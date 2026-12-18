@@ -3,6 +3,7 @@
 
 
 
+
 const workspace = new AbortController();
 export const sessionSignal = workspace.signal;
 
@@ -141,8 +142,16 @@ export function toolIntent(raw       ) {
 export function providerExplanation(state       ) {
   return ({
     DISCONNECTED:'Configured. Connection untested.',
+    'LOCAL ONLY':'Local commands still work. Select a configured provider for model replies.',
     CONNECTED:'Last request succeeded. Current reachability is untested.',
     ERROR:'Configuration or request error. Check Models and the last turn.',
+    'AUTHENTICATION FAILED':'Check the server’s provider permissions and key configuration.',
+    'RATE OR QUOTA LIMITED':'Check the selected provider’s rate limits and usage.',
+    'TEMPORARILY UNAVAILABLE':'The provider returned a temporary service error.',
+    'REQUEST BUDGET EXHAUSTED':'The local paid request limit has been reached.',
+    'REQUEST DECLINED':'The provider declined the last request.',
+    'REQUEST REJECTED':'Check the model, supported parameters and context limit.',
+    'UNSUPPORTED INPUT':'The selected provider cannot process this input in SORA.',
     'NOT CONFIGURED':'Missing provider configuration.',
     'DEMO / MOCK':'Scripted provider. No live connection.'
   }                         )[state] ?? 'Status unknown.';

@@ -23,6 +23,7 @@ app/conversation/assessment_lessons.py
 app/conversation/assessment_reporting.py
 app/conversation/auth.py
 app/conversation/backup.py
+app/conversation/calculator.py
 app/conversation/capabilities.py
 app/conversation/context.py
 app/conversation/deep_research.py
@@ -203,11 +204,13 @@ docs/SECURITY_ARCHITECTURE.md
 docs/SORA_24_7_OPERATIONS.md
 docs/SORA_BACKEND.md
 docs/SORA_BACKUP_RESTORE.md
+docs/SORA_CALCULATOR.md
 docs/SORA_DEEP_RESEARCH.md
 docs/SORA_FINAL_ACCEPTANCE.md
 docs/SORA_KNOWLEDGE_PACKS.md
 docs/SORA_OPERATIONS.md
 docs/SORA_OWNER_AUTH.md
+docs/SORA_PAID_PROVIDER_ACTIVATION.md
 docs/SORA_PRODUCTION_ACCEPTANCE.md
 docs/SORA_PROVIDER_ROUTING.md
 docs/SORA_PUBLIC_INTELLIGENCE.md
@@ -216,6 +219,7 @@ docs/SORA_RELEASE_ENGINEERING.md
 docs/SORA_SECURITY_HARDENING.md
 docs/SORA_SECURITY_WORKSPACES.md
 docs/SORA_SKILL_EXECUTION.md
+docs/SORA_SUPPLIED_REPORTS.md
 docs/SORA_VPS_DEPLOYMENT.md
 docs/SORA_VPS_PROVISIONING.md
 docs/SORA_VPS_PURCHASE_GUIDE.md
@@ -223,6 +227,7 @@ docs/SORA_VULNERABILITY_INTELLIGENCE.md
 requirements-linux-cp312.lock
 requirements.txt
 scripts/check_committed_secrets.py
+scripts/orbit_cost_estimate.py
 web/build.mjs
 web/dist/app.js
 web/dist/hind-siliguri-400.woff2.b64

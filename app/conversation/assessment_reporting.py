@@ -64,6 +64,11 @@ def finding_section(record, assessment):
     # An export links to validated stored artifacts; it does not reproduce their contents.
     links = [{"id": row["id"], "source": clean(row["source"], 120),
               "sha256": row["sha256"], "recorded_at": row["created"]} for row in linked]
+    for link, row in zip(links, linked):
+        if "source_sha256" in row:
+            link.update(source_sha256=row["source_sha256"], source_record=row["source_record"])
+        if "reported" in row:
+            link["reported"] = row["reported"]
     advisories = [{
         "key": row["key"], "id": row["id"], "source": row["source"],
         "url": published_link(row["url"], ("nvd.nist.gov", "cwe.mitre.org", "www.cisa.gov",
@@ -78,6 +83,9 @@ def finding_section(record, assessment):
         "integrity_failure_ids": assessment["integrity_failures"],
         "owner_cvss": review["risk"] if status == "owner_verified" else None,
         "owner_rationale": clean(review["reason"]) if review else None,
+        "remediation_status": {"owner_verified": "verification_pending",
+                               "owner_marked_false_positive": "closed_as_false_positive"}.get(
+                                   status, "evidence_review_pending"),
         "priority": triage["priority"], "applicability": triage["applicability"],
         "triage_complete": triage["complete"], "advisories": advisories,
     }
@@ -175,7 +183,8 @@ def markdown(report):
                   f"- Disposition: {md(row['disposition'].replace('_', ' '))}",
                   f"- Reported hypothesis (owner-supplied): {md(row['reported_hypothesis'])}",
                   f"- Review priority: {md(row['priority']['level'])}. {md(row['priority']['reason'])}",
-                  f"- Advisory applicability: {md(row['applicability'])}"]
+                  f"- Advisory applicability: {md(row['applicability'])}",
+                  f"- Remediation tracking: {md(row['remediation_status'].replace('_', ' '))}."]
         if row["owner_cvss"]:
             risk = row["owner_cvss"]
             lines.append(f"- Owner CVSS {md(risk['version'])}: {md(risk['score'])} ({md(risk['severity'])})")
@@ -186,6 +195,11 @@ def markdown(report):
         for evidence in row["observations"]:
             lines.append(f"- Observation {md(evidence['id'])}: {md(evidence['source'])}; "
                          f"SHA-256 {md(evidence['sha256'])}.")
+            if "source_sha256" in evidence:
+                lines.append(f"  - Imported source SHA-256 {md(evidence['source_sha256'])}; "
+                             f"adapter record {md(evidence['source_record'])}.")
+            for field, value in evidence.get("reported", {}).items():
+                lines.append(f"  - Source-reported {md(field)}: {md(value)} (not independent verification).")
         for advisory in row["advisories"]:
             source = advisory["url"] or "URL unavailable"
             freshness = "active in cache" if advisory["active"] else "not active in cache"
