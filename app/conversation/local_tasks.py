@@ -1,0 +1,349 @@
+"""Private, sequential task runner for trusted local application callers.
+
+Only immutable inputs, fixed readers and in-memory reports. Neither a model
+nor a stored receipt can create a grant. No general callback for execution.
+"""
+from dataclasses import dataclass, field
+from hashlib import sha256
+import json
+import re
+from time import time
+from types import MappingProxyType
+from typing import Callable
+
+from . import documents, public_intelligence as public, skill_execution, vulnerability_records
+from .artifact_adapters import json_document, parse_artifact, MAX_ARTIFACT_BYTES
+from .nexus_tools import calculator_scope, csv_scope, ToolRun, ToolRejected
+from .store import Problem
+from .workspace_tools import file_sha256, valid_path
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True,
+                      separators=(",", ":")).encode()
+
+
+def digest(raw):
+    return sha256(raw).hexdigest()
+
+
+@dataclass(frozen=True)
+class Step:
+    key: str
+    tool: str
+    resource: str
+    parameter: str = field(default="", repr=False)
+    raw: bytes = field(default=b"", repr=False)
+    needs: tuple[str, ...] = ()
+
+    def identity(self):
+        return (self.key, self.tool, 1, self.resource, self.parameter, digest(self.raw), self.needs)
+
+
+@dataclass(frozen=True)
+class Plan:
+    owner: str
+    project: str
+    task: str
+    steps: tuple[Step, ...]
+    destination: str = "local"
+    provider: str = "none"
+    model: str = "none"
+    disclosure: str = "none"
+    cost: int = 0
+    effect: str = "read"
+
+    def fingerprint(self):
+        return digest(encode([self.owner, self.project, self.task, self.destination, self.provider,
+                              self.model, self.disclosure, self.cost, self.effect,
+                              [step.identity() for step in self.steps]]))
+
+
+@dataclass(frozen=True)
+class Grant:
+    fingerprint: str
+    session: str = field(repr=False)
+    expires: int
+    current: Callable[[str, str], bool] = field(repr=False)
+
+    def check(self, fingerprint, session):
+        if (self.fingerprint != fingerprint or self.session != session or not session
+                or type(self.expires) is not int or time() >= self.expires
+                or self.current(session, fingerprint) is not True or time() >= self.expires):
+            raise PermissionError("task_denied")
+
+
+# Input kinds are intentionally disjoint. All implementations are local.
+INPUTS = MappingProxyType({
+    "calculate": "expression", "csv_statistics": "column", "json": "field",
+    "sha256": "snapshot", "markdown": "snapshot", "pdf": "snapshot",
+    "inspect-source": "workspace", "file-sha256": "workspace",
+    "github-repo": "repository", "github-source": "commit",
+    "assessment": "snapshot", "kev": "snapshot", "documentation": "official",
+    "knowledge": "document", "memory": "project", "report": "dependencies",
+})
+OFFICIAL = frozenset({"https://developers.openai.com/api/docs/" + path for path in (
+    "models/gpt-6-luna", "models/gpt-6.1-terra", "guides/function-calling", "pricing")})
+NAME = re.compile(r"[a-zA-Z0-9_-]{1,128}")
+
+
+def validate(plan):
+    if (type(plan.steps) is not tuple or not 1 <= len(plan.steps) <= 8
+            or any(type(x) is not str or not NAME.fullmatch(x) for x in (plan.owner, plan.project, plan.task))
+            or type(plan.cost) is not int or (plan.destination, plan.provider, plan.model, plan.disclosure,
+               plan.cost, plan.effect) != ("local", "none", "none", "none", 0, "read")):
+        raise ValueError("invalid_plan")
+    seen = set()
+    size = 0
+    for step in plan.steps:
+        if (type(step) is not Step or type(step.key) is not str or not NAME.fullmatch(step.key)
+                or step.key in seen or type(step.tool) is not str or step.tool not in INPUTS
+                or type(step.needs) is not tuple or len(step.needs) > 8
+                or not all(type(key) is str and key in seen for key in step.needs)
+                or len(set(step.needs)) != len(step.needs)
+                or type(step.resource) is not str or not 1 <= len(step.resource.encode()) <= 320
+                or type(step.parameter) is not str or len(step.parameter.encode()) > 512
+                or type(step.raw) is not bytes or len(step.raw) > MAX_ARTIFACT_BYTES):
+            raise ValueError("invalid_step")
+        seen.add(step.key)
+        size += len(step.raw)
+        kind = INPUTS[step.tool]
+        snapshot = kind in {"snapshot", "field", "column", "official", "repository", "commit"}
+        if (size > 1_048_576 or snapshot != bool(step.raw)
+                or bool(step.parameter) != (kind not in {"snapshot", "official", "repository"})):
+            raise ValueError("invalid_input")
+        if kind == "workspace" and (not valid_path(step.resource, step.tool)
+                                     or not re.fullmatch("[0-9a-f]{64}", step.parameter)):
+            raise ValueError("invalid_workspace")
+        if kind == "official" and step.resource not in OFFICIAL:
+            raise ValueError("unknown_source")
+        if kind == "dependencies" and (not step.needs or step.parameter not in {"markdown", "json"}):
+            raise ValueError("invalid_report")
+        if kind == "project" and step.resource != plan.project:
+            raise PermissionError("project_mismatch")
+        if kind == "column":
+            csv_scope(step.key, step.parameter, step.raw)
+        if kind == "expression":
+            calculator_scope(step.parameter)
+        if kind == "repository":
+            public.github_repo_target({"repository": step.resource})
+        if kind == "commit":
+            github_input(step)
+
+
+def github_input(step):
+    commit, path = step.parameter.split(":", 1)
+    return public.github_target({"repository": step.resource, "commit": commit, "path": path})
+
+
+def report(inputs, style):
+    observations = {}
+    sources = {}
+    for key, value in inputs.items():
+        if value["tool"] == "assessment":
+            for row in value["result"]["observations"]:
+                refs = observations.setdefault(encode(row), [])
+                if value["source"] not in refs:
+                    refs.append(value["source"])
+        else:
+            sources[key] = value
+    findings = [{"reported": json.loads(row), "sources": refs, "verification": "unverified",
+                 "remediation": "Owner review required. Confirm applicability and record remediation evidence."}
+                for row, refs in observations.items()]
+    result = {"sources": sources, "findings": findings}
+    if {"memory", "knowledge"} <= {v["tool"] for v in sources.values()}:
+        result["review"] = ("Review possible conflicts. Apply current owner corrections first. "
+                            "Document excerpts remain evidence of their cited revision.")
+    documents_by_url = {v["resource"]: v["result"]["text"] for v in sources.values()
+                        if v["tool"] == "documentation"}
+    if len(documents_by_url) >= 2:
+        lines = [set(text.splitlines()) for text in documents_by_url.values()]
+        shared = set.intersection(*lines)
+        result["comparison"] = {url: sorted(set(text.splitlines()) - shared)
+                                for url, text in documents_by_url.items()}
+    if style == "json":
+        return result
+    # Treat supplied text as inert data even if it includes Markdown fences.
+    return {"markdown": "# Local evidence\n\n" + "\n".join(
+        "    " + line for line in json.dumps(result, indent=2, ensure_ascii=False).splitlines())}
+
+
+class LocalTasks:
+    def __init__(self, store, memory, knowledge, *, workspace=None):
+        self.store, self.memory, self.knowledge = store, memory, knowledge
+        self.workspace = workspace
+
+    def _execute(self, plan, step, inputs, check):
+        name, raw, arg, resource = step.tool, step.raw, step.parameter, step.resource
+        if name in {"calculate", "csv_statistics"}:
+            scope = calculator_scope(arg) if name == "calculate" else csv_scope(step.key, arg, raw)
+            run = ToolRun(scope, authorized=check, cancelled=lambda: False)
+            return run.execute(name, step.key, encode(dict(scope._arguments)).decode(), terminal=True).result()
+        if name == "sha256":
+            return file_sha256(raw, resource)
+        if name == "json":
+            return {"field": arg, "value": json_document(raw.decode())[arg]}
+        if name in {"markdown", "documentation", "pdf"}:
+            return {"text": documents.extract(raw, ".pdf" if name == "pdf" else ".md")}
+        if name in {"inspect-source", "file-sha256"}:
+            if not self.workspace:
+                raise PermissionError("workspace_unavailable")
+            with skill_execution.workspace_fd(self.workspace) as fd:
+                result = skill_execution.invoke(name, fd, resource, lambda: not check(), expected_sha256=arg if name == "inspect-source" else None)
+            if result["sha256"] != arg:
+                raise PermissionError("source_changed")
+            if name == "inspect-source":
+                result["summary"] = (f"Python source has {result['lines']} lines and {result['imports']} "
+                                     f"import statements. Bare exception handlers: {result['bare_exception_handlers']}.")
+            return result
+        if name in {"github-repo", "github-source"}:
+            payload = json_document(raw.decode())
+            if name == "github-repo":
+                value, url = public.github_repo_record(payload, resource)
+            else:
+                value, url = public.github_record(payload, github_input(step)[1])
+            return {"citation": url, "record": value}
+        if name == "assessment":
+            return {"observations": [{"title": row.title, "description": row.description, "evidence": row.evidence}
+                                     for row in parse_artifact("evidence-csv", raw)]}
+        if name == "kev":
+            record = vulnerability_records.kev(json_document(raw.decode()))
+            if not record:
+                raise ValueError("invalid_advisory")
+            return {"reported": record.id, "actions": list(record.fixes), "applicability": "unknown"}
+        if name == "memory":
+            if self.memory.owner != plan.owner:
+                raise PermissionError("owner_mismatch")
+            rows = self.memory.search(arg, plan.project, exclude_planning=True)
+            return {"records": [{k: row[k] for k in ("id", "content", "updated", "version")}
+                                for row in sorted(rows, key=lambda r: r["updated"], reverse=True)]}
+        if name == "knowledge":
+            with self.store.tx(False) as db:
+                binding = db.execute("""SELECT b.revision,d.digest FROM knowledge_source_bindings b
+                    JOIN knowledge_documents d ON b.document=d.id AND b.digest=d.digest
+                    WHERE b.document=? AND b.project=?""", (resource, plan.project)).fetchone()
+            if not binding:
+                raise PermissionError("project_mismatch")
+            rows = self.knowledge.search(arg, document=resource)
+            with self.store.tx(False) as db:
+                current = db.execute("""SELECT revision,digest FROM knowledge_source_bindings
+                    WHERE document=? AND project=?""", (resource, plan.project)).fetchone()
+            if current != binding or any(row["document"] != resource for row in rows):
+                raise PermissionError("document_mismatch")
+            return {"revision": binding[0], "digest": binding[1], "chunks": [
+                {k: row[k] for k in ("chunk_id", "heading", "body")} for row in rows]}
+        if name == "report":
+            return report(inputs, arg)
+        raise ValueError("unsupported_operation")
+
+    def run(self, plan, grant, session, *, cancelled, previous=None):
+        """Resume only a matching plan. Callers retain private outputs, if desired."""
+        validate(plan)
+        fingerprint = plan.fingerprint()
+        task = digest(encode([plan.owner, plan.task]))
+        if self.memory.owner != plan.owner:
+            raise PermissionError("owner_mismatch")
+
+        def check():
+            if cancelled():
+                raise ToolRejected("tool_cancelled")
+            grant.check(fingerprint, session)
+            return True
+
+        # Denied callers cannot create tasks or claim another runner's work.
+        grant.check(fingerprint, session)
+        if cancelled():
+            return {"task": task, "state": "cancelled", "error": "tool_cancelled",
+                    "receipts": {}, "reused": [], "outputs": {}}
+        with self.store.tx(False) as db:
+            saved = db.execute("SELECT * FROM local_tasks WHERE id=?", (task,)).fetchone()
+        if saved and saved["state"] == "completed":
+            if saved["plan"] != fingerprint:
+                raise ToolRejected("task_conflict")
+            receipts = json.loads(saved["receipts"])
+            check()
+            return self._replay(plan, task, previous, receipts, check)
+        with self.store.tx() as db:
+            row = db.execute("SELECT * FROM local_tasks WHERE id=?", (task,)).fetchone()
+            if row and (row["plan"] != fingerprint or row["state"] in {"ready", "executing", "verifying", "completed"}):
+                raise ToolRejected("task_conflict")
+            receipts = json.loads(row["receipts"]) if row else {}
+            if not row:
+                db.execute("INSERT INTO local_tasks VALUES(?,?,?,?)", (task, fingerprint, "planning", "{}"))
+            db.execute("UPDATE local_tasks SET state='awaiting_authorization' WHERE id=?", (task,))
+            db.execute("UPDATE local_tasks SET state='ready' WHERE id=?", (task,))
+        state = "ready"
+        outputs = {}
+        reused = []
+
+        def transition(target):
+            nonlocal state
+            with self.store.tx() as db:
+                if not db.execute("""UPDATE local_tasks SET state=?, receipts=?
+                        WHERE id=? AND plan=? AND state=?""",
+                        (target, encode(receipts).decode(), task, fingerprint, state)).rowcount:
+                    raise ToolRejected("lost_task_claim")
+            state = target
+
+        error = None
+        try:
+            for step in plan.steps:
+                op = digest(encode([fingerprint, step.key]))
+                if step.tool == "report" and any(key not in outputs for key in step.needs):
+                    raise ToolRejected("verified_result_required")
+                inputs = {key: outputs[key] for key in step.needs if key in outputs}
+                transition("executing")
+                check()
+                if step.key in receipts:
+                    # Dynamic resources are never served from an old snapshot.
+                    if step.tool in {"memory", "knowledge", "inspect-source", "file-sha256"}:
+                        raise ToolRejected("fresh_task_required")
+                    value = (previous or {}).get(step.key)
+                    if value is None:
+                        reused.append(step.key)
+                        transition("ready")
+                        continue
+                    raw = encode(value)
+                    if digest(raw) != receipts[step.key]["digest"]:
+                        raise ToolRejected("verified_result_required")
+                    value = json.loads(raw)
+                    reused.append(step.key)
+                else:
+                    result = self._execute(plan, step, inputs, check)
+                    value = {"tool": step.tool, "resource": step.resource, "result": result,
+                             "source": digest(step.raw) if step.raw else op}
+                transition("verifying")
+                raw = encode(value)
+                if len(raw) > 65536:
+                    raise ToolRejected("result_limit")
+                check()
+                receipts[step.key] = {"operation": op, "digest": digest(raw), "tool": step.tool}
+                outputs[step.key] = value
+                transition("ready")
+            check()
+            transition("completed")
+        except (PermissionError, ValueError, KeyError, RecursionError, OSError,
+                Problem, skill_execution.ExecutionError) as exc:
+            error = ("denied" if isinstance(exc, PermissionError) else
+                     exc.code if isinstance(exc, ToolRejected) else "invalid_result")
+            transition("cancelled" if error == "tool_cancelled" else "partial" if receipts else "failed")
+            outputs = {}
+        return {"task": task, "state": state, "error": error, "receipts": receipts,
+                "reused": reused, "outputs": outputs}
+
+    @staticmethod
+    def _replay(plan, task, previous, receipts, check):
+        # A rejected replay must never downgrade a completed task.
+        for step in plan.steps:
+            if step.tool in {"memory", "knowledge", "inspect-source", "file-sha256"}:
+                raise ToolRejected("fresh_task_required")
+        replay = json.loads(encode(previous or {}))
+        valid = (type(replay) is dict and all(
+            key in receipts and digest(encode(value)) == receipts[key]["digest"]
+            for key, value in replay.items()))
+        if not valid:
+            return {"task": task, "state": "failed", "error": "verified_result_required",
+                    "receipts": {}, "reused": [], "outputs": {}}
+        check()
+        return {"task": task, "state": "completed", "error": None, "receipts": receipts,
+                "reused": list(receipts), "outputs": replay}

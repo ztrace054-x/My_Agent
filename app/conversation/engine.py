@@ -4,6 +4,7 @@ import json
 from contextlib import closing, contextmanager
 import os
 from .task_planner import TaskPlanner
+from .local_tasks import LocalTasks
 from .memory import Memory
 from .memory_capture import capture, memory_request
 from .knowledge import Knowledge
@@ -84,6 +85,7 @@ class Engine:
         self.memory = Memory(store.tx)
         self.knowledge = Knowledge(store.tx)
         self.planner = TaskPlanner(store, self.memory, self.knowledge)
+        self.local_tasks = LocalTasks(store, self.memory, self.knowledge)
         self.knowledge_limit = int(os.getenv("SORA_KNOWLEDGE_LIMIT", "4"))
         if not 1 <= self.knowledge_limit <= 20:
             raise ValueError("Invalid knowledge retrieval limit")
@@ -399,7 +401,9 @@ class Engine:
                 terminal_text = "Use /kb followed by a question about your approved knowledge base."
                 return
             plan = classify(query, prior=history[:-1])
-            control.category = "openai calculator" if native is not None else plan.category
+            control.category = plan.category
+            if native is not None:
+                control.category = "openai mean" if native.definition.name == "mean" else "openai calculator"
             control.check()
             if native is None and self.local_memory_capture and not plan.isolated and plan.kind == "direct":
                 try:

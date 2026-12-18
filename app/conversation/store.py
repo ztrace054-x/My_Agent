@@ -77,6 +77,10 @@ class Store:
             if "source_line_edges" not in source_columns:
                 db.execute("ALTER TABLE knowledge_chunks ADD COLUMN source_line_edges "
                            "INTEGER CHECK(source_line_edges BETWEEN 0 AND 3)")
+            db.execute("""CREATE TABLE IF NOT EXISTS local_tasks(
+                id TEXT PRIMARY KEY, plan TEXT NOT NULL, state TEXT NOT NULL, receipts TEXT NOT NULL)""")
+            db.execute("""UPDATE local_tasks SET state='interrupted'
+                          WHERE state IN ('ready','executing','verifying')""")
             self.memory_terms_rebuilt = initialize_memory(db)
             db.execute("INSERT INTO events(message,event,time) SELECT id,'interrupted',? FROM messages WHERE state='streaming'", (now(),))
             db.execute("UPDATE messages SET state='interrupted',error='server_restart' WHERE state='streaming'")
