@@ -4,6 +4,7 @@ import logging
 from threading import Lock
 from time import monotonic
 from .operations import event
+from .usage import estimate_nano_usd, PRICE_VERSION
 from pathlib import Path
 from .knowledge import SCHEMA as KNOWLEDGE_SCHEMA
 from .memory import SCHEMA as MEMORY_SCHEMA, initialize_memory
@@ -58,7 +59,9 @@ class Store:
             for column, datatype in (
                 ("task_category", "TEXT"), ("cached_input_tokens", "INTEGER"),
                 ("cache_creation_input_tokens", "INTEGER"), ("endpoint", "TEXT"),
-                ("request_bytes", "INTEGER"),
+                ("request_bytes", "INTEGER"), ("local_tools", "INTEGER"),
+                ("price_version", "TEXT"), ("estimate_nano_usd", "INTEGER"),
+                ("reserved_nano_usd", "INTEGER"),
             ):
                 if column not in usage_columns:
                     db.execute(f"ALTER TABLE model_usage ADD COLUMN {column} {datatype}")
@@ -156,11 +159,14 @@ class Store:
                 VALUES (?,?,?,?,?,?,?,?,?)""", (attempt.id, mid, index, attempt.started,
                                                attempt.context_messages, attempt.context_chars, attempt.category,
                                                *attempt.wire_metadata()))
+            db.execute("UPDATE model_usage SET reserved_nano_usd=? WHERE id=?",
+                       (attempt.reservation, attempt.id))
 
     def record_usage(self, mid, attempts, app_ms):
         if not attempts:
             return
         with self.tx() as db:
+            provider, model = db.execute("SELECT provider,model FROM messages WHERE id=?", (mid,)).fetchone()
             for index, attempt in enumerate(attempts):
                 tokens = attempt.reported_tokens()
                 db.execute("""INSERT INTO model_usage
@@ -183,6 +189,21 @@ class Store:
                      tokens.get("completion_tokens"), tokens.get("thinking_tokens"), tokens.get("total_tokens"),
                      tokens.get("cached_input_tokens"), tokens.get("cache_creation_input_tokens"),
                      attempt.category, *attempt.wire_metadata()))
+                cost = estimate_nano_usd(model, tokens) if provider == "OpenAI" else None
+                db.execute("""UPDATE model_usage SET local_tools=?,price_version=?,estimate_nano_usd=?,
+                           reserved_nano_usd=? WHERE id=?""",
+                           (attempt.tool_count, PRICE_VERSION if cost is not None else None,
+                            cost, attempt.reservation, attempt.id))
+
+    def task_usage(self, mid):
+        with self.tx(False) as db:
+            rows = [dict(row) for row in db.execute("""SELECT u.*,m.provider,m.model,m.state
+                FROM model_usage u JOIN messages m ON m.id=u.message
+                WHERE u.message=? ORDER BY attempt_index""", (mid,))]
+        estimates = [row["estimate_nano_usd"] for row in rows]
+        return {"attempts": rows, "started": len(rows),
+                "completed": sum(row["success"] == 1 for row in rows),
+                "estimate_nano_usd": sum(estimates) if estimates and None not in estimates else None}
 
     def create(self):
         chat = dict(id=uid(), title="New conversation", created=now())

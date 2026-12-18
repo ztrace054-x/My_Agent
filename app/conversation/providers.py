@@ -343,6 +343,17 @@ class ChatCompletions:
                 control.check()
             check_tool_session(control)
             if self.paid_caps is not None:
+                bound = None
+                if self.name == "OpenAI":
+                    from .usage import spend_reservation
+                    bound = spend_reservation(self.model, payload.get("max_output_tokens",
+                                              payload.get("max_completion_tokens")))
+                    limit = os.getenv("SORA_OPENAI_TURN_NANO_USD")
+                    if limit is not None:
+                        if (not re.fullmatch(r"[1-9][0-9]{0,17}", limit) or bound is None
+                                or any(a.reservation is None for a in control.attempts)
+                                or sum(a.reservation for a in control.attempts) + bound > int(limit)):
+                            raise ProviderFailure("provider_budget_exceeded")
                 reserve = getattr(control, "reserve_paid", None)
                 if reserve is None:
                     raise ProviderFailure("paid_budget_unavailable")
@@ -355,6 +366,8 @@ class ChatCompletions:
                               context_chars=sum(len(value) if isinstance(value, str) else len(
                                   json.dumps(value, separators=(",", ":"), ensure_ascii=False))
                                   for value in (row["content"] for row in assembled)))
+            if self.paid_caps is not None:
+                attempt.reservation = bound
             attempt.category = control.category
             attempt.endpoint, attempt.request_bytes = self.endpoint, len(body)
             control.attempts.append(attempt)

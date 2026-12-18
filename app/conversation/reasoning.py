@@ -553,11 +553,20 @@ def assemble(history, plan, *, memory="", knowledge="", references=(), budget):
             groups[-1].append(index)
     keep = []
     seen = set()
+    # For self-contained tasks, keep the newest copy of long boilerplate
+    # verbatim. Never remove owner turns, recent answers or reference targets.
+    compact = (len(groups) >= 4 and not knowledge and not plan.skill
+               and not reference_only(history[-1]["text"])
+               and not engagement_reference(fold_intent(history[-1]["text"])))
+    retained_answers = set()
     for age, group in enumerate(reversed(groups)):
         # An exact group already retained cannot affect selection or the budget.
         identity = tuple((prior[i]["role"], prior[i]["content"]) for i in group)
         if identity in seen:
             continue
+        if (compact and age >= 2 and len(group) == 2 and len(identity[-1][1]) >= 256
+                and identity[-1] in retained_answers):
+            group = group[:1]
         size = sum(message_bytes(prior[i]) for i in group)
         if used + size > budget:
             # A self-contained engineering request can reuse a short,
@@ -575,6 +584,8 @@ def assemble(history, plan, *, memory="", knowledge="", references=(), budget):
             identity = identity[:1]
         if identity not in seen:
             seen.add(identity)
+            if len(group) == 2:
+                retained_answers.add(identity[-1])
             keep.append(group)
             used += size
     indices = [i for group in reversed(keep) for i in group]

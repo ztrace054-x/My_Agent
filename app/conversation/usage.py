@@ -57,6 +57,8 @@ class Attempt:
     tokens: dict = field(default_factory=dict)
     category: str = "conversation"
     success: bool = False
+    tool_count: int = 0
+    reservation: int | None = None
     endpoint: str | None = None
     request_bytes: int | None = None
     _usage_invalid: bool = field(default=False, init=False, repr=False)
@@ -104,3 +106,31 @@ class Attempt:
             self.tokens.clear()
         else:
             self.tokens = combined
+
+
+# USD per million tokens, in hundredths of a dollar. Standard text only.
+# https://developers.openai.com/api/docs/pricing
+PRICE_VERSION = "openai-standard-text-2026-12-18"
+# short: input, cached, output. long: input, output (reservation only).
+RATES = {"gpt-6-luna": (10, 1, 50, 20, 75), "gpt-6.1-terra": (100, 5, 500, 200, 750)}
+
+
+def estimate_nano_usd(model, tokens):
+    counts = _counts(tokens)
+    if model not in RATES or not counts or not all(key in counts for key in (
+            "prompt_tokens", "cached_input_tokens", "completion_tokens")):
+        return None
+    prompt, cached = counts["prompt_tokens"], counts["cached_input_tokens"]
+    if prompt > 272000 or counts.get("cache_creation_input_tokens"):
+        return None
+    standard, discounted, output = RATES[model][:3]
+    return 10 * ((prompt - cached) * standard + cached * discounted + counts["completion_tokens"] * output)
+
+
+def spend_reservation(model, output_limit):
+    # Conservative scenario: bill the entire context window as uncached
+    # long-context input, plus the full completion allowance.
+    if model not in RATES or type(output_limit) is not int or not 1 <= output_limit <= 128000:
+        return None
+    prompt, output = RATES[model][-2:]
+    return 10 * (1_050_000 * prompt + output_limit * output)
