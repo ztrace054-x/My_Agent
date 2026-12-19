@@ -311,3 +311,10 @@ task API still needs a dedicated UI. Preserve the intermittent history-poll
 incident as unresolved. Neither a synthetic contention test nor a successful
 browser pass identifies its original cause. Exact hosted checks, live provider
 acceptance and owner release approval remain pending.
+
+### VANGUARD review
+An explicit "compare two documents" request now rejects extra supplied
+snapshots before preview or authorization. Unnumbered comparison remains
+bounded to two through seven documents. Disk-backed SQLite writer contention
+can still fail closed before provider dispatch; preserve the original
+history-poll incident separately and do not auto-retry paid reservations.

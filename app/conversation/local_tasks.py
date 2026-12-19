@@ -201,6 +201,9 @@ def _snapshot_steps(goal, sources):
             raise ValueError("unsupported_deliverable")
         if tool == "compare":
             minimum = 2
+            # An explicit cardinality is part of the requested source scope.
+            if re.fullmatch(r"compare (?:the )?two documents", goal, re.I):
+                maximum = 2
     if len(sources) < minimum:
         raise ValueError("missing_sources")
     if len(sources) > maximum:
