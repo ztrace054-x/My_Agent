@@ -279,8 +279,21 @@ class Store:
         return None
 
     def lookup(self, cid, request, text):
-        with self.tx(False) as db:
-            return self.existing(db, cid, request, text)
+        try:
+            with self.tx(False) as db:
+                return self.existing(db, cid, request, text)
+        except sqlite3.OperationalError as exc:
+            if (getattr(exc, "sqlite_errorcode", 0) & 255) != sqlite3.SQLITE_BUSY:
+                raise
+            # A duplicate submit can overlap the previous turn's final commit.
+            # Reopen exactly once, read-only. An absent row must never turn a
+            # failed lookup into permission to reserve or dispatch new work.
+            event("sqlite_contention", "storage", stage="duplicate_lookup", reason="busy")
+            with self.tx(False) as db:
+                mid = self.existing(db, cid, request, text)
+            if mid is None:
+                raise
+            return mid
 
     def reserve(self, cid, request, text, provider, model):
         with self.tx() as db:

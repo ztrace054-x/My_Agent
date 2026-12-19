@@ -299,6 +299,15 @@ Interrupted operations never resume automatically. Material writes remain unsupp
 
 See the [bounded local plan compiler](SORA_NEXUS_OPENAI.md#cortex-private-plan-compiler).
 Run `tests/test_cortex.py` with offline fixtures. The compiler is for trusted
-Python callers. The HTTP preview still takes explicit steps. Earlier repetitive
+Python callers. The original HTTP preview takes explicit steps. See APEX I for the additional input shape. Earlier repetitive
 prose can shrink on coding and debugging turns. Verify exact hosted CI before
 release and keep provider activation and deployment pending owner approval.
+
+### APEX I private candidate
+
+See [snapshot request examples and offline preflight](SORA_NEXUS_OPENAI.md#apex-i-local-requests).
+Run the offline APEX tests along with SENTINEL and NEXUS. The authenticated
+task API still needs a dedicated UI. Preserve the intermittent history-poll
+incident as unresolved. Neither a synthetic contention test nor a successful
+browser pass identifies its original cause. Exact hosted checks, live provider
+acceptance and owner release approval remain pending.

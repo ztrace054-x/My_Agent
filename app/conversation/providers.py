@@ -640,6 +640,9 @@ def fixed_provider_config(name, base, timeout, *, legacy_free=False):
 
 
 def check_tool_session(control):
+    valid = getattr(control, "continuation_valid", None)
+    if valid is not None and not valid():
+        raise ProviderFailure("tool_approval_revoked")
     matches = getattr(control, "tool_binding_valid", None)
     if matches is not None and not matches():
         raise ProviderFailure("tool_approval_revoked")
@@ -680,6 +683,23 @@ def tool_output(scope, ident, arguments, control):
     if receipt.name == "mean":
         return f"OpenAI tool request verified. Local mean: {control.tool_value}."
     return f"OpenAI tool request verified. Local calculation: {control.tool_value}."
+
+
+def bind_continuation(control, items):
+    """Freeze the decoder's correlated call, reasoning and verified local result."""
+    receipt = control.tool_receipt
+    encoded = json.dumps(items, ensure_ascii=False, allow_nan=False)
+    control.tool_continuation = items
+
+    def unchanged():
+        try:
+            return (control.tool_receipt == receipt and control.tool_value == receipt.result()["value"]
+                    and json.dumps(control.tool_continuation, ensure_ascii=False, allow_nan=False) == encoded)
+        except (AttributeError, TypeError, ValueError, RecursionError):
+            return False
+
+    control.continuation_valid = unchanged
+    control.continuation_payload = lambda: json.loads(encoded)
 
 
 class OpenAIToolStream:
@@ -755,9 +775,9 @@ class OpenAIToolStream:
         if getattr(self.control, "native_roundtrip", False):
             call = {"type": "function", "id": self.ident, "function": {
                 "name": self.scope.definition.name, "arguments": self.arguments}}
-            self.control.tool_continuation = [
+            bind_continuation(self.control, [
                 {"role": "assistant", "tool_calls": [call]},
-                {"role": "tool", "tool_call_id": self.ident, "content": self.control.tool_value}]
+                {"role": "tool", "tool_call_id": self.ident, "content": self.control.tool_value}])
         return result
 
 
@@ -831,7 +851,11 @@ class OpenAI(ChatCompletions):
 
     def prepare_payload(self, assembled, control):
         payload = super().prepare_payload(assembled, control)
-        if continuation := getattr(control, "tool_continuation", None):
+        if getattr(control, "tool_continuation", None):
+            if not getattr(control, "continuation_valid", lambda: False)():
+                raise ProviderFailure("tool_approval_revoked")
+            # Detach before serialization so a later mutation cannot alter the body.
+            continuation = control.continuation_payload()
             receipt = getattr(control, "tool_receipt", None)
             permitted = {"calculate": self.native_roundtrip, "mean": self.mean_roundtrip}
             if (not receipt or not permitted.get(receipt.name) or not getattr(control, "native_roundtrip", False)
@@ -897,7 +921,7 @@ class OpenAI(ChatCompletions):
                 def execute(call_id, args):
                     result = tool_output(scope, call_id, args, control)
                     if getattr(control, "native_roundtrip", False):
-                        control.tool_continuation = decoder.continuation_items(control.tool_value)
+                        bind_continuation(control, decoder.continuation_items(control.tool_value))
                     return result
 
                 decoder.execute_calculator = execute

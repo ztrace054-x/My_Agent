@@ -427,3 +427,9 @@ and cached advisory evidence. See [SORA skill execution](SORA_SKILL_EXECUTION.md
 - Kept ordinary arithmetic local; bounded explicit calculator continuation and owner-approved CSV statistics.
 - Added sanitized OpenAI throttle classification and additive request telemetry.
 - Verification distinguishes mock protocol behavior from live provider behavior.
+
+### APEX I private candidate
+
+- Connected bounded bilingual requests to local task preview, approval and verified delivery.
+- Preserved terminal outputs during authorized recovery and bound native confirmation data to the original receipt.
+- Added offline paid-profile checks and lossless record serialization. Live activation remains pending.

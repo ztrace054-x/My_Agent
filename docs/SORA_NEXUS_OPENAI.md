@@ -160,3 +160,66 @@ replays before claiming the deliverable was returned. It is false if any
 terminal result is missing, even when verified intermediate outputs are
 present. This does not change the durable completion state, grant authority,
 or rerun a completed task.
+
+### APEX I local requests
+
+The authenticated loopback preview also accepts this alternative plan shape.
+
+```json
+{"plan":{"task":"example-2","project":"demo","request":"Please average the CSV column x as JSON.","sources":[
+  {"name":"values.csv","content":"eAoyCjQKNgo="}
+]}}
+```
+
+This example returns a mean of 4. Supply base64 snapshots, preserve field case
+and choose JSON or Markdown. Read the preview parameters, dependencies and
+digests before approving. Use the same execute and revoke operations as above.
+Refreshing an identical preview in the same session keeps the same approval
+ID and expiry. It grants no new permission. Keep the first verified
+`outputs.summary.result` locally if needed. Check both `state` and
+`result_available`. A receipt without the result cannot deliver an artifact.
+
+| Example request | Supply |
+| --- | --- |
+| Find the mean of Total in the CSV as JSON | One or more CSV files, separate statistics per file |
+| Extract the field owner from JSON as Markdown | JSON objects with a top-level owner field |
+| Read the PDF as JSON | PDF text pages, no OCR |
+| Compare the documents as JSON | Two to seven plain text, Markdown or PDF files |
+| Review GitHub org/repo at COMMIT file main.py as JSON | Replace COMMIT with the full revision. Supply repository metadata then the matching file API response as JSON |
+| Compare official documentation as Markdown | Snapshots named by distinct exact URLs in the local OFFICIAL list |
+| Prepare a remediation report as JSON | One evidence CSV and one KEV record containing a required action |
+
+These are bounded request patterns. The planner rejects unrecognized instructions.
+Bengali forms and additional examples are exercised in `tests/test_apex.py`.
+Document comparisons cover lines and simple numeric assignments. GitHub and
+documentation citations identify supplied snapshots. The service does not
+fetch or authenticate their origin. Report guidance matches explicit CVE IDs.
+Applicability remains unknown and findings remain unverified. Treat all source
+material as untrusted data. No automatic write, chat dispatch or paid fallback occurs.
+
+Trusted application callers can use `plan_source(project, task, request, path=..., sha256=...)`
+with an independently configured workspace and a fresh grant for the plan.
+Use `plan_request` and bound document IDs for project comparisons. Those
+readers remain inaccessible to the snapshot endpoint.
+
+### Checking a paid profile offline
+
+Run `python -m app.conversation.openai_preflight` in an isolated server
+environment. It checks the OpenAI option independently of active provider
+selection. It neither sends a request nor changes the service. Exit code 1
+means the profile needs attention. Only locally recognized model and endpoint
+names are reported. Review request caps, the model profile output allowance,
+the dated price snapshot, conservative reservations and tool switches.
+A successful check cannot establish remaining quota, actual charges,
+endpoint entitlement or live answer quality. The local compatibility table
+and prices need reconfirmation before separately authorized live acceptance.
+
+Both native endpoints bind any confirmation to the verified local receipt,
+call and original output. Any mismatch invalidates the continuation. Repeated
+calls, tool chaining and automatic paid retries remain disabled.
+
+On a busy SQLite request-ID lookup, the conversation engine opens one
+additional read transaction for the same conversation, request and text.
+Only an existing message ID can be recovered. A missing row still fails,
+a content mismatch remains a conflict and a persistent lock returns 503.
+No paid call, reservation, history poll, writer or failed commit is retried.

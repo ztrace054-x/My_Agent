@@ -38,6 +38,8 @@ CHAT_FAILURE_MESSAGES = {
     "invalid_tool_confirmation": "OpenAI did not confirm the exact local result.",
     "invalid_tool_call": "OpenAI returned an unverified calculator request. SORA did not execute it.",
     "provider_model_retired": "The configured OpenAI model has been retired. Select a supported model explicitly.",
+    "provider_budget_exceeded": "The local context, output or spending budget blocked this request. Check the selected profile and turn cap.",
+    "database_contention": "Local storage was busy. Check task history before resubmitting.",
     "paid_request_budget": "The selected provider's local paid request limit is exhausted.",
     "paid_budget_unavailable": "SORA could not reserve a paid request. No request was sent.",
     "provider_request_rejected": "The provider rejected this request. Check model availability, parameters and input limits.",
@@ -550,7 +552,8 @@ class Engine:
         except Exception as exc:
             allowed = set(CHAT_FAILURE_MESSAGES) | {"provider_network","provider_budget_exceeded","provider_quota","provider_quota_budget","confirm_free_plan","groq_quota_stop","provider_timeout","provider_auth","provider_http_error","incomplete_response","invalid_stream","incomplete_stream","empty_response","output_limit","provider_dns_capacity","research_quota","research_input_limit","provider_not_configured","invalid_provider_configuration"}
             if isinstance(exc, sqlite3.Error):
-                code = "storage_error"
+                busy = (getattr(exc, "sqlite_errorcode", 0) & 255) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+                code = "database_contention" if busy else "storage_error"
             else:
                 code = str(exc) if isinstance(exc, ProviderFailure) and str(exc) in allowed else "provider_error"
                 provider_outcome = None if code in {"provider_budget_exceeded", "provider_quota_budget"} else False
