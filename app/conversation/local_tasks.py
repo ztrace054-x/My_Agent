@@ -58,6 +58,9 @@ class Plan:
     cost: int = 0
     effect: str = "read"
 
+    def terminals(self):
+        return {s.key for s in self.steps} - {key for s in self.steps for key in s.needs}
+
     def fingerprint(self):
         return digest(encode([self.owner, self.project, self.task, self.destination, self.provider,
                               self.model, self.disclosure, self.cost, self.effect,
@@ -143,14 +146,94 @@ def github_input(step):
 
 # A private caller supplies snapshots or exact document IDs. Only the request
 # selects operations. Neither an attachment nor a retrieved row is parsed as a plan.
-_SOURCE = re.compile(r"[\w-]{1,96}\.(?:md|csv|json)")
+_SOURCE = re.compile(r"[\w\u0980-\u09ff-]{1,96}\.(?:md|txt|csv|json|pdf)")
 _FIELD = r"([\w\u0980-\u09ff-]{1,120})"
 _READS = (
-    (r"(?:summarize csv|সিএসভি সারাংশ) " + _FIELD, "csv_statistics", ".csv"),
+    (r"(?:summarize csv(?: column)?|সিএসভি সারাংশ|গড় বের করো|average (?:the )?csv column) " + _FIELD,
+     "csv_statistics", ".csv"),
+    (r"(?:find |calculate )?(?:the )?(?:mean|average) of (?:column )?" + _FIELD + r" in (?:the )?csv",
+     "csv_statistics", ".csv"),
     (r"(?:extract json|জেসন থেকে) " + _FIELD, "json", ".json"),
-    (r"compare documents|নথি তুলনা", "markdown", ".md"),
-    (r"review assessments|প্রতিবেদন পর্যালোচনা", "assessment", ".csv"),
+    (r"(?:extract|get) (?:the )?(?:field )?" + _FIELD + r" from (?:the )?json", "json", ".json"),
+    (r"compare (?:the )?(?:two )?documents|নথি তুলনা(?: করো)?", "compare", (".md", ".txt", ".pdf")),
+    (r"(?:read|extract text from) (?:the )?documents?|নথি পড়ো", "text", (".md", ".txt", ".pdf")),
+    (r"(?:read|extract text from) (?:the )?pdf", "pdf", ".pdf"),
+    (r"review (?:assessments|(?:the )?security reports?)|প্রতিবেদন পর্যালোচনা", "assessment", ".csv"),
+    (r"review (?:the )?(?:kev )?advisory|পরামর্শ পর্যালোচনা", "kev", ".json"),
+    (r"hash (?:the )?files?|calculate sha256", "sha256", (".md", ".txt", ".json", ".csv", ".pdf")),
 )
+_FORMAT = re.compile(r"(?:please |can you |could you )?(.+?)"
+                     r"(?: (?:as|in|and return|and save as) (?:a )?(json|markdown)(?: report)?"
+                     r"| (জেসন|মার্কডাউন) হিসেবে)[.।?]?", re.I)
+
+
+def _style(match):
+    return match[2].lower() if match[2] else {"জেসন": "json", "মার্কডাউন": "markdown"}[match[3]]
+
+
+def _snapshot_steps(goal, sources):
+    # Public data is supplied as bytes. Repository identity comes from the
+    # owner request, never from the supplied metadata or embedded links.
+    github = re.fullmatch(r"review github (\S+)(?: at ([a-f0-9]{40}) file (\S+))?", goal, re.I)
+    docs = re.fullmatch(r"compare (?:the )?(?:official )?documentation", goal, re.I)
+    remediation = re.fullmatch(r"(?:prepare |create )?(?:a )?remediation report", goal, re.I)
+    parameter = ""
+    minimum, maximum = 1, 7
+    if github:
+        minimum = maximum = 2 if github[2] else 1
+        tool, suffix = "github-repo", ".json"
+    elif docs:
+        minimum = 2
+        tool, suffix = "documentation", ""
+    elif remediation:
+        minimum = maximum = 2
+        tool, suffix = "assessment", (".csv", ".json")
+    else:
+        for pattern, tool, suffix in _READS:
+            if match := re.fullmatch(pattern, goal, re.I):
+                parameter = match[1] if match.groups() else ""
+                break
+        else:
+            if re.fullmatch(r"summarize csv(?: column)?|average (?:the )?csv column", goal, re.I):
+                raise ValueError("missing_column")
+            if re.fullmatch(r"extract json|extract (?:the )?field from json", goal, re.I):
+                raise ValueError("missing_field")
+            raise ValueError("unsupported_deliverable")
+        if tool == "compare":
+            minimum = 2
+            # An explicit cardinality is part of the requested source scope.
+            if re.fullmatch(r"compare (?:the )?two documents", goal, re.I):
+                maximum = 2
+    if len(sources) < minimum:
+        raise ValueError("missing_sources")
+    if len(sources) > maximum:
+        raise ValueError("unexpected_sources")
+    names, steps = set(), []
+    for i, source in enumerate(sources):
+        if type(source) is not tuple or len(source) != 2:
+            raise ValueError("invalid_source")
+        name, raw = source
+        if type(name) is not str or name.casefold() in names:
+            raise ValueError("invalid_source")
+        if docs:
+            if name not in OFFICIAL:
+                raise ValueError("invalid_source")
+        elif not _SOURCE.fullmatch(name) or not name.endswith(suffix):
+            raise ValueError("invalid_source")
+        names.add(name.casefold())
+        reader, resource, arg, needs = tool, name, parameter, ()
+        if github:
+            resource = github[1]
+            if i:
+                reader, arg, needs = "github-source", github[2] + ":" + github[3], ("read0",)
+        elif remediation:
+            reader = "kev" if name.endswith(".json") else "assessment"
+        elif tool in {"compare", "text"}:
+            reader = "pdf" if name.endswith(".pdf") else "markdown"
+        steps.append(Step(f"read{i}", reader, resource, arg, raw, needs))
+    if remediation and {s.tool for s in steps} != {"kev", "assessment"}:
+        raise ValueError("invalid_source")
+    return steps
 
 
 def _plan_steps(request, sources, project, documents):
@@ -158,43 +241,28 @@ def _plan_steps(request, sources, project, documents):
             or type(sources) is not tuple or len(sources) > 7
             or type(documents) is not tuple or len(documents) > 6):
         raise ValueError("invalid_arguments")
-    goal, _, style = request.rpartition(" as ")
-    if style not in {"json", "markdown"}:
+    match = _FORMAT.fullmatch(" ".join(request.split()))
+    if not match:
         raise ValueError("unsupported_deliverable")
-    steps = []
-    brief = re.fullmatch(r"(?:compare memory and knowledge|স্মৃতি ও নথি তুলনা) (.{1,120})", goal)
+    goal = match[1]
+    style = _style(match)
+    brief = re.fullmatch(r"(?:compare (?:project )?memory and knowledge(?: for)?|স্মৃতি ও নথি তুলনা) (.{1,120})",
+                         goal, re.I)
     if brief:
         if (sources or not documents or any(type(d) is not str or not NAME.fullmatch(d)
                                             for d in documents) or len(set(documents)) != len(documents)):
             raise ValueError("invalid_documents")
         query = brief[1].strip()
-        steps.append(Step("owner", "memory", project, query))
+        steps = [Step("owner", "memory", project, query)]
         steps.extend(Step(f"doc{i}", "knowledge", doc, query) for i, doc in enumerate(documents))
     elif documents:
         raise ValueError("unexpected_documents")
     elif (expression := calculator.expression(goal)) and calculator.SCALAR.fullmatch(expression):
         if sources:
             raise ValueError("unexpected_sources")
-        steps.append(Step("answer", "calculate", "input", expression))
+        steps = [Step("answer", "calculate", "input", expression)]
     else:
-        for pattern, tool, suffix in _READS:
-            match = re.fullmatch(pattern, goal, re.I)
-            if match:
-                break
-        else:
-            raise ValueError("unsupported_deliverable")
-        if len(sources) < (2 if tool == "markdown" else 1):
-            raise ValueError("missing_sources")
-        names = set()
-        for i, source in enumerate(sources):
-            if type(source) is not tuple or len(source) != 2:
-                raise ValueError("invalid_source")
-            name, raw = source
-            if (type(name) is not str or not _SOURCE.fullmatch(name)
-                    or not name.endswith(suffix) or name.casefold() in names):
-                raise ValueError("invalid_source")
-            names.add(name.casefold())
-            steps.append(Step(f"read{i}", tool, name, match[1] if match.groups() else "", raw))
+        steps = _snapshot_steps(goal, sources)
     steps.append(Step("summary", "report", "local", style, needs=tuple(s.key for s in steps)))
     return tuple(steps)
 
@@ -215,7 +283,7 @@ def _compare(sources):
             rows = ((r["content"], r["id"], r["updated"]) for r in result["records"])
         elif tool == "knowledge":
             rows = ((r["body"], r["chunk_id"], None) for r in result["chunks"])
-        elif tool in {"documentation", "markdown"}:
+        elif tool in {"documentation", "markdown", "pdf"}:
             rows = [(result["text"], source["source"], None)]
         else:
             continue
@@ -264,6 +332,17 @@ def report(inputs, style):
     findings = [{"reported": json.loads(row), "sources": refs, "verification": "unverified",
                  "remediation": "Owner review required. Confirm applicability and record remediation evidence."}
                 for row, refs in observations.items()]
+    # Correlate by an explicit identifier only. An advisory is evidence of
+    # published guidance, never proof that a reported condition applies.
+    advisories = [v for v in sources.values() if v["tool"] == "kev"]
+    if advisories and observations:
+        if any(not item["result"]["actions"] for item in advisories):
+            raise ToolRejected("missing_evidence")
+        for finding in findings:
+            ids = {m[0].upper() for m in vulnerability_records.IDENTIFIERS["CVE"].finditer(
+                " ".join(finding["reported"].values()))}
+            finding["guidance"] = [{"source": item["source"], **item["result"]}
+                                   for item in advisories if item["result"]["reported"] in ids]
     result = {"sources": sources, "findings": findings}
     if scalars := _compare(sources):
         result["facts"] = scalars
@@ -278,7 +357,7 @@ def report(inputs, style):
         result["comparison"] = {url: sorted(set(text.splitlines()) - shared)
                                 for url, text in documents_by_url.items()}
     markdown = {key: set(v["result"]["text"].splitlines()) for key, v in sources.items()
-                if v["tool"] == "markdown"}
+                if v["tool"] in {"markdown", "pdf"}}
     if len(markdown) >= 2:
         common = set.intersection(*markdown.values())
         result["differences"] = {key: sorted(lines - common) for key, lines in markdown.items()}
@@ -326,6 +405,20 @@ class LocalTasks:
     def plan_request(self, project, task, request, *, sources=(), documents=()):
         """Compile a local deliverable without I/O, approval or provider fallback."""
         plan = Plan(self.memory.owner, project, task, _plan_steps(request, sources, project, documents))
+        validate(plan)
+        return plan
+
+    def plan_source(self, project, task, request, *, path, sha256):
+        """Trusted workspace callers must supply both the path and expected digest."""
+        if type(request) is not str or not request.isprintable() or len(request) > 512:
+            raise ValueError("invalid_arguments")
+        match = _FORMAT.fullmatch(request.strip())
+        if not match or not re.fullmatch(r"inspect (?:the )?(?:python )?source|কোড পরীক্ষা করো", match[1], re.I):
+            raise ValueError("unsupported_deliverable")
+        style = _style(match)
+        plan = Plan(self.memory.owner, project, task, (
+            Step("source", "inspect-source", path, sha256),
+            Step("summary", "report", "local", style, needs=("source",))))
         validate(plan)
         return plan
 
@@ -436,7 +529,7 @@ class LocalTasks:
         grant.check(fingerprint, session)
         if cancelled():
             return {"task": task, "state": "cancelled", "error": "tool_cancelled",
-                    "receipts": {}, "reused": [], "outputs": {}}
+                    "receipts": {}, "reused": [], "outputs": {}, "result_available": False}
         with self.store.tx(False) as db:
             saved = db.execute("SELECT * FROM local_tasks WHERE id=?", (task,)).fetchone()
         if saved and saved["state"] == "completed":
@@ -458,7 +551,8 @@ class LocalTasks:
         outputs = {}
         reused = []
         rebuilt = []
-        needed = {key for step in plan.steps if step.tool == "report" for key in step.needs}
+        terminals = plan.terminals()
+        needed = terminals | {key for step in plan.steps if step.tool == "report" for key in step.needs}
 
         def transition(target, pending=None):
             nonlocal state, receipts
@@ -496,6 +590,8 @@ class LocalTasks:
                 reconstructed = prior is not None and value is None
                 if value is None:
                     result = self._execute(plan, step, inputs, check)
+                    if type(result) is not dict or not result:
+                        raise ToolRejected("verified_result_required")
                     value = {"tool": step.tool, "resource": step.resource, "result": result,
                              "source": digest(step.raw) if step.raw else op}
                 transition("verifying")
@@ -533,7 +629,9 @@ class LocalTasks:
             transition("partial" if receipts else "failed")
             raise
         return {"task": task, "state": state, "error": error, "receipts": receipts,
-                "reused": reused, "outputs": outputs, **({"rebuilt": rebuilt} if rebuilt else {})}
+                "reused": reused, "outputs": outputs,
+                "result_available": state == "completed" and terminals <= outputs.keys(),
+                **({"rebuilt": rebuilt} if rebuilt else {})}
 
     @staticmethod
     def _replay(plan, task, previous, receipts, check):
@@ -547,12 +645,11 @@ class LocalTasks:
             for key, value in replay.items()))
         if not valid:
             return {"task": task, "state": "failed", "error": "verified_result_required",
-                    "receipts": {}, "reused": [], "outputs": {}}
+                    "receipts": {}, "reused": [], "outputs": {}, "result_available": False}
         check()
         # A completed receipt proves execution, not delivery of the result.
         # Intermediate outputs alone cannot satisfy the original deliverable.
-        dependencies = {key for step in plan.steps for key in step.needs}
-        deliverables = {step.key for step in plan.steps} - dependencies
+        deliverables = plan.terminals()
         return {"task": task, "state": "completed", "error": None, "receipts": receipts,
                 "reused": list(receipts), "outputs": replay,
                 "result_available": deliverables <= replay.keys()}
@@ -586,6 +683,25 @@ class LocalApprovals:
         validate(value)
         return value
 
+    @staticmethod
+    def compile_request(engine, body):
+        if (set(body) != {"project", "task", "request", "sources"}
+                or type(body["sources"]) is not list or len(body["sources"]) > 7):
+            raise ValueError("invalid_arguments")
+        sources = []
+        for item in body["sources"]:
+            if (type(item) is not dict or set(item) != {"name", "content"}
+                    or type(item["content"]) is not str):
+                raise ValueError("invalid_source")
+            sources.append((item["name"], b64decode(item["content"], validate=True)))
+        plan = engine.local_tasks.plan_request(body["project"], body["task"], body["request"],
+                                               sources=tuple(sources))
+        # Never expose trusted workspace, Memory or KB readers on this route.
+        snapshots = LocalApprovals.allowed | {"pdf", "documentation", "github-repo", "github-source"}
+        if any(s.tool not in snapshots for s in plan.steps):
+            raise ValueError("unsupported_deliverable")
+        return plan
+
     def handle(self, engine, action, body, session, authorized):
         session_id = digest(session.encode())
         if action == "revoke":
@@ -597,22 +713,31 @@ class LocalApprovals:
                     raise Problem(403, "task_denied")
                 del self.pending[key]
             return {"revoked": True}
+        raw = body.get("plan")
+        natural = type(raw) is dict and "request" in raw
         try:
-            plan = self.parse(engine.memory.owner, body.get("plan"))
+            plan = self.compile_request(engine, raw) if natural else self.parse(engine.memory.owner, raw)
             fingerprint = plan.fingerprint()
-        except (ValueError, TypeError, RecursionError):
-            raise Problem(400, "invalid_plan") from None
+        except (ValueError, TypeError, RecursionError) as exc:
+            reasons = {"missing_column", "missing_field", "missing_sources", "unexpected_sources",
+                       "unsupported_deliverable", "invalid_source", "invalid_arguments"}
+            raise Problem(400, str(exc) if natural and str(exc) in reasons else "invalid_plan") from None
         if action == "preview" and set(body) == {"plan"}:
-            key = token_urlsafe(24)
-            expires = int(time()) + 120
             with self.lock:
                 self.pending = {k: v for k, v in self.pending.items() if v[2] > time()}
-                if len(self.pending) >= 64:
-                    raise Problem(429, "approval_capacity")
-                self.pending[key] = (session_id, fingerprint, expires, False)
+                for key, record in self.pending.items():
+                    if record[:2] == (session_id, fingerprint):
+                        expires = record[2]
+                        break
+                else:
+                    if len(self.pending) >= 64:
+                        raise Problem(429, "approval_capacity")
+                    key, expires = token_urlsafe(24), int(time()) + 120
+                    self.pending[key] = (session_id, fingerprint, expires, False)
             return {"approval_id": key, "expires": expires, "destination": "local",
                     "provider_requests": 0, "plan_digest": fingerprint, "state": "awaiting_authorization",
                     "steps": [{"key": s.key, "tool": s.tool, "version": 1, "resource": s.resource,
+                               **({"needs": list(s.needs), "parameter": s.parameter} if natural else {}),
                                "sha256": digest(s.raw) if s.raw else None} for s in plan.steps]}
         if (action != "execute" or set(body) != {"plan", "approval_id", "approve"}
                 or type(body["approval_id"]) is not str or body["approve"] is not True and body["approve"] != "reuse"):

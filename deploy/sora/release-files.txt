@@ -45,6 +45,7 @@ app/conversation/memory_ui.py
 app/conversation/nexus_responses.py
 app/conversation/nexus_tools.py
 app/conversation/openai_capabilities.py
+app/conversation/openai_preflight.py
 app/conversation/operations.py
 app/conversation/productivity.py
 app/conversation/providers.py

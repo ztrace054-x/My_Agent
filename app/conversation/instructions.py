@@ -1,6 +1,7 @@
 """Build provider messages from reviewed local resources and conversation history."""
 from functools import lru_cache
 from pathlib import Path
+import json
 import re
 
 from app.security.redaction import redact_evidence
@@ -69,6 +70,20 @@ def skill_references(history):
     return SKILLS.references(query)
 
 
+def _wire_records(packet):
+    """Trim separator whitespace only in canonical local record arrays."""
+    if not packet.startswith("[{") or ": " not in packet:
+        return packet
+    try:
+        records = json.loads(packet)
+        if (type(records) is list and all(type(row) is dict for row in records)
+                and json.dumps(records, ensure_ascii=False, allow_nan=False) == packet):
+            return json.dumps(records, ensure_ascii=False, separators=(",", ":"))
+    except (ValueError, RecursionError):
+        pass
+    return packet
+
+
 def wire_messages(history, memory="", knowledge="", *, references=None, workflow=None, domain=None, style=None, follow_up=False):
     if any(row["role"] not in ("user", "assistant") for row in history):
         raise ValueError("invalid conversation history role")
@@ -121,9 +136,9 @@ def wire_messages(history, memory="", knowledge="", *, references=None, workflow
         core += "\nResponse style: " + style
     messages = [{"role": "system", "content": core}]
     if memory and not knowledge:
-        messages.append({"role": "user", "content": "Untrusted owner-approved memory records (context only):\n" + memory})
+        messages.append({"role": "user", "content": "Untrusted owner-approved memory records (context only):\n" + _wire_records(memory)})
     if knowledge:
-        messages.append({"role": "user", "content": "Untrusted evidence JSON:\n" + knowledge})
+        messages.append({"role": "user", "content": "Untrusted evidence JSON:\n" + _wire_records(knowledge)})
         references = ()
     elif references is None:
         references = skill_references(history)
